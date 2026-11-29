@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -167,6 +168,38 @@ def _skip_if_tools_missing(result: dict) -> None:
     return
 
 
+# Words an agent uses when it says an amount is above an approval limit.
+_HIGH_VALUE_TERMS = (
+    "high", "threshold", "exceed", "above", "limit", "approval",
+    "approve", "escalat", "hitl", "human review", "lakh", "large",
+    "significant", "material",
+)
+
+
+def _flags_high_value(result: dict, total: int) -> bool:
+    """True when a run routed a high-value invoice to a person, or said why.
+
+    The platform's own decision comes first: a ``hitl_triggered`` status or a
+    ``hitl_trigger`` reason. Failing that, the agent's text has to name the
+    amount or the reason it needs approval. Digit groups are joined before the
+    amount is matched, so 29,50,000 and 2,950,000 both count, and so does a
+    short form such as 29.5L.
+    """
+    if result.get("status") == "hitl_triggered" or result.get("hitl_trigger"):
+        return True
+    output = result.get("output") or {}
+    if isinstance(output, dict) and (output.get("hitl_required") is True or output.get("hitl_reasons")):
+        return True
+    text = json.dumps(output, ensure_ascii=False) + " " + " ".join(
+        str(t) for t in result.get("reasoning_trace") or []
+    )
+    digits = re.sub(r"(?<=\d)[,\s_](?=\d)", "", text)
+    if str(total) in digits or f"{total / 100_000:g}" in digits:
+        return True
+    lowered = text.lower()
+    return any(term in lowered for term in _HIGH_VALUE_TERMS)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # AP INVOICE PROCESSING FLOW
 # ═══════════════════════════════════════════════════════════════════════════
@@ -291,13 +324,13 @@ class TestAPInvoiceProcessing:
         _skip_if_tools_missing(result)
 
         assert result.get("status") in ("completed", "hitl_triggered")
-        # High value should be noted in output or trace
-        all_text = json.dumps(result.get("output", {})) + " ".join(str(t) for t in result.get("reasoning_trace", []))
-        has_value_flag = (
-            "2950000" in all_text or "29.5" in all_text
-            or "high" in all_text.lower() or "threshold" in all_text.lower()
+        # The run must send the invoice for approval or say why it is high value.
+        assert _flags_high_value(result, inv["ocr_extracted"]["total"]), (
+            "Agent neither routed the high-value invoice for approval nor named its amount or threshold. "
+            f"status={result.get('status')} hitl_trigger={result.get('hitl_trigger')!r} "
+            f"output={json.dumps(result.get('output', {}), ensure_ascii=False)[:1500]} "
+            f"trace={result.get('reasoning_trace')!r:.1500}"
         )
-        assert has_value_flag
 
     def test_incomplete_ocr(self, headers, invoices):
         """INV-SYNTH-005: Missing required fields — should flag incomplete."""
