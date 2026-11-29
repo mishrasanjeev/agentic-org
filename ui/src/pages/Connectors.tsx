@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -66,7 +66,12 @@ export default function Connectors() {
   const [marketplaceApps, setMarketplaceApps] = useState<ComposioApp[]>([]);
   const [marketplaceTotal, setMarketplaceTotal] = useState(0);
   const [marketplaceCategories, setMarketplaceCategories] = useState<string[]>([]);
-  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  // Starts true: the tab paints once before its effect sends the first request,
+  // and that paint must show the loading message, not an empty catalog.
+  const [marketplaceLoading, setMarketplaceLoading] = useState(true);
+  // Only the newest request may update the tab. A search typed quickly sends
+  // several, and an older one finishing first must not end the loading state.
+  const marketplaceRequest = useRef(0);
   const [marketplaceError, setMarketplaceError] = useState<string | null>(null);
 
   // Native-connector catalog sourced from /api/v1/connectors/registry — the
@@ -166,6 +171,7 @@ export default function Connectors() {
 
   // Fetch marketplace apps from Composio API
   async function fetchMarketplace() {
+    const request = ++marketplaceRequest.current;
     setMarketplaceLoading(true);
     setMarketplaceError(null);
     try {
@@ -173,15 +179,17 @@ export default function Connectors() {
       if (marketplaceSearch) params.search = marketplaceSearch;
       if (marketplaceCategory) params.category = marketplaceCategory;
       const { data } = await api.get("/composio/apps", { params });
+      if (request !== marketplaceRequest.current) return;
       const apps: ComposioApp[] = Array.isArray(data?.apps) ? data.apps : [];
       setMarketplaceApps(apps);
       setMarketplaceTotal(typeof data?.total === "number" ? data.total : apps.length);
     } catch (err: unknown) {
+      if (request !== marketplaceRequest.current) return;
       setMarketplaceApps([]);
       setMarketplaceTotal(0);
       setMarketplaceError(extractApiError(err, "Failed to load marketplace apps"));
     } finally {
-      setMarketplaceLoading(false);
+      if (request === marketplaceRequest.current) setMarketplaceLoading(false);
     }
   }
 
