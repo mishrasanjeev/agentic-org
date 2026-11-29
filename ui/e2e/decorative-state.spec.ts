@@ -76,7 +76,16 @@ test.describe("Decorative-state freeze (P1.2)", () => {
     // state; when a catalog is present every Connect button is disabled
     // (OAuth handoff is not wired) — never a fake "Connect (Demo)" toggle.
     await page.goto(`${APP}/dashboard/connectors`, { waitUntil: "networkidle" });
+    // The tab renders the empty state for one frame before its fetch starts,
+    // so judge the tab only after the catalog request has answered and the
+    // loading message is gone.
+    const catalogAnswered = page.waitForResponse(
+      (response) => new URL(response.url()).pathname.endsWith("/composio/apps"),
+      { timeout: 30_000 },
+    );
     await page.getByTestId("tab-marketplace").click();
+    await catalogAnswered;
+    await expect(page.getByText("Loading marketplace apps...")).toHaveCount(0, { timeout: 15_000 });
 
     const connect = page.locator('[data-testid^="marketplace-connect-"]').first();
     const empty = page.getByTestId("marketplace-empty");
