@@ -86,7 +86,7 @@ dependencies = [
     "segno>=1.6.6",
     "PyJWT[crypto]>=2.15.1",
     "passlib[bcrypt]>=1.9.5",
-    "httpx>=0.28.0",
+    "httpx>=0.29.0",
     "mcp>=1.30.0,<2",
     # Twilio webhook signatures are protocol-defined HMAC-SHA1. Delegate
     # canonicalisation and constant-time validation to the maintained SDK.
@@ -113,8 +113,8 @@ dependencies = [
     "prometheus-client>=0.26.0",
     "langgraph>=1.2.24",
     "langchain>=1.5.2",
-    "langchain-google-genai>=4.5.2",
-    "langchain-anthropic>=1.7.12",
+    "langchain-google-genai>=4.5.3",
+    "langchain-anthropic>=1.7.13",
     "langchain-openai>=1.8.5",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
@@ -122,14 +122,14 @@ dependencies = [
     "langgraph-checkpoint==4.3.2",
     "grantex>=0.7.2",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@f006cc82bf2261e3b2e9601c93587395956fb685#subdirectory=packages/agent-httpsig-py",
-    "langsmith>=0.16.0",
+    "langsmith>=0.16.2",
     "pypdf>=6.21.4",
     # Canonical document extraction. The production image below ships the
     # matching Tesseract, Poppler, and LibreOffice system dependencies.
     "python-docx>=1.2.0",
     "python-pptx>=1.0.2",
     "pytesseract>=0.3.13",
-    "pdf2image>=1.17.0",
+    "pdf2image>=1.17.1",
     "pypdfium2>=5.15.2",
     "striprtf>=0.0.35",
     # SEC-2026-05-15: python-docx pulls lxml transitively. Pin the

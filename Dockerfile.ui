@@ -1,7 +1,7 @@
 # SEC-010: production base images pinned by digest. Refresh via
 # scripts/refresh_image_digests.sh after a Renovate/Dependabot bump.
 # node:26-slim @ 2026-05-01
-FROM node:26-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS builder
+FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS builder
 WORKDIR /app/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -44,7 +44,7 @@ ENV VITE_NATIVE_CONNECTOR_PREFILL_ENABLED=$VITE_NATIVE_CONNECTOR_PREFILL_ENABLED
 RUN npm run build
 
 # nginx:alpine @ 2026-05-01
-FROM nginx:alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 # CVE-2026-93990: the base ships libexpat 2.8.4-r0 and no nginx:alpine digest
 # carries the fix yet. Upgrade in place, and fail the build if the fixed
 # package is unavailable. Drop this once the base digest carries 2.8.5-r0.
