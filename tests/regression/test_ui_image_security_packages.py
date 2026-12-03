@@ -22,6 +22,9 @@ def test_ui_runtime_installs_fixed_security_packages(dockerfile: str) -> None:
         "libcurl>=8.23.0-r0",
         "libxslt>=1.1.43-r4",
         "libxml2>=2.13.9-r3",
+        "busybox>=1.37.0-r32",
+        "busybox-binsh>=1.37.0-r32",
+        "ssl_client>=1.37.0-r32",
     ):
         assert f"'{package}'" in upgrade, f"{dockerfile}: missing security floor for {package}"
 
