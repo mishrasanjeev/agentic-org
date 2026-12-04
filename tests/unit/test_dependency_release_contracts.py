@@ -37,6 +37,22 @@ def test_exact_observability_pins_move_as_one_release_family() -> None:
     assert Version(core_pin.version) >= Version("1.6.9")
 
 
+def test_project_ranges_exclude_the_opentelemetry_release_fastapi_cannot_call() -> None:
+    # OpenTelemetry 1.46.0 / 0.67b0 changed opentelemetry._logs.get_logger; FastAPI's
+    # native telemetry still passes (name, version, provider), so every request fails
+    # with a TypeError. Lift these caps only together with a FastAPI that supports it.
+    import tomllib
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ranges = {Requirement(r).name: Requirement(r).specifier for r in project["project"]["dependencies"]}
+    for name in ("opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-otlp"):
+        assert ranges[name].contains("1.45.3"), name
+        assert not ranges[name].contains("1.46.0"), name
+    instrumentation = ranges["opentelemetry-instrumentation-fastapi"]
+    assert instrumentation.contains("0.66b3", prereleases=True)
+    assert not instrumentation.contains("0.67b0", prereleases=True)
+
+
 def test_images_install_reviewed_requirements_in_the_project_resolver() -> None:
     for filename, project_input in (
         ("Dockerfile", '".[v4]"'),
