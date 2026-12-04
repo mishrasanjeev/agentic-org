@@ -23,6 +23,7 @@ import copy
 import hashlib
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -51,6 +52,8 @@ pytestmark = [
 PASSWORD = "SyntheticPassword42!"
 NEW_PASSWORD = "ReplacementPassword73!"
 PREFIX = "/api/v1"
+# Seconds of a TOTP step that enrolment leaves for setup -> enable to finish.
+ENROLL_STEP_MARGIN_SECONDS = 5
 
 
 def _configuration() -> tuple[str, str]:
@@ -191,6 +194,11 @@ class Harness:
         assert setup.json()["qr_code"].startswith("data:image/svg+xml;base64,")
         # Use the previous accepted drift step so the current code is available
         # for a real sign-in immediately, without freezing the application clock.
+        # Near the end of a step the server can verify in the next one, where
+        # the previous step is two behind and outside the drift window.
+        remaining = totp.STEP_SECONDS - time.time() % totp.STEP_SECONDS
+        if remaining < ENROLL_STEP_MARGIN_SECONDS:
+            await asyncio.sleep(remaining + 0.05)
         code = totp.code_at(account.secret, totp.current_step() - 1)
         enabled = await self.mutate(account, "/auth/mfa/enable", {"code": code})
         assert enabled.status_code == 200, enabled.text
