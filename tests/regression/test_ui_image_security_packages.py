@@ -17,6 +17,15 @@ def test_hosted_mcp_stages_use_the_same_reviewed_node_image() -> None:
     assert images == [expected, expected]
 
 
+def test_hosted_mcp_builder_copies_registry_metadata_before_release_tests() -> None:
+    root = Path(__file__).resolve().parents[2]
+    dockerfile = (root / "mcp-server/Dockerfile.hosted").read_text(encoding="utf-8")
+    builder = dockerfile.split("\nFROM ", 2)[1]
+    copies = [line for line in builder.splitlines() if line.startswith("COPY ")]
+    manifest_copy = next(line for line in copies if "mcp-server/server.json" in line.split()[1:-1])
+    assert builder.index(manifest_copy) < builder.index("RUN npm test && npm prune --omit=dev")
+
+
 @pytest.mark.parametrize("dockerfile", ["Dockerfile.ui", "Dockerfile.ui.cloudrun"])
 def test_ui_runtime_installs_fixed_security_packages(dockerfile: str) -> None:
     root = Path(__file__).resolve().parents[2]
