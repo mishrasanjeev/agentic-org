@@ -36,7 +36,7 @@ _DOMAIN_AGENTS = {
     "sales": ["lead_qualifier", "abm_outreach"],
 }
 
-_LLM_MODELS = ["gemini-2.5-flash", "claude-3-5-sonnet-20241022", "gemini-2.5-flash-preview-05-20"]
+_LLM_MODELS = ["gemini-3.5-flash-lite", "claude-3-5-sonnet-20241022", "gemini-3.8-flash"]
 
 _TASK_TYPES = {
     "finance": ["invoice_processing", "payment_reconciliation", "gst_filing", "tds_computation", "bank_reconciliation"],

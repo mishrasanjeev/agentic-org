@@ -31,11 +31,15 @@ from typing import Any
 
 import httpx
 
+# The platform default model. Google retired gemini-2.5-flash on 2026-12-01 and
+# routes it here anyway; medium thinking keeps the amount and rule checks that
+# the synthetic assertions depend on (the provider default is minimal).
 _E2E_LLM: dict[str, Any] = {
-    "model": "gemini-2.5-flash",
-    "fallback_model": "gemini-2.5-flash",
+    "model": "gemini-3.5-flash-lite",
+    "fallback_model": "gemini-3.5-flash-lite",
     "temperature": 0.1,
     "context_strategy": "sliding_16k",
+    "thinking_level": "medium",
 }
 
 # ---------------------------------------------------------------------------

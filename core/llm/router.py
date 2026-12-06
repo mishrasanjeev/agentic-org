@@ -7,8 +7,9 @@ Routing tiers (cloud, default ``AGENTICORG_LLM_MODE=cloud``):
   - Tier 2 (moderate):  ``gemini-3.5-flash-lite`` — multi-step reasoning,
                         light synthesis. Both tiers accept explicit overrides;
                         costs come from the maintained pricing registry.
-  - Tier 3 (complex):   ``gemini-2.5-pro`` — heavy synthesis, deep
-                        reasoning; the existing separate default is preserved.
+  - Tier 3 (complex):   ``gemini-3.8-flash`` — heavy synthesis, deep
+                        reasoning. Google retired ``gemini-2.5-pro`` on
+                        2026-12-01 and routes it to this model.
                         ``AGENTICORG_LLM_TIER3`` overrides for hosted
                         Claude/GPT.
 
@@ -222,11 +223,12 @@ def _load_routellm_controller_cls() -> type[Any] | None:
 # ---------------------------------------------------------------------------
 
 # Cloud tiers remain configurable independently of the primary model.
-# The default low/medium tiers use Flash-Lite; the existing high tier is retained.
+# The default low/medium tiers use Flash-Lite. The high tier names the model
+# Google now serves for gemini-2.5-pro requests (retired 2026-12-01).
 CLOUD_TIERS: dict[str, str] = {
     "tier1": os.getenv("AGENTICORG_LLM_TIER1", "gemini-3.5-flash-lite"),
     "tier2": os.getenv("AGENTICORG_LLM_TIER2", "gemini-3.5-flash-lite"),
-    "tier3": os.getenv("AGENTICORG_LLM_TIER3", "gemini-2.5-pro"),
+    "tier3": os.getenv("AGENTICORG_LLM_TIER3", "gemini-3.8-flash"),
 }
 
 # Air-gapped / local tier models (Ollama + vLLM)
@@ -244,7 +246,7 @@ LOCAL_TIERS: dict[str, str] = {
 TIER_COST_PER_1K: dict[str, float] = {
     "tier1": 0.002_50,  # gemini-3.5-flash-lite output
     "tier2": 0.002_50,  # gemini-3.5-flash-lite output
-    "tier3": 0.005_00,  # gemini-2.5-pro output
+    "tier3": 0.007_50,  # gemini-3.8-flash output (2027 list price)
 }
 
 # Pricing matrix — per 1M tokens, USD. Keep this in sync with
@@ -254,13 +256,19 @@ TIER_COST_PER_1K: dict[str, float] = {
 GEMINI_PRICE_PER_1M: dict[str, dict[str, float]] = {
     # Standard text pricing, https://ai.google.dev/gemini-api/docs/pricing
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
-    # Flash-Lite (cheapest)
+    # 3.6 and 3.8 Flash list at $0.75 / $3.75 until 2026-12-31 and $1.50 / $7.50
+    # from 2027-01-01. Budget caps must not under-count, so record the 2027 price.
+    "gemini-3.8-flash": {"input": 1.50, "output": 7.50},
+    "gemini-3.6-flash": {"input": 1.50, "output": 7.50},
+    # Not deprecated; access limited to projects that already used 2.5 models.
     "gemini-2.5-flash-lite": {"input": 0.04, "output": 0.10},
-    # Flash (mid)
-    "gemini-2.5-flash": {"input": 0.075, "output": 0.30},
-    "gemini-2.5-flash-preview-05-20": {"input": 0.075, "output": 0.30},
-    # Pro (heavy)
-    "gemini-2.5-pro": {"input": 1.25, "output": 5.00},
+    # Retired models are billed as the model Google routes them to
+    # (https://ai.google.dev/gemini-api/docs/deprecations): since 2026-12-01
+    # gemini-2.5-flash runs as gemini-3.5-flash-lite and gemini-2.5-pro as
+    # gemini-3.8-flash. The 05-20 preview's named replacement is gemini-3.6-flash.
+    "gemini-2.5-flash": {"input": 0.30, "output": 2.50},
+    "gemini-2.5-flash-preview-05-20": {"input": 1.50, "output": 7.50},
+    "gemini-2.5-pro": {"input": 1.50, "output": 7.50},
     "gemini-2.0-flash": {"input": 0.10, "output": 0.40},
 }
 
