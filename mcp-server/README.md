@@ -19,6 +19,10 @@ also be valid at runtime.
 
 Pin the reviewed release after confirming it exists in your npm registry:
 
+Node.js 22.12.0 or newer is required. Version 5.1.0 is the source release
+candidate until its npm artifact and MCP registry record are independently
+verified. The package includes its registry manifest and changelog.
+
 ```bash
 npm install -g agenticorg-mcp-server@5.1.0
 AGENTICORG_API_KEY=your-key agenticorg-mcp

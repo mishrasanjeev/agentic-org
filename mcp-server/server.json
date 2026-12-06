@@ -14,7 +14,41 @@
       "version": "5.1.0",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "AGENTICORG_API_KEY",
+          "description": "API key accepted by the configured endpoint; use this or a delegated grant for authenticated tools.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "AGENTICORG_GRANTEX_TOKEN",
+          "description": "Delegated grant accepted by the configured endpoint; takes precedence over the API key.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "AGENTICORG_BASE_URL",
+          "description": "Reviewed API base URL; defaults to https://app.agenticorg.ai.",
+          "isRequired": false
+        },
+        {
+          "name": "AGENTICORG_MCP_COMMERCE_ONLY",
+          "description": "Set true to expose only seller commerce tools and any configured UCP tools.",
+          "isRequired": false
+        },
+        {
+          "name": "AGENTICORG_UCP_PROFILE_URL",
+          "description": "Reviewed merchant UCP profile URL; exposes only capabilities the profile serves.",
+          "isRequired": false
+        },
+        {
+          "name": "AGENTICORG_UCP_AGENT_PROFILE",
+          "description": "Default platform profile URL sent as UCP-Agent when a call omits its profile.",
+          "isRequired": false
+        }
+      ]
     }
   ],
   "tools": [
@@ -127,7 +161,14 @@
     {
       "name": "AGENTICORG_API_KEY",
       "description": "API key from your AgenticOrg dashboard (Settings > API Keys).",
-      "required": true
+      "required": false,
+      "isSecret": true
+    },
+    {
+      "name": "AGENTICORG_GRANTEX_TOKEN",
+      "description": "Delegated grant accepted by the configured endpoint; takes precedence over the API key.",
+      "required": false,
+      "isSecret": true
     },
     {
       "name": "AGENTICORG_BASE_URL",
