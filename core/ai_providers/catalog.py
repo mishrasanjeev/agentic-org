@@ -45,10 +45,22 @@ class EmbeddingModel:
 LLM_CATALOG: tuple[LLMModel, ...] = (
     # https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite
     LLMModel("gemini", "gemini-3.5-flash-lite", 1_048_576, 65_536, supports_vision=True),
-    # Legacy choices stay selectable; existing agents are not migrated.
-    LLMModel("gemini", "gemini-2.5-flash", 1_048_576, 8192),
-    LLMModel("gemini", "gemini-2.5-flash-preview-05-20", 1_048_576, 8192),
-    LLMModel("gemini", "gemini-2.5-pro", 2_097_152, 8192, supports_vision=True),
+    # https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash
+    LLMModel(
+        "gemini", "gemini-3.8-flash", 1_048_576, 65_536,
+        notes="Opt-in for harder reasoning; about 3x the cost of 3.5 Flash-Lite per call.",
+    ),
+    # Legacy choices stay selectable; existing agents are not migrated. Google
+    # retired these and routes them: 2.5 Flash to 3.5 Flash-Lite, 2.5 Pro to 3.8 Flash.
+    LLMModel(
+        "gemini", "gemini-2.5-flash", 1_048_576, 8192,
+        notes="Retired 2026-12-01; served as gemini-3.5-flash-lite.",
+    ),
+    LLMModel("gemini", "gemini-2.5-flash-preview-05-20", 1_048_576, 8192, notes="Retired by Google."),
+    LLMModel(
+        "gemini", "gemini-2.5-pro", 2_097_152, 8192, supports_vision=True,
+        notes="Retired 2026-12-01; served as gemini-3.8-flash.",
+    ),
     LLMModel("gemini", "gemini-2.0-flash-exp", 1_048_576, 8192),
     # OpenAI
     LLMModel("openai", "gpt-4o", 128_000, 16_384, supports_vision=True),

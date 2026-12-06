@@ -168,7 +168,7 @@ class TestComplexQueryRoutesToTier3:
         )
         assert len(long_query) >= 500
         model = router.route(query=long_query, config={})
-        assert model == "gemini-2.5-pro"
+        assert model == "gemini-3.8-flash"
 
     def test_medium_query_routes_to_tier2(self):
         router = _make_router(routing="auto", llm_mode="cloud")
@@ -207,7 +207,7 @@ class TestForcedTierOverridesAuto:
         router = _make_router(routing="tier3", llm_mode="cloud")
         model = router.route(query="Hi", config={})
         # Tier 3 = pro after the spend-cap rework.
-        assert model == "gemini-2.5-pro"
+        assert model == "gemini-3.8-flash"
 
     def test_per_agent_config_overrides_global(self):
         """Agent-level routing config should override the global setting."""
@@ -216,8 +216,8 @@ class TestForcedTierOverridesAuto:
             query="Hi",
             config={"routing": "tier3"},
         )
-        # tier3 -> gemini-2.5-pro, definitely not the tier1 flash-lite.
-        assert model == "gemini-2.5-pro"
+        # tier3 -> gemini-3.8-flash, definitely not the tier1 flash-lite.
+        assert model == "gemini-3.8-flash"
 
     def test_per_agent_tier1_overrides_global_tier3(self):
         router = _make_router(routing="tier3", llm_mode="cloud")
@@ -360,8 +360,8 @@ class TestFallbackWhenRouteLLMUnavailable:
         router = _make_router(routing="auto", llm_mode="cloud", routellm_available=False)
         long_q = "b" * 600
         model = router.route(query=long_q, config={})
-        # Tier3 = pro after the spend-cap rework.
-        assert model == "gemini-2.5-pro"
+        # Tier3 = 3.8 Flash, which Google serves for retired 2.5 Pro requests.
+        assert model == "gemini-3.8-flash"
 
     def test_routellm_import_failure_does_not_crash(self):
         """Even if RouteLLM import raises, the module should load fine."""
@@ -403,7 +403,7 @@ class TestFallbackWhenRouteLLMUnavailable:
         router = router_mod.SmartLLMRouter()
         model = router.route(query="x" * 600, config={})
 
-        assert model == "gemini-2.5-pro"
+        assert model == "gemini-3.8-flash"
         assert router_mod._ROUTELLM_AVAILABLE is False
 
 

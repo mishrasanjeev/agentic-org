@@ -1035,6 +1035,14 @@ def _health(rates: dict[tuple[str, str], float] | None = None):
 
 
 class TestCostAware:
+    @pytest.fixture(autouse=True)
+    def _fixed_gemini_price(self, monkeypatch):
+        # These tests are about the selection rule, so pin a Gemini price below
+        # gpt-4o-mini; the real 2.5 Flash rate follows Google's routing and moves.
+        from core.llm.router import GEMINI_PRICE_PER_1M
+
+        monkeypatch.setitem(GEMINI_PRICE_PER_1M, "gemini-2.5-flash", {"input": 0.075, "output": 0.30})
+
     def test_the_cheapest_healthy_candidate_wins(self, gateway_on):
         policy = _policy(targets=CANDIDATES, cost_aware=True)
         with (

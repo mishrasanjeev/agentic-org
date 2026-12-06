@@ -30,7 +30,7 @@ def test_tier1_default_is_flash_lite() -> None:
         f"tier1 must default to gemini-3.5-flash-lite, got {CLOUD_TIERS['tier1']!r}"
     )
     assert CLOUD_TIERS["tier2"] == "gemini-3.5-flash-lite"
-    assert CLOUD_TIERS["tier3"] == "gemini-2.5-pro"
+    assert CLOUD_TIERS["tier3"] == "gemini-3.8-flash"
 
 
 def test_pricing_table_includes_flash_lite_and_pro() -> None:
@@ -41,6 +41,7 @@ def test_pricing_table_includes_flash_lite_and_pro() -> None:
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
         "gemini-2.5-pro",
+        "gemini-3.8-flash",
     ):
         assert model in GEMINI_PRICE_PER_1M, (
             f"missing pricing for {model} — cost calc will fall back to flash"
@@ -69,9 +70,18 @@ def test_gemini_cost_usd_uses_known_pricing() -> None:
     cost = gemini_cost_usd("gemini-2.5-flash-lite", 1_000_000, 1_000_000)
     assert cost == pytest.approx(0.14, abs=0.005)
 
-    # 1M input + 1M output at pro rates ($1.25 + $5.00)
+    # 2.5 Pro is served and billed as 3.8 Flash ($1.50 + $7.50 at the 2027 price).
     cost_pro = gemini_cost_usd("gemini-2.5-pro", 1_000_000, 1_000_000)
-    assert cost_pro == pytest.approx(6.25, abs=0.05)
+    assert cost_pro == pytest.approx(9.00, abs=0.05)
+
+
+def test_retired_gemini_models_are_priced_as_the_model_that_serves_them() -> None:
+    """Google routes retired 2.5 models; recorded spend must use the routed rate."""
+    from core.llm.router import GEMINI_PRICE_PER_1M
+
+    assert GEMINI_PRICE_PER_1M["gemini-2.5-flash"] == GEMINI_PRICE_PER_1M["gemini-3.5-flash-lite"]
+    assert GEMINI_PRICE_PER_1M["gemini-2.5-pro"] == GEMINI_PRICE_PER_1M["gemini-3.8-flash"]
+    assert GEMINI_PRICE_PER_1M["gemini-2.5-flash-preview-05-20"] == GEMINI_PRICE_PER_1M["gemini-3.6-flash"]
 
 
 def test_gemini_cost_usd_unknown_model_falls_back_nonzero() -> None:

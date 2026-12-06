@@ -34,7 +34,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 MODEL = "gemini-2.5-flash"
-# 4M input tokens at $0.075/M plus 1M output tokens at $0.30/M.
+# 1M input tokens at $0.30/M plus 120k output tokens at $2.50/M (2.5 Flash is
+# billed at 3.5 Flash-Lite rates since Google retired it on 2026-12-01).
 CALL_COST = 0.60
 
 
@@ -55,7 +56,7 @@ class _FakeGeminiModels:
 
     async def generate_content(self, *, model, contents, config):
         self.calls += 1
-        usage = SimpleNamespace(prompt_token_count=4_000_000, candidates_token_count=1_000_000)
+        usage = SimpleNamespace(prompt_token_count=1_000_000, candidates_token_count=120_000)
         return SimpleNamespace(text="Synthetic summary", usage_metadata=usage, candidates=[])
 
 

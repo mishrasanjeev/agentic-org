@@ -66,6 +66,53 @@ def test_other_older_gemini_models_keep_the_provider_thinking_default(monkeypatc
     assert "thinking_config" not in config
 
 
+@pytest.mark.parametrize("model", ["gemini-3.8-flash", "models/gemini-3.8-flash", "gemini-3.6-flash"])
+def test_gemini_3_flash_sends_no_sampling_and_keeps_the_provider_thinking_default(monkeypatch, model):
+    # Gemini 3.x ignores temperature and later models reject it (HTTP 400); Flash
+    # already thinks at medium by default, so nothing extra is asked for.
+    from google.genai import types
+
+    from core.langgraph import llm_factory
+    from core.llm.gemini_config import generation_config
+
+    monkeypatch.setattr(llm_factory, "_resolve_cloud_api_key", lambda *_: "synthetic-key")
+    llm = llm_factory._build_gemini_model(model, 0.2, 1234, TENANT)
+    config = llm._prepare_params(stop=None).model_dump(exclude_none=True)
+    assert "temperature" not in config
+    assert "thinking_config" not in config
+    assert config["max_output_tokens"] == 1234
+    native = types.GenerateContentConfig(**generation_config(model, 0.2, 1234))
+    assert native.temperature is None and native.thinking_config is None
+
+
+def test_gemini_38_flash_is_a_catalogue_choice_but_not_a_thinking_level_target():
+    from core.ai_providers.catalog import find_llm
+    from core.schemas.api import LLMConfig
+
+    assert find_llm("gemini", "gemini-3.8-flash") is not None
+    assert LLMConfig(model="gemini-3.8-flash").thinking_level is None
+    with pytest.raises(ValueError):
+        LLMConfig(model="gemini-3.8-flash", thinking_level="medium")
+
+
+def test_e2e_seed_agents_use_the_default_model_with_medium_thinking():
+    import importlib.util
+    import pathlib
+
+    path = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "seed_e2e_demo_agents.py"
+    spec = importlib.util.spec_from_file_location("seed_e2e_demo_agents", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from core.schemas.api import LLMConfig
+
+    llm = LLMConfig(**module._E2E_LLM)
+    assert (llm.model, llm.fallback_model, llm.thinking_level) == (
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "medium",
+    )
+
+
 def test_native_gemini_25_flash_request_asks_for_dynamic_thinking():
     from google.genai import types
 
