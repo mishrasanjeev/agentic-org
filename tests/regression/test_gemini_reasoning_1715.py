@@ -41,15 +41,40 @@ def test_langgraph_builds_reasoning_request_not_minimal_default(monkeypatch, mod
     credential.assert_called_once_with("gemini", TENANT)
 
 
-def test_older_gemini_keeps_its_supported_sampling_parameters(monkeypatch):
+@pytest.mark.parametrize("model", ["gemini-2.5-flash", "models/gemini-2.5-flash", "gemini-2.5-flash-preview-05-20"])
+def test_gemini_25_flash_asks_for_dynamic_thinking_and_keeps_sampling(monkeypatch, model):
+    # Omitting thinking_config stopped thinking in December 2026 (agents misread a
+    # Rs 3.5 Cr contract as 800000), so the request must ask for it explicitly.
     from core.langgraph import llm_factory
 
     monkeypatch.setattr(llm_factory, "_resolve_cloud_api_key", lambda *_: "synthetic-key")
-    llm = llm_factory._build_gemini_model("gemini-2.5-flash", 0.2, 1234, TENANT)
+    llm = llm_factory._build_gemini_model(model, 0.2, 1234, TENANT)
     config = llm._prepare_params(stop=None).model_dump(exclude_none=True)
     assert config["temperature"] == 0.2
     assert config["max_output_tokens"] == 1234
+    assert config["thinking_config"] == {"thinking_budget": -1}
+
+
+@pytest.mark.parametrize("model", ["gemini-2.5-flash-lite", "gemini-2.5-pro"])
+def test_other_older_gemini_models_keep_the_provider_thinking_default(monkeypatch, model):
+    from core.langgraph import llm_factory
+
+    monkeypatch.setattr(llm_factory, "_resolve_cloud_api_key", lambda *_: "synthetic-key")
+    llm = llm_factory._build_gemini_model(model, 0.2, 1234, TENANT)
+    config = llm._prepare_params(stop=None).model_dump(exclude_none=True)
+    assert config["temperature"] == 0.2
     assert "thinking_config" not in config
+
+
+def test_native_gemini_25_flash_request_asks_for_dynamic_thinking():
+    from google.genai import types
+
+    from core.llm.gemini_config import generation_config
+
+    config = types.GenerateContentConfig(**generation_config("gemini-2.5-flash", 0.2, 1234))
+    assert config.thinking_config is not None
+    assert config.thinking_config.thinking_budget == -1
+    assert config.temperature == 0.2
 
 
 @pytest.mark.asyncio
