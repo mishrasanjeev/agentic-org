@@ -6,6 +6,26 @@ from pathlib import Path
 import pytest
 
 
+def test_hosted_mcp_stages_use_the_same_reviewed_node_image() -> None:
+    root = Path(__file__).resolve().parents[2]
+    dockerfile = (root / "mcp-server/Dockerfile.hosted").read_text(encoding="utf-8")
+    images = [line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    expected = (
+        "node:26.14.0-slim@sha256:"
+        "0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389"
+    )
+    assert images == [expected, expected]
+
+
+def test_hosted_mcp_builder_copies_registry_metadata_before_release_tests() -> None:
+    root = Path(__file__).resolve().parents[2]
+    dockerfile = (root / "mcp-server/Dockerfile.hosted").read_text(encoding="utf-8")
+    builder = dockerfile.split("\nFROM ", 2)[1]
+    copies = [line for line in builder.splitlines() if line.startswith("COPY ")]
+    manifest_copy = next(line for line in copies if "mcp-server/server.json" in line.split()[1:-1])
+    assert builder.index(manifest_copy) < builder.index("RUN npm test && npm prune --omit=dev")
+
+
 @pytest.mark.parametrize("dockerfile", ["Dockerfile.ui", "Dockerfile.ui.cloudrun"])
 def test_ui_runtime_installs_fixed_security_packages(dockerfile: str) -> None:
     root = Path(__file__).resolve().parents[2]

@@ -4,16 +4,16 @@
 # MCP_ALLOWED_HOSTS) come from the Cloud Run service; the platform key is a Secret Manager reference.
 # Network mode instead takes MCP_NETWORK_DIRECTORY_URL and AGENTICORG_NETWORK_SERVICE_TOKEN (a secret).
 
-FROM node:26.12.1-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS build
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 WORKDIR /app
 COPY mcp-server/package.json mcp-server/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY mcp-server/tsconfig.json ./
+COPY mcp-server/tsconfig.json mcp-server/server.json ./
 COPY mcp-server/src ./src
 COPY mcp-server/test ./test
 RUN npm test && npm prune --omit=dev
 
-FROM node:26.12.1-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
 # CVE-2026-109518: patch APT without its vulnerable download retry path.

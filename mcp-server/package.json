@@ -19,6 +19,9 @@
     "agenticorg-mcp": "dist/index.js"
   },
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mishrasanjeev/agentic-org.git"
@@ -35,16 +38,18 @@
   ],
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "server.json"
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node test/mcp-server-smoke.mjs && node test/ucp-checkout-tools.mjs && node test/hosted-http.mjs && node test/hosted-network.mjs && node --test test/hosted-security.mjs",
+    "test": "npm run build && node --test test/release-metadata.mjs && node test/mcp-server-smoke.mjs && node test/ucp-checkout-tools.mjs && node test/hosted-http.mjs && node test/hosted-network.mjs && node --test test/hosted-security.mjs",
     "prepublishOnly": "npm run build",
     "start:hosted": "node dist/http.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

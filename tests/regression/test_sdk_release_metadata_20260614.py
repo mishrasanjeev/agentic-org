@@ -61,6 +61,16 @@ def test_mcp_server_release_metadata_is_lockstep_and_runtime_truthful() -> None:
     assert server_json["version"] == package_json["version"]
     assert server_json["packages"][0]["version"] == package_json["version"]
     assert len(server_json["description"]) <= 100
+    assert package_json["engines"]["node"] == ">=22.12.0"
+    assert package_lock["packages"][""]["engines"] == package_json["engines"]
+    assert "server.json" in package_json["files"]
+    assert package_json["mcpName"] == server_json["name"]
+    registry_env = {
+        item["name"]: item for item in server_json["packages"][0]["environmentVariables"]
+    }
+    for name in ("AGENTICORG_API_KEY", "AGENTICORG_GRANTEX_TOKEN"):
+        assert registry_env[name]["isSecret"] is True
+        assert registry_env[name]["isRequired"] is False
 
     expected_tools = {
         "list_agents",
