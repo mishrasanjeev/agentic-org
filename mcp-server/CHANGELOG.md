@@ -9,6 +9,8 @@
   neither is mandatory for public discovery alone. Runtime authorization is unchanged.
 - Check the actual stdio handshake version as well as package, lockfile and
   registry metadata alignment.
+- Refresh both hosted image stages to the reviewed, digest-pinned Node.js
+  26.14.0 runtime while preserving the OS package floors and authorization guards.
 
 ### Added
 - Network mode server metadata: title `AgenticOrg shopping network`, website, https icons and
