@@ -80,12 +80,12 @@ dependencies = [
     "alembic>=1.20.1",
     "redis[hiredis]>=5.2.0",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
     "cryptography>=50.0.2",
     # QR codes for authenticator-app MFA enrolment, rendered server-side as SVG.
     "segno>=1.6.6",
     "PyJWT[crypto]>=2.15.1",
-    "passlib[bcrypt]>=1.9.5",
+    "passlib[bcrypt]>=1.9.6",
     "httpx>=0.29.0",
     "mcp>=1.30.0,<2",
     # Twilio webhook signatures are protocol-defined HMAC-SHA1. Delegate
@@ -96,13 +96,13 @@ dependencies = [
     # Sessions when STRIPE_SECRET_KEY and price IDs are configured.
     "stripe>=15.6.2,<16",
     # Keep the SDK floor aligned with langchain-google-genai 4.5.x.
-    "google-genai>=3.6.1",
+    "google-genai>=3.7.0",
     "anthropic>=0.125.0",
     "openai>=2.54.0",
     "google-cloud-storage>=2.18.0",
-    "google-cloud-secret-manager>=2.32.0",
-    "google-api-python-client>=2.202.0",
-    "google-auth>=2.63.1",
+    "google-cloud-secret-manager>=2.33.0",
+    "google-api-python-client>=2.203.0",
+    "google-auth>=2.63.3",
     "dnspython>=2.9.2",
     "structlog>=24.4.0",
     # Capped below the 1.46 / 0.67 family: it moved the logs API to
@@ -117,8 +117,8 @@ dependencies = [
     "langgraph>=1.2.24",
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.3",
-    "langchain-anthropic>=1.7.13",
-    "langchain-openai>=1.8.5",
+    "langchain-anthropic>=1.8.0",
+    "langchain-openai>=1.8.6",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
     "langgraph-checkpoint-postgres==3.2.1",
@@ -152,7 +152,7 @@ dependencies = [
     # Insights tables as Parquet (core/insights/export.py).
     "pyarrow>=26.0.1",
     "pywebpush>=2.5.0",
-    "authlib>=1.9.10",
+    "authlib>=1.9.11",
     "reportlab>=4.5.1",
     "google-cloud-kms>=3.19.0",
     # SECURITY 2026-10-21: Pillow 13.0.0 fixes JPEG, TIFF and GIF decoder

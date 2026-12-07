@@ -21,6 +21,14 @@ def test_browser_runner_images_match_the_locked_playwright_version() -> None:
         assert len(image.rsplit("sha256:", 1)[1]) == 64
 
 
+def test_channel_browser_runner_uses_the_same_reviewed_image() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8"))
+    source = (ROOT / "testing/channels/Dockerfile.browser").read_text(encoding="utf-8")
+    image = next(line.split()[1] for line in source.splitlines() if line.startswith("FROM "))
+    assert image == compose["services"]["e2e"]["image"]
+    assert image == compose["services"]["e2e-decisions"]["image"]
+
+
 def test_exact_observability_pins_move_as_one_release_family() -> None:
     requirements = {}
     for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
