@@ -19,6 +19,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -232,7 +233,7 @@ async def test_the_guard_refuses_the_shared_pool_on_a_foreign_loop(
 
 
 async def test_the_guard_only_reports_by_default(
-    shared_pool: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    shared_pool: AsyncEngine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Warn is the default: the guard reports, and the outcome is unchanged."""
     import core.database as db_mod
@@ -240,15 +241,33 @@ async def test_the_guard_only_reports_by_default(
     tenant_id = uuid.uuid4()
     await _unrelated_request(tenant_id)
     assert db_mod.cross_loop_guard_mode() == "warn"
+    owner_loop = asyncio.get_running_loop()
+    owner_dispatches: list[bool] = []
+    foreign_loops: list[asyncio.AbstractEventLoop] = []
+    owner_loop.call_soon(owner_dispatches.append, True)
 
     def _use_the_shared_engine_on_another_loop() -> None:
-        asyncio.run(_unrelated_request(tenant_id))
+        async def _reuse() -> None:
+            foreign_loops.append(asyncio.get_running_loop())
+            await _unrelated_request(tenant_id)
+
+        asyncio.run(_reuse())
 
     # Warn mode lets it through, and it then fails the way it always did: the
     # guard adds a log line and a counter, never a different outcome.
-    with pytest.raises(Exception) as exc_info:  # noqa: PT011 - asyncpg's own failure
-        await asyncio.to_thread(_use_the_shared_engine_on_another_loop)
+    # Park the owning loop while the foreign loop fails. Concurrent read/write
+    # callbacks on one asyncpg protocol are unsupported and can segfault instead
+    # of returning the cross-loop error this negative test needs to inspect.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(Exception) as exc_info:  # noqa: PT011 - asyncpg's own failure
+            pool.submit(_use_the_shared_engine_on_another_loop).result(timeout=5)
+
+    assert owner_dispatches == [], "the owning loop must stay parked during foreign access"
+    assert len(foreign_loops) == 1 and foreign_loops[0] is not owner_loop
+    assert not isinstance(exc_info.value, TimeoutError), "the driver must fail, not time out"
     assert not isinstance(exc_info.value, db_mod.CrossLoopConnectionError)
+    assert "db_cross_loop_use:" in caplog.text
+    assert db_mod.cross_loop_guard_mode() == "warn"
 
 
 async def test_the_guard_sees_a_warm_pooled_connection_reused_on_another_loop(
