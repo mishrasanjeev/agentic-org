@@ -6,15 +6,19 @@ from pathlib import Path
 import pytest
 
 
-def test_hosted_mcp_stages_use_the_same_reviewed_node_image() -> None:
+def test_hosted_mcp_stages_use_reviewed_pinned_images() -> None:
     root = Path(__file__).resolve().parents[2]
     dockerfile = (root / "mcp-server/Dockerfile.hosted").read_text(encoding="utf-8")
     images = [line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM ")]
-    expected = (
+    builder = (
         "node:26.14.0-slim@sha256:"
         "0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389"
     )
-    assert images == [expected, expected]
+    runtime = (
+        "gcr.io/distroless/nodejs26-debian13:nonroot@sha256:"
+        "856db4bb580bcae43603aeba041fb63ed778add6d65a48a09dcdf6005a271b2c"
+    )
+    assert images == [builder, runtime]
 
 
 def test_hosted_mcp_builder_copies_registry_metadata_before_release_tests() -> None:
@@ -88,12 +92,19 @@ def test_api_runtime_rejects_cached_vulnerable_packages(package: str, minimum: s
 def test_mcp_runtime_requires_fixed_security_packages(package: str, minimum: str) -> None:
     root = Path(__file__).resolve().parents[2]
     runtime = (root / "mcp-server/Dockerfile.hosted").read_text(encoding="utf-8").rsplit("FROM ", 1)[1]
-    assert "apt-get -o Acquire::Retries=0 update" in runtime
-    upgrade = next(line for line in runtime.splitlines() if "--only-upgrade" in line)
-    assert package in upgrade.split("--only-upgrade", 1)[1].split()
-    check = f'dpkg --compare-versions "$(dpkg-query -W -f=\'${{Version}}\' {package})" ge \'{minimum}\''
-    assert check in runtime
-    assert runtime.index(check) < runtime.index("USER node")
+    audit = (root / "mcp-server/test/runtime-image.mjs").read_text(encoding="utf-8")
+    assert "source=/app/test/runtime-image.mjs,target=/runtime-image.mjs" in runtime
+    assert '["/nodejs/bin/node", "/runtime-image.mjs"]' in runtime
+    assert runtime.index("USER 1000:1000") < runtime.index("RUN --mount=")
+    if package in {"apt", "libapt-pkg7.0", "openssl-provider-legacy"}:
+        exclusions = audit.split("const excludedPackages = [", 1)[1].split("];", 1)[0]
+        assert f'"{package}"' in exclusions
+        assert "assert.equal(packages.has(name), false" in audit
+    else:
+        assert f'["{package}", "{minimum}"]' in audit
+        assert "assert.equal(packages.get(name), version" in audit
+    assert "Do not remove scanner package metadata" in audit
+    assert "rm " not in runtime
 
 
 @pytest.mark.parametrize("filename", ["Dockerfile", "Dockerfile.tools"])
