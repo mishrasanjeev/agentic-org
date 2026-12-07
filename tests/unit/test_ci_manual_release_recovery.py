@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
+"""Manual CI recovery retains release gates and never enables deployment."""
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _workflow() -> dict:
+    source = (ROOT / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(source)
+    # PyYAML 1.1 treats GitHub's literal "on" key as the boolean True.
+    if True in workflow:
+        workflow["on"] = workflow.pop(True)
+    return workflow
+
+
+def _release_condition(job: dict) -> None:
+    condition = " ".join(job["if"].split())
+    assert condition.startswith(
+        "(github.event_name != 'workflow_dispatch' || "
+        "inputs.validate_release_artifacts == true) && "
+    )
+    assert "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&" in condition
+    assert condition.endswith("needs.classify-changes.outputs.docs_only != 'true'")
+
+
+def test_manual_release_recovery_and_production_e2e_are_separate_opt_ins() -> None:
+    inputs = _workflow()["on"]["workflow_dispatch"]["inputs"]
+    for name in ("validate_release_artifacts", "run_post_deploy_e2e"):
+        assert inputs[name]["type"] == "boolean"
+        assert inputs[name]["default"] is False
+        assert inputs[name]["required"] is False
+
+
+@pytest.mark.parametrize("name", ["release-acceptance", "build"])
+def test_recovery_requires_explicit_opt_in_main_or_tag_and_normal_dependencies(name: str) -> None:
+    job = _workflow()["jobs"][name]
+    _release_condition(job)
+    expected = {
+        "classify-changes", "frontend-validation", "frontend-quality",
+        "unit-tests", "integration-tests", "security-scan",
+    }
+    if name == "build":
+        expected.add("release-acceptance")
+    assert set(job["needs"]) == expected
+
+
+def test_recovery_does_not_enable_production_deployment_or_e2e() -> None:
+    jobs = _workflow()["jobs"]
+    assert jobs["deploy-production"]["if"].strip() == (
+        "${{ false && needs.classify-changes.outputs.docs_only != 'true' }}"
+    )
+    assert "inputs.run_post_deploy_e2e == true" in jobs["e2e-tests"]["if"]
+    assert "validate_release_artifacts" not in jobs["e2e-tests"]["if"]
+    assert jobs["build"]["permissions"] == {"id-token": "write", "contents": "read"}
+
+
+@pytest.mark.parametrize("change", ["missing-opt-in", "wrong-branch", "missing-path-classification"])
+def test_release_condition_contract_rejects_missing_guards(change: str) -> None:
+    job = deepcopy(_workflow()["jobs"]["build"])
+    old, new = {
+        "missing-opt-in": (" || inputs.validate_release_artifacts == true", ""),
+        "wrong-branch": ("refs/heads/main", "refs/heads/other"),
+        "missing-path-classification": ("needs.classify-changes.outputs.docs_only != 'true'", "true"),
+    }[change]
+    assert old in job["if"]
+    job["if"] = job["if"].replace(old, new)
+    with pytest.raises(AssertionError):
+        _release_condition(job)
