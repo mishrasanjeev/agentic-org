@@ -2,6 +2,12 @@
 
 ## Unreleased - Release integration fixes
 
+- Use a digest-pinned minimal Debian 13 Node.js runtime for the hosted MCP
+  endpoint, omitting unneeded login, mount, terminal and package-manager
+  components. Check the actual retained security-fixed library versions,
+  preserved scanner metadata, Node version and non-root identity during the
+  image build. Application dependencies, authorization, flags and secret
+  references are unchanged.
 - Make the tool gateway's `execute` audit rows usable as evidence. A dispatched call's row
   now names what authorised it (`authorized_by`: `grant`, `run_grant` or `legacy_scopes`)
   and the `grant_id` of the grant verified for it (plus `run_grant_id` when the run's grant
