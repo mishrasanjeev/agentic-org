@@ -102,7 +102,7 @@ dependencies = [
     "google-cloud-storage>=2.18.0",
     "google-cloud-secret-manager>=2.32.0",
     "google-api-python-client>=2.202.0",
-    "google-auth>=2.63.1",
+    "google-auth>=2.63.3",
     "dnspython>=2.9.2",
     "structlog>=24.4.0",
     # Capped below the 1.46 / 0.67 family: it moved the logs API to
