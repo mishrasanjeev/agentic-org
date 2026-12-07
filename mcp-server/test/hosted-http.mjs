@@ -11,9 +11,11 @@ const KEY = "synthetic-hosted-platform-key";
 const ACCESS = "synthetic-caller-token-0123456789abcdef";
 const AGENT = "https://platform.example/profiles/demo-buyer.json";
 const calls = [];
+let merchantRequests = 0;
 let merchantBase = "";
 
 const merchant = http.createServer((req, res) => {
+  merchantRequests += 1;
   let raw = "";
   req.setEncoding("utf8");
   req.on("data", (c) => (raw += c));
@@ -86,6 +88,17 @@ async function connect() {
 }
 
 try {
+  await check("health aliases are local, credential-free and disclose only status", async () => {
+    const before = merchantRequests;
+    for (const path of ["/health", "/health?ready=1", "/healthz"]) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 200, path);
+      assert.deepEqual(await response.json(), { status: "ok" });
+    }
+    assert.equal((await fetch(`${base}/health`, { method: "POST", body: "{}" })).status, 404);
+    assert.equal(merchantRequests, before, "health never discovers or calls a merchant");
+  });
+
   await check("exposes exactly the shop tools; no completion, cart, order, agent or seller tool", async () => {
     const client = await connect();
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
@@ -162,6 +175,9 @@ try {
     const url = `http://127.0.0.1:${srv.address().port}/mcp`;
     const init = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
     const opts = { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", Authorization: `Bearer ${ACCESS}` }, body: JSON.stringify(init) };
+    for (const path of ["/health", "/healthz"]) {
+      assert.equal((await fetch(`http://127.0.0.1:${srv.address().port}${path}`)).status, 200);
+    }
     assert.notEqual((await fetch(url, opts)).status, 429);
     const second = await fetch(url, opts);
     assert.equal(second.status, 429);

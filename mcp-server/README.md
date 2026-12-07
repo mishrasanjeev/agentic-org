@@ -206,10 +206,14 @@ is no completion, cancel, cart, order, agent or seller tool, so nothing it does 
 | `MCP_RATE_PER_CLIENT_PER_MINUTE` / `MCP_RATE_GLOBAL_PER_MINUTE` | Fixed one-minute limits per client (default 30) and per instance (default 300); over them, 429 with `Retry-After`. |
 | `MCP_TRUSTED_PROXY_HOPS` | Default 0: ignore forwarded addresses and limit by socket. Set only for a reviewed ingress topology with no bypass path; the rightmost configured proxy suffix is used. On Cloud Run without a load balancer, `1` uses the client address Google's front end appends. |
 
-Requests are limited to 64 KiB, `GET /healthz` answers `{"status":"ok"}`, and each request logs
+Requests are limited to 64 KiB, `GET /health` answers `{"status":"ok"}`, and each request logs
 its JSON-RPC method, status and duration, never bodies or keys. With `MCP_ACCESS_TOKEN` set, every MCP request
 requires that credential before merchant discovery or tool execution; in anonymous mode it requires
 none. OAuth discovery is not implemented. Invalid rate settings fail at startup.
+
+Use `/health` for Cloud Run probes: [some paths ending in `z` are reserved](https://docs.cloud.google.com/run/docs/known-issues#reserved_url_paths)
+by the platform. `/healthz` remains a compatible local alias. Both health paths are local,
+return only the status object, and make no registry, merchant or gateway calls.
 
 #### Network mode: every shop on the AgenticOrg network
 

@@ -13,6 +13,8 @@
   26.14.0 runtime while preserving the OS package floors and authorization guards.
 
 ### Added
+- A `GET /health` probe suitable for Cloud Run that performs no external I/O;
+  retain `/healthz` as a compatible alias with the same minimal status response.
 - Network mode server metadata: title `AgenticOrg shopping network`, website, https icons and
   instructions, and the no-auth security scheme in every tool's `_meta`.
 - `MCP_OPENAI_APPS_CHALLENGE`: the ChatGPT app directory's domain-verification token at

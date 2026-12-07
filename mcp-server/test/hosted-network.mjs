@@ -12,6 +12,7 @@ import { NETWORK_TOOLS, fanOutRequest, sameProducts, shuffled, validGtin } from 
 const SERVICE = "synthetic-network-service-token-0123456789";
 const AGENT = "https://platform.example/profiles/network.json";
 const calls = [];
+let registryReads = 0;
 
 function listen(server) {
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${server.address().port}`)));
@@ -77,6 +78,7 @@ const api = http.createServer((req, res) =>
   collect(req, (body) => {
     const path = req.url.split("?")[0];
     if (req.method === "GET" && path === "/api/v1/network/merchants") {
+      registryReads += 1;
       return json(res, {
         shops: [
           { slug: "tea-corner", name: "Tea Corner", categories: ["tea"], profile_url: `${teaBase}/.well-known/ucp` },
@@ -138,6 +140,17 @@ async function connect() {
 }
 
 try {
+  await check("network health aliases do not access the registry, shops or gateway", async () => {
+    const before = { calls: calls.length, registryReads };
+    for (const path of ["/health", "/health?ready=1", "/healthz"]) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 200, path);
+      assert.deepEqual(await response.json(), { status: "ok" });
+    }
+    assert.equal((await fetch(`${base}/health`, { method: "POST", body: "{}" })).status, 404);
+    assert.deepEqual({ calls: calls.length, registryReads }, before);
+  });
+
   await check("introduces itself with a title, website, icons and instructions", async () => {
     const client = await connect();
     const info = client.getServerVersion();

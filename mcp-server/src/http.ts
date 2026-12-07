@@ -241,7 +241,8 @@ export function createHostedHandler(config: HostedConfig) {
   return async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const started = now();
     const path = (req.url ?? "/").split("?")[0];
-    if (path === "/healthz" && req.method === "GET") return send(res, 200, { status: "ok" });
+    // Cloud Run reserves some z-ending paths; keep the legacy local probe too.
+    if ((path === "/health" || path === "/healthz") && req.method === "GET") return send(res, 200, { status: "ok" });
     if (!config.allowedHosts.has(hostName(req.headers.host))) {
       return rpcError(res, 403, -32000, "Host not allowed.");
     }
