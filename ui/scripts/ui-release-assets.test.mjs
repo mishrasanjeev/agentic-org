@@ -66,7 +66,7 @@ test('different bytes at a shared URL refuse preparation before output is create
   await assert.rejects(stat(input.output), { code: 'ENOENT' });
 });
 
-for (const image of ['registry.example/ui:latest', 'registry.example/ui@sha256:bad', `${currentImage}\nRUN echo unsafe`]) {
+for (const image of ['registry.example/ui:latest', 'registry.example/ui@sha256:bad', `${currentImage}\n`, `${currentImage}\nRUN echo unsafe`]) {
   test(`mutable or malformed image is refused: ${JSON.stringify(image)}`, async (t) => {
     const input = await fixture(t);
     await assert.rejects(prepareAssetContexts({ ...input, currentImage: image }), /pinned by SHA-256/);

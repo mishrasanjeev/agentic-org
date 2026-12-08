@@ -12,6 +12,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function immutableImage(value) {
   if (typeof value !== 'string'
+      || value !== value.trim()
       || !/^[a-z0-9][a-z0-9.:/_-]*\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/.test(value)
       || value.includes('//')) {
     throw new Error('Every UI input must be a repository image pinned by SHA-256 digest');
