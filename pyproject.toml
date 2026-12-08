@@ -108,7 +108,7 @@ dependencies = [
     # Capped below the 1.46 / 0.67 family: it moved the logs API to
     # opentelemetry.logs with a new get_logger signature, and FastAPI's native
     # telemetry still calls the old one (TypeError on every request).
-    "opentelemetry-api>=1.45.3,<1.46",
+    "opentelemetry-api>=1.46.1,<1.47",
     "opentelemetry-sdk>=1.45.3,<1.46",
     "opentelemetry-exporter-otlp>=1.45.3,<1.46",
     "opentelemetry-instrumentation-fastapi>=0.66b3,<0.67",
