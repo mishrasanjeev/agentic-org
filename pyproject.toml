@@ -65,12 +65,12 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.165.2",
     "uvicorn[standard]>=0.55.0",
     # Held to the 2.1 series to match requirements.txt: the tools image installs
     # these ranges, and 2.1.0's typing changes failed mypy until the code was
     # annotated for them (FINDINGS A-70), so the next minor moves deliberately.
-    "sqlalchemy[asyncio]>=2.1.9,<2.2",
+    "sqlalchemy[asyncio]>=2.1.10,<2.2",
     "asyncpg>=0.32.0",
     "psycopg2-binary>=2.9.13",
     # Agent checkpoint store driver (langgraph-checkpoint-postgres); the binary
@@ -116,7 +116,7 @@ dependencies = [
     "prometheus-client>=0.26.0",
     "langgraph>=1.2.24",
     "langchain>=1.5.2",
-    "langchain-google-genai>=4.5.3",
+    "langchain-google-genai>=4.5.4",
     "langchain-anthropic>=1.8.0",
     "langchain-openai>=1.8.6",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
@@ -164,7 +164,7 @@ dependencies = [
     # Retain the embedding runtime's explicit compatibility and security floors.
     "huggingface-hub>=0.20,<2.0",
     "loguru>=0.7.3,<0.8.0",
-    "mmh3>=5.3.1,<6.0.0",
+    "mmh3>=5.3.2,<6.0.0",
     "numpy>=1.26; python_version == '3.12'",
     "numpy>=2.1.0; python_version == '3.13'",
     "numpy>=2.3.0; python_version >= '3.14'",
@@ -188,7 +188,7 @@ v4 = [
     "preshed==3.0.13; python_version == '3.14'",
     # Browser RPA is a shipped runtime. Keep the Python driver in the
     # production extra; Dockerfile installs the matching Chromium binary.
-    "playwright>=1.65.2,<2",
+    "playwright>=1.65.3,<2",
 ]
 bge-m3 = [
     # Heavy in-process BGE-M3 loader. This pulls PyTorch, so it stays out

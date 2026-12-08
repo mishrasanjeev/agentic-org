@@ -252,7 +252,10 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
 
     now = datetime.now(UTC)
     today = local_today(KOLKATA, now)
-    start = (day_bounds(today, KOLKATA)[0] + timedelta(minutes=1)).replace(microsecond=0)
+    day_start = day_bounds(today, KOLKATA)[0]
+    # Keep the whole historical sequence in the current day, even just after midnight.
+    minute = min(timedelta(minutes=1), (now - day_start) / 8)
+    start = day_start + minute
     tid, company, admin_id, auditor_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     slug = label.lower()
     world.add(Tenant(id=tid, name=f"{label} Holdings", slug=f"{slug}-{tid.hex}", data_region="IN", settings={}))
@@ -267,8 +270,9 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
     fin, hr = uuid.uuid4(), uuid.uuid4()
     world.add(
         Agent(id=fin, tenant_id=tid, name=f"{label} invoice agent", agent_type="ap_processor", domain="finance",
-              **base),
-        Agent(id=hr, tenant_id=tid, name=f"{label} leave agent", agent_type="leave_bot", domain="hr", **base),
+              created_at=start, **base),
+        Agent(id=hr, tenant_id=tid, name=f"{label} leave agent", agent_type="leave_bot", domain="hr",
+              created_at=start, **base),
     )
     trace, correlation, failed_run, ok_run = uuid.uuid4().hex, f"corr-{slug}-{uuid.uuid4().hex}", uuid.uuid4(), (
         uuid.uuid4()
@@ -297,9 +301,9 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
 
     world.add(
         fact(ok_run, fin, "finance", start),
-        fact(failed_run, fin, "finance", start + timedelta(minutes=1), status="failed", error_class="TimeoutError",
+        fact(failed_run, fin, "finance", start + minute, status="failed", error_class="TimeoutError",
              trace_id=trace, correlation_id=correlation),
-        fact(uuid.uuid4(), hr, "hr", start + timedelta(minutes=2)),
+        fact(uuid.uuid4(), hr, "hr", start + minute * 2),
     )
     common = {"trigger_type": "low_confidence", "decision_options": {"options": ["approve"]},
               "expires_at": now + timedelta(days=2)}
@@ -307,14 +311,14 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
     world.add(
         HITLQueue(id=item, tenant_id=tid, agent_id=fin, title=f"{label} invoice approval", assignee_role="cfo",
                   context={"correlation_id": correlation}, status="decided", decision="approve",
-                  decision_by=admin_id, decision_at=start + timedelta(minutes=5), created_at=start, **common),
+                  decision_by=admin_id, decision_at=start + minute * 5, created_at=start, **common),
         HITLQueue(tenant_id=tid, agent_id=hr, title=f"{label} leave approval", assignee_role="chro", context={},
-                  created_at=start + timedelta(minutes=3), **common),
+                  created_at=start + minute * 3, **common),
         ModelGatewayRecord(tenant_id=tid, correlation_id=correlation, use_case="agent_run", provider="gemini",
                            model="gemini-2.5-flash", outcome="error", latency_ms=900, tokens=10, cost_usd=0.001,
-                           created_at=start + timedelta(minutes=1, seconds=1)),
+                           created_at=start + minute + minute / 60),
         RunSpan(tenant_id=tid, trace_id=trace, run_span_id=uuid.uuid4().hex[:16], span_id=uuid.uuid4().hex[:16],
-                name=f"{slug}.llm.call", kind="llm", status="error", started_at=start + timedelta(minutes=1),
+                name=f"{slug}.llm.call", kind="llm", status="error", started_at=start + minute,
                 duration_ms=900),
         AgentFeedback(tenant_id=tid, agent_id=fin, run_id=f"{slug}-r1", feedback_type="correction",
                       created_at=start),
@@ -323,13 +327,13 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
     rows = [
         AuditLog(tenant_id=tid, event_type="agent.run", actor_type="agent", actor_id=str(fin), action="run",
                  outcome="failure", trace_id=trace, details={"note": f"{label} run"},
-                 created_at=start + timedelta(minutes=1)),
+                 created_at=start + minute),
         AuditLog(tenant_id=tid, event_type="hitl.decided", actor_type="user", actor_id=str(admin_id),
                  action="approve", outcome="success", resource_type="hitl_item", resource_id=str(item),
-                 details={"note": f"{label} decision"}, created_at=start + timedelta(minutes=5)),
+                 details={"note": f"{label} decision"}, created_at=start + minute * 5),
         AuditLog(tenant_id=tid, event_type="agent.create", actor_type="user", actor_id=str(admin_id),
                  action="create", outcome="success", details={"name": f"{label} invoice agent"},
-                 created_at=start + timedelta(minutes=6)),
+                 created_at=start + minute * 6),
     ]
     for row in rows:
         row.signature = sign_audit_record(row, key)
@@ -344,14 +348,14 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
     )
     world.add(
         WorkflowRun(tenant_id=tid, workflow_def_id=workflow, status="failed", steps_total=3, steps_completed=1,
-                    started_at=start, completed_at=start + timedelta(minutes=4)),
+                    started_at=start, completed_at=start + minute * 4),
     )
     from core.models.insights import GuardrailEvent, SecurityEventDaily
     from core.models.tool_call import ToolCall
 
     world.add(
         ToolCall(tenant_id=tid, agent_id=fin, tool_name=f"{slug}.post_invoice", connector_name=f"{slug}-ledger",
-                 status="failed", error_code="E1001", latency_ms=250, called_at=start + timedelta(minutes=1)),
+                 status="failed", error_code="E1001", latency_ms=250, called_at=start + minute),
         GuardrailEvent(tenant_id=tid, day=now.date(), stage="input", detector=f"{slug}_pii", action="mask",
                        mode="enforced", count=3),
         SecurityEventDaily(tenant_id=tid, day=now.date(), event_kind="login_failed", count=2),
@@ -368,7 +372,7 @@ def _seed_tenant(world: World, label: str) -> SimpleNamespace:
         ids={str(x) for x in (tid, company, admin_id, auditor_id, fin, hr, failed_run, ok_run, item, connector,
                               workflow)},
         failed_run=failed_run,
-        failed_at=(start + timedelta(minutes=1)).isoformat(),
+        failed_at=(start + minute).isoformat(),
         admin=_request("admin", admin_id, admin=True),
         auditor=_request("auditor", auditor_id),
     )
