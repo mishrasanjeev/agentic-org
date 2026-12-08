@@ -162,7 +162,7 @@ dependencies = [
     # 0.9.1 supports patched Pillow 13; resolve all dependencies normally.
     "fastembed==0.9.1",
     # Retain the embedding runtime's explicit compatibility and security floors.
-    "huggingface-hub>=0.20,<2.0",
+    "huggingface-hub>=2.6.0,<3.0",
     "loguru>=0.7.3,<0.8.0",
     "mmh3>=5.3.1,<6.0.0",
     "numpy>=1.26; python_version == '3.12'",
