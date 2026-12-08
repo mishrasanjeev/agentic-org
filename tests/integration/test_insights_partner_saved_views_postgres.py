@@ -197,10 +197,25 @@ async def test_saved_views_belong_to_their_owner_and_shared_ones_to_the_tenant(w
     assert names == {"Q3 close"}
 
 
+@pytest.mark.parametrize("at_day_boundary", [False, True])
 @pytest.mark.asyncio
-async def test_what_changed_counts_from_the_last_visit(world) -> None:
+async def test_what_changed_counts_from_the_last_visit(world, monkeypatch, at_day_boundary) -> None:
     from api.v1 import insights_saved_views as api
     from core.models.insights import RunFact
+
+    if at_day_boundary:
+        from core.insights import changes
+        from tests.integration import test_insights_isolation_postgres as seed
+
+        moment = datetime(2026, 12, 8, 18, 30, 1, tzinfo=UTC)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
+
+        monkeypatch.setattr(seed, "datetime", Clock)
+        monkeypatch.setattr(changes, "datetime", Clock)
 
     alpha = _seed_tenant(world, "Alpha")
     admin = _person("admin", uuid.uuid4(), admin=True)
