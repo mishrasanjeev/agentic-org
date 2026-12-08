@@ -110,7 +110,7 @@ dependencies = [
     # telemetry still calls the old one (TypeError on every request).
     "opentelemetry-api>=1.45.3,<1.46",
     "opentelemetry-sdk>=1.45.3,<1.46",
-    "opentelemetry-exporter-otlp>=1.45.3,<1.46",
+    "opentelemetry-exporter-otlp>=1.46.1,<1.47",
     "opentelemetry-instrumentation-fastapi>=0.66b3,<0.67",
     "wrapt>=1.17.3",
     "prometheus-client>=0.26.0",

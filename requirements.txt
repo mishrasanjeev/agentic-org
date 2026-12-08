@@ -97,7 +97,7 @@ google-auth==2.63.3
 structlog==25.5.0
 opentelemetry-api==1.45.3
 opentelemetry-sdk==1.45.3
-opentelemetry-exporter-otlp==1.45.3
+opentelemetry-exporter-otlp==1.46.1
 opentelemetry-instrumentation-fastapi==0.66b3
 prometheus-client==0.26.0
 
