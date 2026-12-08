@@ -52,6 +52,8 @@ export default defineConfig({
     "insights*.local.ts",
     "decision-grants.spec.ts",
     "onboarding-desk.spec.ts",
+    // Offline asset-cohort fixtures are mandatory in dev-stack.config.ts.
+    "ui-release-assets.spec.ts",
   ],
   // Before a hosted run, soft-delete the shadow agents earlier runs left behind, so
   // agent creation stays under the tenant's shadow limit (see helpers/sweep-stale-test-agents.ts).
