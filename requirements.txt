@@ -77,7 +77,7 @@ openai==2.54.0
 langgraph==1.2.24
 langchain==1.5.2
 # The provider integrations below require core >=1.7.5.
-langchain-core==1.9.0
+langchain-core==1.9.1
 langchain-google-genai==4.5.4
 langchain-anthropic==1.8.0
 langchain-openai==1.8.6
