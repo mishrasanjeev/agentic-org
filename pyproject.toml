@@ -117,7 +117,7 @@ dependencies = [
     "langgraph>=1.2.24",
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.4",
-    "langchain-anthropic>=1.8.0",
+    "langchain-anthropic>=1.9.0",
     "langchain-openai>=1.8.6",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
