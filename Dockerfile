@@ -66,6 +66,11 @@ COPY --from=builder /opt/playwright-browsers /opt/playwright-browsers
 # installer owns this compatibility list for the pinned Python package.
 RUN python -m playwright install-deps chromium \
     && rm -rf /var/lib/apt/lists/*
+# Production RPA is headless. Keep its libraries, fonts and document converters,
+# but refuse the unused X server and any removal outside that exact package set.
+COPY scripts/prune_headless_runtime.py /tmp/prune_headless_runtime.py
+RUN --network=none python /tmp/prune_headless_runtime.py \
+    && rm /tmp/prune_headless_runtime.py
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 # The runtime does not install packages. Validate the copied environment, then
 # remove pip and its vendored SBOM: Trivy otherwise treats build-only entries
