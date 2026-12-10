@@ -120,7 +120,17 @@ export default function Billing() {
       const data = resp.data;
       const url = data.challenge_url || data.checkout_url;
       if (url) {
-        window.location.href = url;
+        let parsed: URL | null = null;
+        try {
+          parsed = new URL(String(url), window.location.origin);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && (parsed.protocol === "https:" || parsed.protocol === "http:")) {
+          window.location.href = parsed.toString();
+        } else {
+          setError("Invalid payment redirect URL returned");
+        }
       } else if (data.updated) {
         const sub = await api.get("/billing/subscription").then((r) => r.data);
         setSubscription(sub);

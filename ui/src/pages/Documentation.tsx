@@ -24,6 +24,7 @@ import SpendReadersMap from "../components/docs/SpendReadersMap";
 import DocsFigure from "../components/docs/OacpGuideFigures";
 import "../components/figures/figureKit.css";
 import "../components/docs/docs-figures.css";
+import "./documentation.css";
 import { buildDocumentationSchema } from "../lib/documentation-schema.mjs";
 
 type Guide = (typeof manual.articles)[number];

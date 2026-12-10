@@ -11,7 +11,6 @@ import { AGENT_CREATOR_ROLES, ALL_ROLES, APPROVAL_ROLES, CONNECTOR_ROLES, LINEAG
 /* -- Critical path: Landing page loaded eagerly -- */
 import Landing from "./pages/Landing";
 import NotFound from "./pages/NotFound";
-import "./pages/documentation.css";
 import { INSIGHTS_ROLES } from "@/lib/insights/metrics";
 import { ENTITY_SEGMENTS } from "@/lib/insights/entities";
 import LegacyRedirect from "@/components/LegacyRedirect";

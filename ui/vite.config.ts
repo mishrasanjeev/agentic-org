@@ -26,7 +26,7 @@ export default defineConfig({
       output: {
         manualChunks: (id: string) => {
           if (id.includes("node_modules")) {
-            if (/[\\/]react(?:-dom|-router-dom)?[\\/]/.test(id)) return "vendor-react";
+            if (/[\\/]react(?:-dom|-router(?:-dom)?)?[\\/]/.test(id)) return "vendor-react";
             if (id.includes("recharts")) return "vendor-charts";
             if (id.includes("@radix-ui") || id.includes("axios")) return "vendor-ui";
           }

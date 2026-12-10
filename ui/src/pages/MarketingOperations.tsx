@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import MarketingTabs from "@/components/MarketingTabs";
 import { Helmet } from "react-helmet-async";
 import { useTranslation } from "react-i18next";
@@ -791,8 +791,16 @@ const PANEL_ALIASES: Record<string, string> = { reconciliation: "kpi-lineage", k
 
 export default function MarketingOperations() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const companyId = useSelectedCompanyId();
+  const navigateToTarget = (target: string) => {
+    if (target.startsWith("/") && !target.startsWith("//")) {
+      navigate(target);
+      return;
+    }
+    navigate("/dashboard/marketing-ops");
+  };
   const [data, setData] = useState<CMOKPIData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1143,7 +1151,7 @@ export default function MarketingOperations() {
                             variant="outline"
                             size="sm"
                             onClick={() => {
-                              window.location.href = workQueueActionTarget(row);
+                              navigateToTarget(workQueueActionTarget(row));
                             }}
                           >
                             {workQueueCtaLabel(row)}
@@ -1294,7 +1302,7 @@ export default function MarketingOperations() {
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          window.location.href = approvalReviewActionTarget(row);
+                          navigateToTarget(approvalReviewActionTarget(row));
                         }}
                       >
                         {approvalReviewCtaLabel(row)}
@@ -1415,7 +1423,7 @@ export default function MarketingOperations() {
                             variant="outline"
                             size="sm"
                             onClick={() => {
-                              window.location.href = kpiDrilldownActionTarget(row);
+                              navigateToTarget(kpiDrilldownActionTarget(row));
                             }}
                           >
                             {kpiDrilldownCtaLabel(row)}
@@ -1524,7 +1532,7 @@ export default function MarketingOperations() {
                               variant="outline"
                               size="sm"
                               onClick={() => {
-                                window.location.href = connectorActionTarget(row);
+                                navigateToTarget(connectorActionTarget(row));
                               }}
                             >
                               {ctaLabels[cta]}
@@ -1686,7 +1694,7 @@ export default function MarketingOperations() {
                               variant="outline"
                               size="sm"
                               onClick={() => {
-                                window.location.href = "/dashboard/connectors";
+                                navigateToTarget("/dashboard/connectors");
                               }}
                             >
                               {contractCtaLabels[cta] || cta.replace(/_/g, " ")}
@@ -1808,7 +1816,7 @@ export default function MarketingOperations() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => {
-                                  window.location.href = dataReadinessActionTarget();
+                                  navigateToTarget(dataReadinessActionTarget());
                                 }}
                               >
                                 {mappingCtaLabels[cta] || cta.replace(/_/g, " ")}
@@ -1877,7 +1885,7 @@ export default function MarketingOperations() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => {
-                                  window.location.href = dataReadinessActionTarget();
+                                  navigateToTarget(dataReadinessActionTarget());
                                 }}
                               >
                                 {backfillCtaLabels[cta] || cta.replace(/_/g, " ")}
@@ -2001,7 +2009,7 @@ export default function MarketingOperations() {
                               variant="outline"
                               size="sm"
                               onClick={() => {
-                                window.location.href = workflowActionTarget();
+                                navigateToTarget(workflowActionTarget());
                               }}
                             >
                               {workflowCtaLabels[cta] || cta.replace(/_/g, " ")}
