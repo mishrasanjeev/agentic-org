@@ -310,3 +310,82 @@ class TestDurableWorkflowDispatchAndReplanParity:
             )
         assert res2["status"] == "hitl_triggered"
         assert "second_approval_needed" in str(res2["hitl_trigger"])
+
+
+class TestDurableCeleryTasks:
+    def test_execute_workflow_run_task_success_and_error(self) -> None:
+        tid = str(uuid.uuid4())
+        rid = str(uuid.uuid4())
+        bg_ok = AsyncMock()
+        with patch("api.v1.workflows._execute_workflow_bg", bg_ok):
+            res = workflow_tasks.execute_workflow_run.run(
+                tid,
+                rid,
+                {"steps": []},
+                {"k": "v"},
+                {"agent_id": "agt_1"},
+                workflow_id="wf_1",
+            )
+        assert res == {"status": "completed", "run_id": rid}
+        bg_ok.assert_awaited_once()
+
+        with (
+            patch("api.v1.workflows._execute_workflow_bg", AsyncMock(side_effect=RuntimeError("boom"))),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            workflow_tasks.execute_workflow_run.run(tid, rid, {"steps": []}, {})
+
+    def test_resume_workflow_after_hitl_and_resume_approved_agent_tasks(self) -> None:
+        tid = str(uuid.uuid4())
+        rid = str(uuid.uuid4())
+        hid = str(uuid.uuid4())
+
+        resume_wf = AsyncMock()
+        with patch("api.v1.approvals._resume_workflow_bg", resume_wf):
+            res = workflow_tasks.resume_workflow_after_hitl.run(tid, rid, {"decision": "approve"}, "eng-1")
+        assert res == {"status": "resumed", "workflow_run_id": rid}
+        resume_wf.assert_awaited_once()
+
+        with (
+            patch("api.v1.approvals._resume_workflow_bg", AsyncMock(side_effect=RuntimeError("wf fail"))),
+            pytest.raises(RuntimeError, match="wf fail"),
+        ):
+            workflow_tasks.resume_workflow_after_hitl.run(tid, rid, {"decision": "approve"})
+
+        resume_agent_mock = AsyncMock()
+        with patch("core.approvals.agent_run_resume.resume_approved_agent_run", resume_agent_mock):
+            res2 = workflow_tasks.resume_approved_agent.run(tid, hid)
+        assert res2 == {"status": "resumed", "hitl_id": hid}
+        resume_agent_mock.assert_awaited_once()
+
+        with (
+            patch(
+                "core.approvals.agent_run_resume.resume_approved_agent_run",
+                AsyncMock(side_effect=RuntimeError("agent fail")),
+            ),
+            pytest.raises(RuntimeError, match="agent fail"),
+        ):
+            workflow_tasks.resume_approved_agent.run(tid, hid)
+
+    def test_investigate_governed_case_task_completed_refused_and_error(self) -> None:
+        from core.cases.states import CaseError
+
+        tid = str(uuid.uuid4())
+        with patch("core.cases.runtime.investigate_case", AsyncMock()):
+            res = workflow_tasks.investigate_governed_case.run(tid, "CASE-1", actor="usr_1")
+        assert res == {"status": "completed", "case_ref": "CASE-1"}
+
+        with patch(
+            "core.cases.runtime.investigate_case",
+            AsyncMock(side_effect=CaseError("not_allowed", "refused")),
+        ):
+            res_refused = workflow_tasks.investigate_governed_case.run(tid, "CASE-1")
+        assert res_refused["status"] == "refused"
+        assert res_refused["reason"] == "not_allowed"
+
+        with (
+            patch("core.cases.runtime.investigate_case", AsyncMock(side_effect=RuntimeError("db down"))),
+            pytest.raises(RuntimeError, match="db down"),
+        ):
+            workflow_tasks.investigate_governed_case.run(tid, "CASE-1")
+
