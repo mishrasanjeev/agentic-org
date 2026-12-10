@@ -319,3 +319,76 @@ class TestGlobalFeatureFlagUniqueAndAlembicAdvisoryLock:
         assert len(calls) == 2
         assert "pg_advisory_unlock" in calls[1][0]
         assert calls[1][1]["key"] == alembic_migrate.MIGRATE_WRAPPER_ADVISORY_LOCK
+
+
+@pytest.mark.parametrize(
+    ("tables", "expect_stamp", "expect_error"),
+    [
+        (["alembic_version", "connector_configs"], False, False),
+        (["connector_configs"], True, False),
+        ([], False, False),
+        (["mystery_table"], False, True),
+    ],
+)
+def test_alembic_migrate_main_branches_run_under_advisory_lock(
+    monkeypatch: pytest.MonkeyPatch,
+    tables: list[str],
+    expect_stamp: bool,
+    expect_error: bool,
+) -> None:
+    import contextlib
+
+    import scripts.alembic_migrate as alembic_migrate
+
+    events: list[str] = []
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class _FakeEngine:
+        def connect(self):
+            return _FakeConn()
+
+    @contextlib.contextmanager
+    def _fake_lock(_engine):
+        events.append("lock_enter")
+        try:
+            yield
+        finally:
+            events.append("lock_exit")
+
+    class _FakeInspector:
+        def get_table_names(self) -> list[str]:
+            return tables
+
+    monkeypatch.setattr(alembic_migrate, "_sync_url", lambda: "postgresql://u:p@h/db")
+    monkeypatch.setattr(alembic_migrate, "create_engine", lambda *a, **kw: _FakeEngine())
+    monkeypatch.setattr(alembic_migrate, "_migration_advisory_lock", _fake_lock)
+    monkeypatch.setattr(alembic_migrate, "inspect", lambda _conn: _FakeInspector())
+    monkeypatch.setattr(alembic_migrate, "_alembic_cfg", lambda: object())
+    monkeypatch.setattr(
+        alembic_migrate.command,
+        "stamp",
+        lambda _cfg, rev: events.append(f"stamp:{rev}"),
+    )
+    monkeypatch.setattr(
+        alembic_migrate,
+        "_upgrade_head_and_verify",
+        lambda _cfg, _eng, msg: events.append(f"upgrade:{msg}"),
+    )
+
+    if expect_error:
+        with pytest.raises(RuntimeError, match="Refusing to guess"):
+            alembic_migrate.main()
+        assert events == ["lock_enter", "lock_exit"]
+    else:
+        assert alembic_migrate.main() == 0
+        assert events[0] == "lock_enter"
+        assert events[-1] == "lock_exit"
+        if expect_stamp:
+            assert any(e.startswith("stamp:") for e in events)
+        assert any(e.startswith("upgrade:") for e in events)
