@@ -551,7 +551,7 @@ async def get_workflow(
         wf = result.scalar_one_or_none()
     if not wf:
         raise HTTPException(404, "Workflow not found")
-    _require_workflow_domain_access(wf.domain, user_domains)
+    _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
     return _wf_to_dict(wf)
 
 
@@ -710,7 +710,7 @@ async def delete_workflow(
         wf = result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow not found")
-        _require_workflow_domain_access(wf.domain, user_domains)
+        _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
         wf.is_active = False
         await session.commit()
     return {"status": "deleted", "workflow_id": str(wf_id)}
@@ -959,7 +959,9 @@ async def run_workflow(
         wf = wf_result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow definition not found")
-        _require_workflow_domain_access(wf.domain, user_domains, detail="Workflow definition not found")
+        _require_workflow_domain_access(
+            getattr(wf, "domain", None), user_domains, detail="Workflow definition not found"
+        )
         if not wf.is_active:
             raise HTTPException(409, "Workflow definition is inactive")
         override = await check_operator_override(tenant_id, workflow_id=str(wf_id))
@@ -1307,7 +1309,7 @@ async def update_replan_config(
         wf = result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow not found")
-        _require_workflow_domain_access(wf.domain, user_domains)
+        _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
 
         definition = dict(wf.definition) if wf.definition else {}
         definition["replan_on_failure"] = body.replan_on_failure
