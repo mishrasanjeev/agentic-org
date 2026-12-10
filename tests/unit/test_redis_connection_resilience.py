@@ -37,7 +37,6 @@ _CLIENT_MODULES = (
     "core/auth_state.py",
     "core/billing/subscriptions.py",
     "core/billing/usage_tracker.py",
-    "core/kpi_cache.py",
     "core/live_feed.py",
 )
 
@@ -166,6 +165,9 @@ def test_every_shared_client_applies_the_resilience_kwargs() -> None:
     for rel in _CLIENT_MODULES:
         src = (REPO / rel).read_text(encoding="utf-8")
         assert "redis_connection_resilience_kwargs" in src, rel
+    kpi_src = (REPO / "core/kpi_cache.py").read_text(encoding="utf-8")
+    assert "get_async_redis" in kpi_src
+    assert "from_url(" not in kpi_src
 
 
 def test_token_pool_keeps_its_own_health_check_interval(monkeypatch: pytest.MonkeyPatch) -> None:

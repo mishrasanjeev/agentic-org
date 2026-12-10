@@ -153,7 +153,7 @@ async def create_export(
         )
         await session.flush()
         out = export_jobs.serialize(job)
-    if not _enqueue(tid, job.id):
+    if not await asyncio.to_thread(_enqueue, tid, job.id):
         async with get_tenant_session(tid) as session:
             from core.models.insights import InsightsExport
 

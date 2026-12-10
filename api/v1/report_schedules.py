@@ -5,6 +5,7 @@ Uses PostgreSQL via SQLAlchemy ORM with tenant-scoped sessions (RLS).
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid as _uuid
 from datetime import UTC, datetime, timedelta
@@ -793,9 +794,6 @@ async def run_report_now(
         _assert_report_type_allowed(row.report_type, current_user)
 
         config: dict[str, Any] = row.config or {}
-
-        from core.tasks.report_tasks import generate_report
-
         report_config: dict[str, Any] = {
             "report_type": row.report_type,
             "params": config.get("params", {}),
@@ -807,13 +805,15 @@ async def run_report_now(
             "trigger": "manual",
         }
 
-        task = generate_report.delay(report_config)
+    from core.tasks.report_tasks import generate_report
 
-        return {
-            "message": "Report generation triggered",
-            "task_id": task.id,
-            "schedule_id": schedule_id,
-        }
+    task = await asyncio.to_thread(generate_report.delay, report_config)
+
+    return {
+        "message": "Report generation triggered",
+        "task_id": task.id,
+        "schedule_id": schedule_id,
+    }
 
 
 @router.get(

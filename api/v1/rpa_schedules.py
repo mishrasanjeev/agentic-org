@@ -18,6 +18,7 @@ Contract:
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid as _uuid
 from datetime import UTC, datetime, timedelta
@@ -565,7 +566,7 @@ async def run_schedule_now(
     try:
         from core.tasks.rpa_tasks import run_rpa_schedule
 
-        async_result = run_rpa_schedule.delay(str(row.tenant_id), str(row.id))
+        async_result = await asyncio.to_thread(run_rpa_schedule.delay, str(row.tenant_id), str(row.id))
         task_id = getattr(async_result, "id", None)
     # enterprise-gate: broad-except-ok reason=rpa-schedule-enqueue-failure-returns-retryable-503
     except Exception as exc:

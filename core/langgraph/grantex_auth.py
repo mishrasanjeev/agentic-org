@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import threading
 from typing import Any
 
 import structlog
@@ -25,26 +26,32 @@ from core.config import grantex_base_url_for_env
 
 logger = structlog.get_logger()
 
-# Singleton client — initialized lazily
+# Singleton client — initialized lazily under a lock so concurrent callers
+# never observe a client before all 53 pre-built manifests are registered.
 _grantex_client: Grantex | None = None
+_grantex_client_lock = threading.Lock()
 
 
 def get_grantex_client() -> Grantex:
     """Lazy singleton Grantex client with all manifests pre-loaded."""
     global _grantex_client
-    if _grantex_client is None:
+    client = _grantex_client
+    if client is not None:
+        return client
+    with _grantex_client_lock:
+        if _grantex_client is not None:
+            return _grantex_client
         api_key = os.getenv("GRANTEX_API_KEY", "")
         base_url = grantex_base_url_for_env()
         if not api_key:
             raise ValueError(
                 "GRANTEX_API_KEY is required. Set it in environment or .env file."
             )
-        _grantex_client = Grantex(api_key=api_key, base_url=base_url)
-
-        # Load all pre-built manifests
-        _load_all_manifests(_grantex_client)
-
-    return _grantex_client
+        candidate = Grantex(api_key=api_key, base_url=base_url)
+        # Load all pre-built manifests before publishing the singleton.
+        _load_all_manifests(candidate)
+        _grantex_client = candidate
+        return candidate
 
 
 def _load_all_manifests(client: Grantex) -> None:
