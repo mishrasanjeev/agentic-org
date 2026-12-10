@@ -402,8 +402,8 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
         if "agents:write" not in scopes and "agenticorg:admin" not in scopes:
             raise ChannelError("user_cannot_execute")
         if binding.target_kind == "agent":
-            from api.deps import get_user_domains
             from api.v1.agents import run_agent
+            from core.auth_domains import get_user_domains
             from core.models.agent import Agent
             from core.ownership import require_agent_mutable
 

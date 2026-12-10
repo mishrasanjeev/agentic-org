@@ -78,7 +78,7 @@ class Caller:
 
 def caller_from_request(request: Request) -> Caller:
     """Build a :class:`Caller` from ``request.state`` set by the auth middleware."""
-    from api.deps import get_user_domains
+    from core.auth_domains import get_user_domains
 
     state = request.state
     claims: dict[str, Any] = getattr(state, "claims", None) or {}

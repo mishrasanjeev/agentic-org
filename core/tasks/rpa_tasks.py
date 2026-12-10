@@ -216,10 +216,10 @@ def _advance_next_run(row: Any) -> None:
     """Move an enabled schedule forward after either success or failure."""
     if not row.enabled:
         return
-    from api.v1.rpa_schedules import _compute_next_run
+    from core.rpa.schedules import compute_next_run
 
     try:
-        row.next_run_at = _compute_next_run(row.cron_expression)
+        row.next_run_at = compute_next_run(row.cron_expression)
     # enterprise-gate: broad-except-ok reason=rpa-next-run-compute-failure-keeps-current-claim-window
     except Exception as exc:
         logger.info(

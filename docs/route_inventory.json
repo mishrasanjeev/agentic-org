@@ -8168,7 +8168,7 @@
     "public_exempt_reason": "public-readiness-probe-limited-db-redis-status",
     "rate_limit": "infra-health-probe",
     "scope": "public:health.readiness.dependency_status",
-    "source_line": 188,
+    "source_line": 186,
     "tenant_required": false
   },
   {
@@ -8186,7 +8186,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-sla-read",
     "scope": "health.sla.sensitive.read",
-    "source_line": 292,
+    "source_line": 290,
     "tenant_required": false
   },
   {
@@ -8204,7 +8204,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-diagnostics-read",
     "scope": "health.diagnostics.admin.sensitive.read",
-    "source_line": 407,
+    "source_line": 405,
     "tenant_required": false
   },
   {
@@ -8222,7 +8222,7 @@
     "public_exempt_reason": "public-liveness-probe-no-dependency-detail",
     "rate_limit": "infra-health-probe",
     "scope": "public:health.liveness",
-    "source_line": 219,
+    "source_line": 217,
     "tenant_required": false
   },
   {
@@ -8240,7 +8240,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-sla-read",
     "scope": "health.sla.sensitive.read",
-    "source_line": 342,
+    "source_line": 340,
     "tenant_required": false
   },
   {
@@ -12200,7 +12200,7 @@
     "public_exempt_reason": "public-marketing-product-counts-no-tenant-data",
     "rate_limit": "public-product-facts",
     "scope": "public:product_facts.read",
-    "source_line": 86,
+    "source_line": 69,
     "tenant_required": false
   },
   {
@@ -13010,7 +13010,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-read",
     "scope": "rpa_schedules.sensitive.list",
-    "source_line": 327,
+    "source_line": 309,
     "tenant_required": true
   },
   {
@@ -13028,7 +13028,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "rpa_schedules.write",
-    "source_line": 362,
+    "source_line": 344,
     "tenant_required": true
   },
   {
@@ -13046,7 +13046,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-read",
     "scope": "rpa_schedules.registry.sensitive.list",
-    "source_line": 286,
+    "source_line": 268,
     "tenant_required": true
   },
   {
@@ -13064,7 +13064,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "rpa_schedules.write",
-    "source_line": 507,
+    "source_line": 489,
     "tenant_required": true
   },
   {
@@ -13082,7 +13082,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-read",
     "scope": "rpa_schedules.sensitive.read",
-    "source_line": 419,
+    "source_line": 401,
     "tenant_required": true
   },
   {
@@ -13100,7 +13100,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "rpa_schedules.write",
-    "source_line": 451,
+    "source_line": 433,
     "tenant_required": true
   },
   {
@@ -13118,7 +13118,7 @@
     "public_exempt_reason": null,
     "rate_limit": "manual-rpa-trigger",
     "scope": "rpa_schedules.external_action.run",
-    "source_line": 539,
+    "source_line": 521,
     "tenant_required": true
   },
   {
