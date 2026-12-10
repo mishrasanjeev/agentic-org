@@ -1354,7 +1354,19 @@ async def open_case(
         raise _refused(exc) from exc
     scheduled = bool(body.investigate and created)
     if scheduled:
-        background.add_task(_investigate_later, tid, case_ref, actor)
+        from core.tasks.workflow_tasks import (
+            dispatch_durable_or_fallback,
+            investigate_governed_case,
+        )
+
+        await dispatch_durable_or_fallback(
+            background_tasks=background,
+            celery_task=investigate_governed_case,
+            celery_args=(str(tid), case_ref, actor),
+            fallback_fn=_investigate_later,
+            fallback_args=(tid, case_ref, actor),
+            task_label="investigate_governed_case",
+        )
     return {"case_ref": case_ref, "created": created, "investigation_scheduled": scheduled}
 
 

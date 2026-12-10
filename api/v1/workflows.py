@@ -874,7 +874,7 @@ async def _execute_workflow_bg(
                             # HITLQueue.id is a Python-side default applied at
                             # flush; push must not carry approval_id="None".
                             await session.flush()
-                            schedule_hitl_timeout(engine_run_id, step_id, hitl_expires_at)
+                            await asyncio.to_thread(schedule_hitl_timeout, engine_run_id, step_id, hitl_expires_at)
                             await _push_approval_created(
                                 str(tenant_id), item_id=str(hitl_item.id), action=step_id, **push_scope
                             )
@@ -1042,9 +1042,24 @@ async def run_workflow(
         session.add(run)
         await session.flush()
 
-    # Execute workflow steps in the background
-    background_tasks.add_task(
-        _execute_workflow_bg, tid, run.id, definition, body.payload, run_caller, workflow_id=str(wf_id)
+    # Execute workflow steps durably in Celery when enabled, else BackgroundTasks
+    from core.tasks.workflow_tasks import dispatch_durable_or_fallback, execute_workflow_run
+
+    await dispatch_durable_or_fallback(
+        background_tasks=background_tasks,
+        celery_task=execute_workflow_run,
+        celery_args=(
+            str(tid),
+            str(run.id),
+            definition,
+            body.payload,
+            run_caller.marker(),
+            str(wf_id),
+        ),
+        fallback_fn=_execute_workflow_bg,
+        fallback_args=(tid, run.id, definition, body.payload, run_caller),
+        fallback_kwargs={"workflow_id": str(wf_id)},
+        task_label="execute_workflow_run",
     )
 
     return {

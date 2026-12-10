@@ -15,6 +15,7 @@ read their paths from ``GET /email-webhook-inbox``.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -436,7 +437,7 @@ async def _store_email_event(
             step_id=wait.step_id,
         )
         try:
-            resume_workflow_wait.delay(wait.engine_run_id, wait.step_id)
+            await asyncio.to_thread(resume_workflow_wait.delay, wait.engine_run_id, wait.step_id)
         # enterprise-gate: broad-except-ok reason=celery-enqueue-fallback-resumes-durable-wait-directly
         except Exception as exc:  # noqa: BLE001 - fall back to direct durable resume.
             logger.warning(
@@ -445,7 +446,9 @@ async def _store_email_event(
                 step_id=wait.step_id,
                 error=str(exc),
             )
-            await _resume_workflow_wait_async(wait.engine_run_id, wait.step_id)
+            await _resume_workflow_wait_async(
+                wait.engine_run_id, wait.step_id, event_data=wait.matched_event
+            )
 
     r = None
     try:

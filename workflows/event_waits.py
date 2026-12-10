@@ -104,6 +104,14 @@ class WorkflowEventWaitRepository(Protocol):
         step_id: str,
     ) -> EventWaitRecord | None: ...
 
+    async def get_matched(
+        self,
+        *,
+        engine_run_id: str,
+        step_id: str,
+        tenant_id: uuid.UUID | None = None,
+    ) -> EventWaitRecord | None: ...
+
 
 class InMemoryWorkflowEventWaitRepository:
     """Durable event-wait test double."""
@@ -188,6 +196,20 @@ class InMemoryWorkflowEventWaitRepository:
             now = datetime.now(UTC)
             record.status = "timed_out"
             record.updated_at = now
+        return copy.deepcopy(record)
+
+    async def get_matched(
+        self,
+        *,
+        engine_run_id: str,
+        step_id: str,
+        tenant_id: uuid.UUID | None = None,
+    ) -> EventWaitRecord | None:
+        record = self.records.get((engine_run_id, step_id))
+        if not record or record.status != "matched":
+            return None
+        if tenant_id is not None and record.tenant_id != tenant_id:
+            return None
         return copy.deepcopy(record)
 
 
@@ -338,6 +360,35 @@ class SqlAlchemyWorkflowEventWaitRepository:
                 return self._from_model(row)
         return None
 
+    async def get_matched(
+        self,
+        *,
+        engine_run_id: str,
+        step_id: str,
+        tenant_id: uuid.UUID | None = None,
+    ) -> EventWaitRecord | None:
+        from core.models.workflow import WorkflowEventWait
+
+        scope_tenant = tenant_id if tenant_id is not None else self._tenant_id
+        async for tenant in lookup_tenants(self._session_factory, scope_tenant):
+            async with tenant_transaction(self._session_factory, tenant) as session:
+                row = (
+                    await session.execute(
+                        select(WorkflowEventWait)
+                        .where(
+                            WorkflowEventWait.engine_run_id == engine_run_id,
+                            WorkflowEventWait.step_id == step_id,
+                            WorkflowEventWait.status == "matched",
+                            WorkflowEventWait.tenant_id == tenant,
+                        )
+                        .order_by(WorkflowEventWait.matched_at.desc().nullslast())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if row is not None:
+                    return self._from_model(row)
+        return None
+
     @staticmethod
     def _from_model(row: Any) -> EventWaitRecord:
         return EventWaitRecord(
@@ -465,6 +516,22 @@ class WorkflowEventWaitStore:
         if record and record.status in TERMINAL_STATUSES:
             await self._delete_redis_index(record)
         return record
+
+    async def get_matched(
+        self,
+        *,
+        engine_run_id: str,
+        step_id: str,
+        tenant_id: uuid.UUID | str | None = None,
+    ) -> EventWaitRecord | None:
+        get_fn = getattr(self.repository, "get_matched", None)
+        if not callable(get_fn):
+            return None
+        return await get_fn(
+            engine_run_id=str(engine_run_id),
+            step_id=str(step_id),
+            tenant_id=_coerce_uuid(tenant_id),
+        )
 
     async def rebuild_redis_indexes(
         self,

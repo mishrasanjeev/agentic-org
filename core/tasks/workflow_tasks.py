@@ -120,7 +120,46 @@ async def _drive_engine_and_sync(store: WorkflowStateStore, run_id: str, step_id
     return engine_result if isinstance(engine_result, dict) else {}
 
 
-async def _resume_workflow_wait_async(run_id: str, step_id: str) -> dict:
+async def _load_matched_event_payload(
+    run_id: str, step_id: str, tenant_id: str | None, log: Any
+) -> dict[str, Any] | None:
+    """Read the durable matched webhook event payload for a waiting_event step."""
+    event_store = _event_wait_store()
+    parsed_tid: uuid.UUID | None = None
+    if tenant_id:
+        try:
+            parsed_tid = uuid.UUID(str(tenant_id))
+        except ValueError:
+            parsed_tid = None
+    try:
+        try:
+            await event_store.init(tenant_id=parsed_tid)
+        except TypeError:
+            await event_store.init()
+        get_matched = getattr(event_store, "get_matched", None)
+        if not callable(get_matched):
+            return None
+        record = await get_matched(engine_run_id=run_id, step_id=step_id, tenant_id=parsed_tid)
+        if record is not None and isinstance(record.matched_event, dict):
+            return record.matched_event
+        return None
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+        log.warning("workflow_matched_event_load_failed", error=str(exc))
+        return None
+    finally:
+        close_fn = getattr(event_store, "close", None)
+        if callable(close_fn):
+            try:
+                await close_fn()
+            except (OSError, RuntimeError):
+                pass
+
+
+async def _resume_workflow_wait_async(
+    run_id: str,
+    step_id: str,
+    event_data: dict[str, Any] | None = None,
+) -> dict:
     log = logger.bind(run_id=run_id, step_id=step_id)
     store = _state_store()
     await store.init()
@@ -154,9 +193,20 @@ async def _resume_workflow_wait_async(run_id: str, step_id: str) -> dict:
                 "reason": "waiting_step_id does not match",
             }
 
+        resolved_event = event_data
+        if current_status == "waiting_event" and resolved_event is None:
+            resolved_event = await _load_matched_event_payload(
+                run_id, step_id, state.get("tenant_id"), log
+            )
+
+        output: dict[str, Any] = {"resumed": True, "completed_by": "resume_workflow_wait"}
+        if resolved_event is not None:
+            output["event"] = resolved_event
+            output["status"] = "event_received"
+
         step_results = state.setdefault("step_results", {})
         step_results[step_id] = {
-            "output": {"resumed": True, "completed_by": "resume_workflow_wait"},
+            "output": output,
             "status": "completed",
             "completed_by": "resume_workflow_wait",
         }
@@ -185,10 +235,15 @@ async def _resume_workflow_wait_async(run_id: str, step_id: str) -> dict:
 
 
 @app.task(name="resume_workflow_wait", **_task_retry_options())
-def resume_workflow_wait(self, run_id: str, step_id: str) -> dict:
+def resume_workflow_wait(
+    self,
+    run_id: str,
+    step_id: str,
+    event_data: dict[str, Any] | None = None,
+) -> dict:
     """Resume a workflow paused at a wait_delay or wait_for_event step."""
     try:
-        result = run_async(_resume_workflow_wait_async(run_id, step_id))
+        result = run_async(_resume_workflow_wait_async(run_id, step_id, event_data=event_data))
     # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
     except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.
         logger.error(
@@ -589,3 +644,153 @@ def timeout_workflow_hitl(self, run_id: str, step_id: str) -> dict:
             error=str(exc),
         )
         raise
+
+
+@app.task(name="core.tasks.workflow_tasks.execute_workflow_run", **_task_retry_options())
+def execute_workflow_run(
+    self,
+    tenant_id: str,
+    run_id: str,
+    definition: dict[str, Any],
+    trigger_payload: dict[str, Any],
+    caller_marker: dict[str, Any] | None = None,
+    workflow_id: str | None = None,
+) -> dict[str, Any]:
+    """Durably drive a started workflow run inside a Celery worker."""
+    from api.v1.workflows import _execute_workflow_bg
+    from auth.run_grants import NO_CALLER, CallerGrant
+
+    caller = (
+        CallerGrant(agent_id=str(caller_marker.get("agent_id") or ""), required=True)
+        if isinstance(caller_marker, dict)
+        else NO_CALLER
+    )
+    try:
+        run_async(
+            _execute_workflow_bg(
+                uuid.UUID(tenant_id),
+                uuid.UUID(run_id),
+                definition,
+                trigger_payload,
+                caller,
+                workflow_id=workflow_id,
+            )
+        )
+        return {"status": "completed", "run_id": run_id}
+    # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
+    except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.
+        logger.error("execute_workflow_run_task_failed", run_id=run_id, error=str(exc))
+        raise
+
+
+@app.task(name="core.tasks.workflow_tasks.resume_workflow_after_hitl", **_task_retry_options())
+def resume_workflow_after_hitl(
+    self,
+    tenant_id: str,
+    workflow_run_id: str,
+    decision: dict[str, Any],
+    engine_run_id: str | None = None,
+) -> dict[str, Any]:
+    """Durably resume a workflow paused on HITL inside a Celery worker."""
+    from api.v1.approvals import _resume_workflow_bg
+
+    try:
+        run_async(
+            _resume_workflow_bg(
+                uuid.UUID(tenant_id),
+                uuid.UUID(workflow_run_id),
+                decision,
+                engine_run_id,
+            )
+        )
+        return {"status": "resumed", "workflow_run_id": workflow_run_id}
+    # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
+    except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.
+        logger.error(
+            "resume_workflow_after_hitl_task_failed",
+            workflow_run_id=workflow_run_id,
+            error=str(exc),
+        )
+        raise
+
+
+@app.task(name="core.tasks.workflow_tasks.resume_approved_agent", **_task_retry_options())
+def resume_approved_agent(self, tenant_id: str, hitl_id: str) -> dict[str, Any]:
+    """Durably resume a paused standalone agent run after approval."""
+    from core.approvals.agent_run_resume import resume_approved_agent_run
+
+    try:
+        run_async(resume_approved_agent_run(uuid.UUID(tenant_id), uuid.UUID(hitl_id)))
+        return {"status": "resumed", "hitl_id": hitl_id}
+    # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
+    except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.
+        logger.error("resume_approved_agent_task_failed", hitl_id=hitl_id, error=str(exc))
+        raise
+
+
+@app.task(name="core.tasks.workflow_tasks.investigate_governed_case", **_task_retry_options())
+def investigate_governed_case(
+    self,
+    tenant_id: str,
+    case_ref: str,
+    actor: str | None = None,
+) -> dict[str, Any]:
+    """Durably run a governed case investigation inside a Celery worker."""
+    from core.cases.grant_authorizer import case_authorizer
+    from core.cases.runtime import CaseRuntime, investigate_case
+    from core.cases.states import CaseError
+
+    async def _run() -> dict[str, Any]:
+        try:
+            await investigate_case(
+                tenant_id,
+                case_ref,
+                runtime=CaseRuntime(authorizer_factory=case_authorizer),
+                actor=actor,
+            )
+            return {"status": "completed", "case_ref": case_ref}
+        except CaseError as exc:
+            logger.warning("governed_case_investigation_refused", case_ref=case_ref, reason=exc.reason)
+            return {"status": "refused", "case_ref": case_ref, "reason": exc.reason}
+
+    try:
+        return run_async(_run())
+    # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
+    except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.
+        logger.error("investigate_governed_case_task_failed", case_ref=case_ref, error=str(exc))
+        raise
+
+
+async def dispatch_durable_or_fallback(
+    *,
+    background_tasks: Any,
+    celery_task: Any,
+    celery_args: tuple[Any, ...],
+    fallback_fn: Any,
+    fallback_args: tuple[Any, ...],
+    fallback_kwargs: dict[str, Any] | None = None,
+    task_label: str,
+) -> bool:
+    """Enqueue onto Celery when AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED is on.
+
+    Returns True when published to Celery, False when routed to FastAPI
+    BackgroundTasks (flag off or broker unavailable).
+    """
+    import asyncio
+
+    from core.config import settings
+
+    if settings.durable_workflow_dispatch_enabled:
+        try:
+            await asyncio.to_thread(celery_task.delay, *celery_args)
+            return True
+        # enterprise-gate: broad-except-ok reason=broker-outage-falls-back-to-background-task-after-db-commit
+        except Exception as exc:  # noqa: BLE001 - preserve already-committed run on broker hiccup.
+            logger.error(
+                "durable_workflow_dispatch_broker_fallback",
+                task=task_label,
+                error=str(exc),
+            )
+    background_tasks.add_task(fallback_fn, *fallback_args, **(fallback_kwargs or {}))
+    return False
+

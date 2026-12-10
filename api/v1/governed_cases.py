@@ -417,7 +417,19 @@ async def start_investigation(
             case = await get_case(session, tenant_id, case_ref)
             if CaseState.IN_PROGRESS not in {CaseState(s) for s in _next_states(case.state)}:
                 raise CaseError("transition_not_allowed", f"{case.state} -> in_progress")
-        background.add_task(_investigate_in_background, tenant_id, case_ref, runtime, actor)
+        from core.tasks.workflow_tasks import (
+            dispatch_durable_or_fallback,
+            investigate_governed_case,
+        )
+
+        await dispatch_durable_or_fallback(
+            background_tasks=background,
+            celery_task=investigate_governed_case,
+            celery_args=(tenant_id, case_ref, actor),
+            fallback_fn=_investigate_in_background,
+            fallback_args=(tenant_id, case_ref, runtime, actor),
+            task_label="investigate_governed_case",
+        )
         return JSONResponse(status_code=202, content={"case_ref": case_ref, "status": "investigation_scheduled"})
     except CaseError as exc:
         return _error(exc)

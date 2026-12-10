@@ -7016,7 +7016,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "webhooks.email.inbox.read",
-    "source_line": 633,
+    "source_line": 636,
     "tenant_required": true
   },
   {
@@ -7808,7 +7808,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 640,
+    "source_line": 652,
     "tenant_required": true
   },
   {
@@ -7826,7 +7826,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 514,
+    "source_line": 526,
     "tenant_required": true
   },
   {
@@ -7844,7 +7844,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.read",
-    "source_line": 601,
+    "source_line": 613,
     "tenant_required": true
   },
   {
@@ -7898,7 +7898,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 739,
+    "source_line": 751,
     "tenant_required": true
   },
   {
@@ -7916,7 +7916,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 770,
+    "source_line": 782,
     "tenant_required": true
   },
   {
@@ -7988,7 +7988,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 698,
+    "source_line": 710,
     "tenant_required": true
   },
   {
@@ -8006,7 +8006,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.governed_cases.write",
-    "source_line": 440,
+    "source_line": 452,
     "tenant_required": true
   },
   {
@@ -10490,7 +10490,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.agent_identity.read",
-    "source_line": 1500,
+    "source_line": 1512,
     "tenant_required": true
   },
   {
@@ -10508,7 +10508,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.agent_identity.write",
-    "source_line": 1531,
+    "source_line": 1543,
     "tenant_required": true
   },
   {
@@ -10526,7 +10526,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.agent_ready.read",
-    "source_line": 1464,
+    "source_line": 1476,
     "tenant_required": true
   },
   {
@@ -10544,7 +10544,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.agent_ready.write",
-    "source_line": 1482,
+    "source_line": 1494,
     "tenant_required": true
   },
   {
@@ -10670,7 +10670,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.cases.read",
-    "source_line": 1383,
+    "source_line": 1395,
     "tenant_required": true
   },
   {
@@ -10958,7 +10958,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.cases.read",
-    "source_line": 1363,
+    "source_line": 1375,
     "tenant_required": true
   },
   {
@@ -10976,7 +10976,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.crm.read",
-    "source_line": 1569,
+    "source_line": 1581,
     "tenant_required": true
   },
   {
@@ -10994,7 +10994,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.crm.write",
-    "source_line": 1590,
+    "source_line": 1602,
     "tenant_required": true
   },
   {
@@ -11012,7 +11012,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.crm.write",
-    "source_line": 1612,
+    "source_line": 1624,
     "tenant_required": true
   },
   {
@@ -11030,7 +11030,7 @@
     "public_exempt_reason": "public-read-or-doc-route",
     "rate_limit": "onboarding-desk-public",
     "scope": "public:onboarding_desk.evidence_key",
-    "source_line": 1412,
+    "source_line": 1424,
     "tenant_required": false
   },
   {
@@ -11372,7 +11372,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "onboarding_desk.reports.read",
-    "source_line": 1428,
+    "source_line": 1440,
     "tenant_required": true
   },
   {
@@ -15818,7 +15818,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "webhooks.discovery.read",
-    "source_line": 613,
+    "source_line": 616,
     "tenant_required": false
   },
   {
@@ -15872,7 +15872,7 @@
     "public_exempt_reason": "provider-hmac-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.mailchimp",
-    "source_line": 765,
+    "source_line": 768,
     "tenant_required": false
   },
   {
@@ -15890,7 +15890,7 @@
     "public_exempt_reason": "per-tenant-path-token-plus-provider-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.mailchimp",
-    "source_line": 805,
+    "source_line": 808,
     "tenant_required": true
   },
   {
@@ -15908,7 +15908,7 @@
     "public_exempt_reason": "provider-hmac-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.moengage",
-    "source_line": 847,
+    "source_line": 850,
     "tenant_required": false
   },
   {
@@ -15926,7 +15926,7 @@
     "public_exempt_reason": "per-tenant-path-token-plus-provider-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.moengage",
-    "source_line": 889,
+    "source_line": 892,
     "tenant_required": true
   },
   {
@@ -15944,7 +15944,7 @@
     "public_exempt_reason": "provider-hmac-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.sendgrid",
-    "source_line": 664,
+    "source_line": 667,
     "tenant_required": false
   },
   {
@@ -15962,7 +15962,7 @@
     "public_exempt_reason": "per-tenant-path-token-plus-provider-signature-required",
     "rate_limit": "provider-webhook",
     "scope": "public:webhooks.email.sendgrid",
-    "source_line": 712,
+    "source_line": 715,
     "tenant_required": true
   },
   {
@@ -16304,7 +16304,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.read",
-    "source_line": 1070,
+    "source_line": 1085,
     "tenant_required": true
   },
   {
@@ -16322,7 +16322,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-control",
     "scope": "workflows.runs.cancel",
-    "source_line": 1176,
+    "source_line": 1191,
     "tenant_required": true
   },
   {
@@ -16340,7 +16340,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.replan-history",
-    "source_line": 1124,
+    "source_line": 1139,
     "tenant_required": true
   },
   {
@@ -16448,7 +16448,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-write",
     "scope": "workflows.write",
-    "source_line": 1296,
+    "source_line": 1311,
     "tenant_required": true
   },
   {

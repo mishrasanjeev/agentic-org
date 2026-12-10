@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # ---------------------------------------------------------------------------
 # Lightweight cron expression matcher
@@ -102,17 +103,18 @@ def cron_matches(expression: str, dt: datetime | None = None) -> bool:
     month_f = _replace_names(month_f, _MONTH_NAMES)
     dow_f = _replace_names(dow_f, _DOW_NAMES)
 
-    # day-of-week: normalise 7 -> 0 (both represent Sunday).
-    dt.weekday()  # Python: Monday=0 .. Sunday=6
-    # Cron convention: Sunday=0, Monday=1 .. Saturday=6
+    # Cron convention: Sunday=0 (or 7), Monday=1 .. Saturday=6
     cron_dow = dt.isoweekday() % 7  # isoweekday: Mon=1..Sun=7 -> Sun=0
+    dow_matched = _field_matches(dow_f, cron_dow, 0, 7) or (
+        cron_dow == 0 and _field_matches(dow_f, 7, 0, 7)
+    )
 
     return (
         _field_matches(minute_f, dt.minute, 0, 59)
         and _field_matches(hour_f, dt.hour, 0, 23)
         and _field_matches(dom_f, dt.day, 1, 31)
         and _field_matches(month_f, dt.month, 1, 12)
-        and _field_matches(dow_f, cron_dow, 0, 6)
+        and dow_matched
     )
 
 
@@ -177,6 +179,12 @@ class WorkflowTrigger:
         if not cron_expr:
             return False
 
+        tz_name = str(self.config.get("timezone") or "UTC").strip()
+        try:
+            tz = ZoneInfo(tz_name) if tz_name and tz_name.upper() != "UTC" else UTC
+        except ZoneInfoNotFoundError:
+            tz = UTC
+
         check_time_raw = event.get("check_time")
         if check_time_raw:
             try:
@@ -188,7 +196,9 @@ class WorkflowTrigger:
         else:
             check_time = datetime.now(UTC)
 
+        localized_time = check_time.astimezone(tz)
+
         try:
-            return cron_matches(cron_expr, check_time)
+            return cron_matches(cron_expr, localized_time)
         except ValueError:
             return False

@@ -479,6 +479,30 @@ class WorkflowEngine:
                 result = await self._execute_with_retry(step, state, context)
             # enterprise-gate: broad-except-ok reason=legacy-step-boundary-marks-durable-workflow-failed
             except Exception as exc:
+                replan_enabled = (
+                    _HAS_REPLANNER
+                    and state["definition"].get("replan_on_failure") is True
+                    and state.get("replan_count", 0) < MAX_REPLAN_ATTEMPTS
+                )
+                if replan_enabled:
+                    with spend_context.scope(
+                        application="workflows",
+                        tenant_id=state.get("tenant_id"),
+                        workflow_id=state.get("workflow_id"),
+                        workflow_run_id=state.get("workflow_run_id"),
+                    ):
+                        replan_result = await self._attempt_replan(
+                            state,
+                            run_id,
+                            step_id,
+                            step,
+                            steps,
+                            execution_order,
+                            str(exc),
+                        )
+                    if replan_result is not None:
+                        return {"status": "replanned", "step_id": step_id}
+
                 state["step_results"][step_id] = {
                     "output": None,
                     "status": "failed",

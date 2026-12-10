@@ -624,6 +624,22 @@ async def _execute_connector_tool_step(step: dict, state: dict) -> dict[str, Any
     }
 
 
+_RESERVED_TRIGGER_INPUT_KEYS = frozenset({"shadow_fixture_origin"})
+
+
+def _strip_reserved_trigger_keys(value: Any) -> Any:
+    """Remove server-only internal keys from untrusted trigger/step payloads."""
+    if isinstance(value, dict):
+        return {
+            k: _strip_reserved_trigger_keys(v)
+            for k, v in value.items()
+            if k not in _RESERVED_TRIGGER_INPUT_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_reserved_trigger_keys(item) for item in value]
+    return value
+
+
 async def _execute_agent(step: dict, state: dict) -> dict[str, Any]:
     """Execute an agent step by instantiating and running the configured agent."""
     agent_id = step.get("agent_id", "")
@@ -631,7 +647,7 @@ async def _execute_agent(step: dict, state: dict) -> dict[str, Any]:
     stored_config = await _load_workflow_agent_config(agent_id, tenant_id)
     agent_type = step.get("agent", step.get("agent_type", "")) or stored_config.get("agent_type", "")
     action = step.get("action", "process")
-    inputs = step.get("inputs", state.get("trigger_payload", {}))
+    inputs = _strip_reserved_trigger_keys(step.get("inputs", state.get("trigger_payload", {})))
 
     if stored_config and not await _workflow_run_may_use_agent(stored_config, state):
         return failure_result(
