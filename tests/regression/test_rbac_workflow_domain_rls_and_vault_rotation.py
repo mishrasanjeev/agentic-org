@@ -278,6 +278,12 @@ class TestRouteRateLimitsAndRBACGuards:
             for dep in getattr(route, "dependencies", [])
             if callable(getattr(dep, "dependency", None))
         ]
+        dependant = getattr(route, "dependant", None)
+        for sub in getattr(dependant, "dependencies", []) if dependant is not None else []:
+            fn = getattr(sub, "call", None)
+            qual = getattr(fn, "__qualname__", "")
+            if callable(fn) and ("require_scope" in qual or "require_role" in qual) and fn not in checkers:
+                checkers.append(fn)
         assert checkers, f"Expected explicit RBAC dependency on {method} {path}"
 
         for readonly_role, readonly_scopes in (
@@ -286,7 +292,11 @@ class TestRouteRateLimitsAndRBACGuards:
             ("merchant", ["commerce.merchant_config.write", "insights:read"]),
         ):
             req = SimpleNamespace(
-                state=SimpleNamespace(scopes=readonly_scopes, claims={"role": readonly_role})
+                state=SimpleNamespace(
+                    tenant_id="00000000-0000-0000-0000-000000000001",
+                    scopes=readonly_scopes,
+                    claims={"role": readonly_role},
+                )
             )
             with pytest.raises(HTTPException) as exc:
                 for fn in checkers:

@@ -599,7 +599,7 @@ async def get_sales_metrics(tenant_id: str = Depends(get_current_tenant)):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-@router.post("/sales/import-csv", dependencies=[require_tenant_admin])
+@router.post("/sales/import-csv")
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -613,6 +613,7 @@ async def import_leads_csv(
     request: Request,
     auto_process: bool = True,
     tenant_id: str = Depends(get_current_tenant),
+    _admin: object = require_tenant_admin,
 ):
     """Import leads from CSV. Expected columns: name, email, company, role, phone (optional).
 
@@ -877,7 +878,7 @@ TARGET_PROSPECTS = [
 ]
 
 
-@router.post("/sales/seed-prospects", dependencies=[require_tenant_admin])
+@router.post("/sales/seed-prospects")
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -890,6 +891,7 @@ async def seed_target_prospects(
     request: Request,
     auto_process: bool = False,
     tenant_id: str = Depends(get_current_tenant),
+    _admin: object = require_tenant_admin,
 ):
     """Seed pre-built prospects into pipeline (demo/dev environments only).
     Set auto_process=true to immediately trigger sales agent on each.

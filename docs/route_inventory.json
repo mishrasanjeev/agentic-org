@@ -13334,7 +13334,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-inbox-sync",
     "scope": "sales.pipeline.external_action.process_inbox",
-    "source_line": 969,
+    "source_line": 971,
     "tenant_required": true
   },
   {
@@ -13352,7 +13352,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-agent-trigger",
     "scope": "sales.pipeline.external_action.run_followups",
-    "source_line": 771,
+    "source_line": 772,
     "tenant_required": true
   },
   {
@@ -13370,7 +13370,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-write",
     "scope": "sales.pipeline.sensitive.seed_demo",
-    "source_line": 889,
+    "source_line": 890,
     "tenant_required": true
   },
   {
