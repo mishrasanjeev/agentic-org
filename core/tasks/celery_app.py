@@ -88,6 +88,8 @@ app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     task_reject_on_worker_lost=True,
+    task_soft_time_limit=int(os.getenv("AGENTICORG_CELERY_SOFT_TIME_LIMIT_SECONDS", "600")),
+    task_time_limit=int(os.getenv("AGENTICORG_CELERY_TIME_LIMIT_SECONDS", "660")),
     # Result expiry (24 h)
     result_expires=86_400,
     # Task routing
@@ -108,6 +110,7 @@ app.conf.update(
         # Retain the historical short task names so messages already in
         # Redis remain executable during rolling deploys.
         "resume_workflow_wait": {"queue": "workflows"},
+        "resume_halted_workflow": {"queue": "workflows"},
         "timeout_workflow_event": {"queue": "workflows"},
         "timeout_workflow_hitl": {"queue": "workflows"},
         # RPA scheduler (feat/rpa-framework-rbi): runs go to a

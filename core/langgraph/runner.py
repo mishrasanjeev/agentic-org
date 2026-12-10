@@ -439,13 +439,16 @@ async def run_agent(
                 logger.warning("memory_recall_failed", error=type(exc).__name__)
 
         # P1.2: PII redaction MUST happen before any LLM input. Raise loud error
-        # if production has redaction disabled — never silently send PII to LLMs.
+        # if a strict runtime (production, staging, etc.) has redaction disabled —
+        # never silently send PII to LLMs.
+        from core.config import is_strict_runtime_env
+
         pii_redactor = PIIRedactor()
         pii_mode = pii_redactor.mode
         env = os.getenv("AGENTICORG_ENV", "production").lower()
-        if pii_mode == "disabled" and env == "production":
+        if pii_mode == "disabled" and is_strict_runtime_env(env):
             raise RuntimeError(
-                "PII redaction is disabled in production. Set "
+                "PII redaction is disabled in strict runtime. Set "
                 "AGENTICORG_PII_REDACTION_MODE=before_llm. Refusing to send "
                 "user data to LLM without sanitization."
             )
@@ -1208,79 +1211,81 @@ async def resume_agent(
             if refusal:
                 logger.warning("langgraph_resume_refused", agent_id=agent_id, reason=refusal)
                 return fact.capture(_traced_result(run_span, {"status": "failed", "error": refusal, "reason": refusal}))
-        if debug_mode:
-            # The run's own limits hold for every step: its duration and the platform's step ceiling.
-            step_limits = execution_limits.effective(limits)
-            try:
-                result = await asyncio.wait_for(
-                    compiled.ainvoke(  # type: ignore[call-overload]
-                        resume_command,
-                        config={**config, "recursion_limit": MAX_AGENT_STEPS},
-                    ),
-                    timeout=step_limits.max_duration_seconds,
-                )
-            except TimeoutError:
-                execution_limits.meter("duration_limit")
-                detail = f"the step exceeded the run limit of {step_limits.max_duration_seconds} seconds"
-                logger.warning("langgraph_debug_step_timeout", agent_id=agent_id)
-                return fact.capture(
-                    _traced_result(
-                        run_span,
-                        {
-                            "status": "failed",
-                            "error": f"timeout: {detail}",
-                            "reason": "duration_limit",
-                            "limit": {"reason": "duration_limit", "detail": detail},
-                        },
-                    ),
-                    error_class="TimeoutError",
-                )
-        else:
-            result = await compiled.ainvoke(  # type: ignore[call-overload]
-                resume_command,
-                config=config,
+        step_limits = execution_limits.effective(limits)
+        try:
+            result = await asyncio.wait_for(
+                compiled.ainvoke(  # type: ignore[call-overload]
+                    resume_command,
+                    config={**config, "recursion_limit": MAX_AGENT_STEPS},
+                ),
+                timeout=step_limits.max_duration_seconds,
+            )
+        except TimeoutError:
+            execution_limits.meter("duration_limit")
+            label = "step" if debug_mode else "resumed run"
+            detail = f"the {label} exceeded the run limit of {step_limits.max_duration_seconds} seconds"
+            logger.warning(
+                "langgraph_debug_step_timeout" if debug_mode else "langgraph_resume_timeout",
+                agent_id=agent_id,
+            )
+            return fact.capture(
+                _traced_result(
+                    run_span,
+                    {
+                        "status": "failed",
+                        "error": f"timeout: {detail}",
+                        "reason": "duration_limit",
+                        "limit": {"reason": "duration_limit", "detail": detail},
+                    },
+                ),
+                error_class="TimeoutError",
             )
         latency_ms = int((time.perf_counter() - t0) * 1000)
+        interrupts = result.get("__interrupt__") or []
+        if interrupts:
+            # The resumed run reached another approval gate: surface hitl_triggered instead of completed.
+            trigger = _hitl_trigger_from_interrupts(interrupts)
+            if pseudonymiser is not None:
+                trigger = pseudonymiser.restore_text(trigger)
+            log = list(result.get("tool_calls_log") or [])
+            if debug_mode:
+                step_tokens, step_cost = _usage_since(tokens_before, result.get("messages", []), llm_model)
+                logger.info("langgraph_debug_step_hitl_interrupted", agent_id=agent_id)
+            else:
+                step_tokens, step_cost = _sum_usage(result.get("messages", []), llm_model)
+                logger.info("langgraph_resume_hitl_interrupted", agent_id=agent_id)
+            return fact.capture(
+                _traced_result(
+                    run_span,
+                    {
+                        "status": "hitl_triggered",
+                        "thread_id": thread_id,
+                        "hitl_trigger": result.get("hitl_trigger", "") or trigger,
+                        "output": (
+                            pseudonymiser.restore_value(result.get("output", {}))
+                            if pseudonymiser is not None
+                            else result.get("output", {})
+                        ),
+                        "confidence": result.get("confidence", 0.0),
+                        "reasoning_trace": (
+                            pseudonymiser.restore_value(result.get("reasoning_trace", []))
+                            if pseudonymiser is not None
+                            else result.get("reasoning_trace", [])
+                        ),
+                        "tool_calls_log": log,
+                        "tool_calls": log,
+                        "output_schema_errors": _output_schema_errors(result, pseudonymiser),
+                        **({"paused_before": []} if debug_mode else {}),
+                        "performance": {
+                            "total_latency_ms": latency_ms,
+                            "llm_tokens_used": step_tokens,
+                            "llm_cost_usd": step_cost,
+                        },
+                    },
+                )
+            )
         if debug_mode:
             step_tokens, step_cost = _usage_since(tokens_before, result.get("messages", []), llm_model)
-            interrupts = result.get("__interrupt__") or []
-            if interrupts:
-                # The step reached an approval the gate requires: the normal approval flow takes over.
-                trigger = _hitl_trigger_from_interrupts(interrupts)
-                if pseudonymiser is not None:
-                    trigger = pseudonymiser.restore_text(trigger)
-                log = list(result.get("tool_calls_log") or [])
-                logger.info("langgraph_debug_step_hitl_interrupted", agent_id=agent_id)
-                return fact.capture(
-                    _traced_result(
-                        run_span,
-                        {
-                            "status": "hitl_triggered",
-                            "thread_id": thread_id,
-                            "hitl_trigger": result.get("hitl_trigger", "") or trigger,
-                            "output": (
-                                pseudonymiser.restore_value(result.get("output", {}))
-                                if pseudonymiser is not None
-                                else result.get("output", {})
-                            ),
-                            "confidence": result.get("confidence", 0.0),
-                            "reasoning_trace": (
-                                pseudonymiser.restore_value(result.get("reasoning_trace", []))
-                                if pseudonymiser is not None
-                                else result.get("reasoning_trace", [])
-                            ),
-                            "tool_calls_log": log,
-                            "tool_calls": log,
-                            "output_schema_errors": _output_schema_errors(result, pseudonymiser),
-                            "paused_before": [],
-                            "performance": {
-                                "total_latency_ms": latency_ms,
-                                "llm_tokens_used": step_tokens,
-                                "llm_cost_usd": step_cost,
-                            },
-                        },
-                    )
-                )
             waiting = await debugger.waiting_nodes(compiled, config)
             if waiting:
                 values = dict(result)

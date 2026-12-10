@@ -951,6 +951,11 @@ class Settings(BaseSettings):
     # The beat sweep that re-queues a halted run whose retrying process went
     # away (a broker outage followed by a restart). Off by default.
     operator_halt_recovery_sweep_enabled: bool = False
+    # Dispatch workflow runs, HITL approval resumes, and governed case
+    # investigations onto Celery workers instead of in-process FastAPI
+    # BackgroundTasks so pod restarts cannot strand active runs. Off by default.
+    # Env: AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED.
+    durable_workflow_dispatch_enabled: bool = False
     # Residency enforcement: refuse providers and destinations outside the
     # tenant's data region unless attested. Off by default; the authority
     # flag ``residency.enforce`` turns it on per tenant, this switch for the

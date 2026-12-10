@@ -333,7 +333,9 @@ async def sync_engine_state_to_workflow_run(
                     # HITLQueue.id is a Python-side default applied at flush; without
                     # this the push notification carries approval_id="None".
                     await session.flush()
-                    schedule_hitl_timeout(engine_run_id, step_id, expires_at)
+                    import asyncio
+
+                    await asyncio.to_thread(schedule_hitl_timeout, engine_run_id, step_id, expires_at)
                     from core.push.sender import notify_approval_created
 
                     await notify_approval_created(

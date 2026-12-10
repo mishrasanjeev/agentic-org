@@ -890,26 +890,42 @@ async def decide(
             policy_action=policy_action,
         )
 
-    # Resume workflow execution in background
+    from core.tasks.workflow_tasks import (
+        dispatch_durable_or_fallback,
+        resume_approved_agent,
+        resume_workflow_after_hitl,
+    )
+
+    # Resume workflow execution durably in Celery when enabled, else BackgroundTasks
     if workflow_run_id:
         engine_run_id_hint = (
             ctx.get("_engine_run_id")
             or ctx.get("engine_run_id")
             or ctx.get("workflow_engine_run_id")
         )
-        background_tasks.add_task(
-            _resume_workflow_bg,
-            tid,
-            workflow_run_id,
-            {"decision": body.decision, "notes": body.notes},
-            str(engine_run_id_hint or "") or None,
+        decision_payload = {"decision": body.decision, "notes": body.notes}
+        hint_str = str(engine_run_id_hint or "") or None
+        await dispatch_durable_or_fallback(
+            background_tasks=background_tasks,
+            celery_task=resume_workflow_after_hitl,
+            celery_args=(str(tid), str(workflow_run_id), decision_payload, hint_str),
+            fallback_fn=_resume_workflow_bg,
+            fallback_args=(tid, workflow_run_id, decision_payload, hint_str),
+            task_label="resume_workflow_after_hitl",
         )
 
     # Resume a paused standalone run from its checkpoint (flag
     # approvals.resume_agent_runs, default off). The task re-reads the row in
     # the tenant session; nothing from this request identifies the checkpoint.
     if policy_action in {"advance", "reject"} and await should_resume(item, tid):
-        background_tasks.add_task(resume_approved_agent_run, tid, item.id)
+        await dispatch_durable_or_fallback(
+            background_tasks=background_tasks,
+            celery_task=resume_approved_agent,
+            celery_args=(str(tid), str(item.id)),
+            fallback_fn=resume_approved_agent_run,
+            fallback_args=(tid, item.id),
+            task_label="resume_approved_agent",
+        )
 
     if learning_result.get("ran_in_shadow") and policy_action in {"advance", "reject"}:
         from core.feedback.analyzer import analyze_and_apply_feedback
