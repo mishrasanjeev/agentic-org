@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import TIMESTAMP, Boolean, CheckConstraint, Integer, String, UniqueConstraint, func
+from sqlalchemy import TIMESTAMP, Boolean, CheckConstraint, Index, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,12 @@ class FeatureFlag(BaseModel):
     __tablename__ = "feature_flags"
     __table_args__ = (
         UniqueConstraint("tenant_id", "flag_key", name="uq_flag_tenant_key"),
+        Index(
+            "ux_feature_flags_global_key",
+            "flag_key",
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL"),
+        ),
         CheckConstraint(
             "rollout_percentage BETWEEN 0 AND 100",
             name="ck_flag_rollout_range",

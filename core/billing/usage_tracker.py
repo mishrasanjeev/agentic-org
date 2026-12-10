@@ -137,7 +137,7 @@ async def count_active_agents(tenant_id: str) -> int:
         result = await session.execute(
             text(
                 "SELECT COUNT(*) FROM agents "
-                "WHERE tenant_id = CAST(:tid AS uuid) AND status <> 'retired'"
+                "WHERE tenant_id = CAST(:tid AS uuid) AND status NOT IN ('retired', 'deleted')"
             ),
             {"tid": str(tid)},
         )

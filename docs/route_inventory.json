@@ -1598,7 +1598,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "approval_policies.write",
-    "source_line": 185,
+    "source_line": 189,
     "tenant_required": true
   },
   {
@@ -7340,7 +7340,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "feed.events.read",
-    "source_line": 403,
+    "source_line": 406,
     "tenant_required": true
   },
   {
@@ -16574,7 +16574,7 @@
     "public_exempt_reason": null,
     "rate_limit": "websocket-connect",
     "scope": "feed.websocket.connect",
-    "source_line": 429,
+    "source_line": 432,
     "tenant_required": true
   }
 ]

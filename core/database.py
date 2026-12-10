@@ -68,6 +68,22 @@ class Base(DeclarativeBase, MappedAsDataclass):
     pass
 
 
+def _engine_connect_args(cfg: Any = settings) -> dict[str, Any]:
+    """Build asyncpg connect_args, applying server_settings timeouts only when opted in."""
+    if getattr(cfg, "db_session_timeouts_enabled", False) is not True:
+        return {}
+    server_settings: dict[str, str] = {}
+    for setting_attr, pg_param in (
+        ("db_statement_timeout_ms", "statement_timeout"),
+        ("db_lock_timeout_ms", "lock_timeout"),
+        ("db_idle_in_transaction_session_timeout_ms", "idle_in_transaction_session_timeout"),
+    ):
+        val = int(getattr(cfg, setting_attr, 0) or 0)
+        if val > 0:
+            server_settings[pg_param] = str(val)
+    return {"server_settings": server_settings} if server_settings else {}
+
+
 engine: AsyncEngine = create_async_engine(
     settings.db_url,
     echo=settings.db_echo,
@@ -75,6 +91,7 @@ engine: AsyncEngine = create_async_engine(
     max_overflow=settings.db_max_overflow,
     pool_pre_ping=True,
     pool_recycle=300,
+    connect_args=_engine_connect_args(),
 )
 
 _shared_session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
