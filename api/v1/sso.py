@@ -18,7 +18,7 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from redis.exceptions import RedisError
 from sqlalchemy import select
 
@@ -43,7 +43,7 @@ from core.config import settings
 from core.database import get_platform_session, get_tenant_session
 from core.models.sso_config import SSOConfig
 from core.models.tenant import Tenant
-from core.rbac import get_scopes_for_role
+from core.rbac import ROLE_SCOPES, get_scopes_for_role
 
 logger = structlog.get_logger()
 
@@ -346,6 +346,9 @@ async def _seal_client_secret(config: dict, tenant_id: uuid.UUID) -> dict:
     return sealed
 
 
+_SSO_ALLOWED_DEFAULT_ROLES = frozenset(ROLE_SCOPES) - {"admin"}
+
+
 class SSOConfigIn(BaseModel):
     provider_key: str = Field(..., min_length=1, max_length=50)
     provider_type: str = Field("oidc", pattern="^(oidc|saml)$")
@@ -355,6 +358,27 @@ class SSOConfigIn(BaseModel):
     jit_provisioning: bool = True
     default_role: str = "analyst"
     allowed_domains: list[str] = Field(default_factory=list)
+
+    @field_validator("default_role")
+    @classmethod
+    def _validate_default_role(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized not in _SSO_ALLOWED_DEFAULT_ROLES:
+            allowed = ", ".join(sorted(_SSO_ALLOWED_DEFAULT_ROLES))
+            raise ValueError(f"default_role must be a non-admin role ({allowed})")
+        return normalized
+
+    @field_validator("allowed_domains")
+    @classmethod
+    def _normalize_allowed_domains(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for domain in values or []:
+            cleaned = str(domain or "").strip().lower()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                normalized.append(cleaned)
+        return normalized
 
 
 class SSOConfigOut(BaseModel):

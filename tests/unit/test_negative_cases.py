@@ -235,15 +235,19 @@ class TestForgotPassword:
 class TestOrgInvite:
     @pytest.mark.asyncio
     async def test_accept_invite_invalid_token(self):
+        from fastapi import Response
+
         from api.v1.org import AcceptInviteRequest, accept_invite
 
         with pytest.raises(HTTPException) as exc:
-            await accept_invite(AcceptInviteRequest(token="bad.token", password="Pass1234"))
+            await accept_invite(AcceptInviteRequest(token="bad.token", password="Pass1234"), Response())
         assert exc.value.status_code == 400
         assert "Invalid" in exc.value.detail
 
     @pytest.mark.asyncio
     async def test_accept_invite_weak_password(self):
+        from fastapi import Response
+
         from api.v1.org import AcceptInviteRequest, accept_invite
 
         # Even with a valid-looking token, weak password should be caught
@@ -254,17 +258,19 @@ class TestOrgInvite:
                 "sub": "x@test.com",
             }
             with pytest.raises(HTTPException) as exc:
-                await accept_invite(AcceptInviteRequest(token="tok", password="weak"))
+                await accept_invite(AcceptInviteRequest(token="tok", password="weak"), Response())
             assert exc.value.status_code == 400
 
     @pytest.mark.asyncio
     async def test_accept_invite_not_an_invite_token(self):
+        from fastapi import Response
+
         from api.v1.org import AcceptInviteRequest, accept_invite
 
         with patch("api.v1.org.validate_local_token") as mock_val:
             mock_val.return_value = {"sub": "x@test.com"}  # Missing agenticorg:invite
             with pytest.raises(HTTPException) as exc:
-                await accept_invite(AcceptInviteRequest(token="tok", password="Pass1234"))
+                await accept_invite(AcceptInviteRequest(token="tok", password="Pass1234"), Response())
             assert exc.value.status_code == 400
             assert "not an invite" in exc.value.detail
 

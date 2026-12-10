@@ -13,17 +13,20 @@ Hardening (v4.7.0):
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import time
 import uuid
-from collections import deque
+from urllib.parse import urlparse
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from api.deps import get_current_tenant, require_tenant_admin
 from api.route_metadata import route_meta
+from core.config import settings
 from core.database import get_platform_session, get_tenant_session
 from core.models.branding import TenantBranding
 
@@ -31,6 +34,47 @@ logger = structlog.get_logger()
 
 public_router = APIRouter(prefix="/branding", tags=["Branding"])
 admin_router = APIRouter(prefix="/admin/branding", tags=["Branding"], dependencies=[require_tenant_admin])
+
+_CUSTOM_DOMAIN_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+_RESERVED_PLATFORM_DOMAINS = frozenset({"agenticorg.ai", "localhost"})
+_RESERVED_PLATFORM_SUFFIXES = (".agenticorg.ai", ".run.app", ".localhost", ".local", ".internal")
+
+
+def _validate_asset_url(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return cleaned
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"https", "http"} or not parsed.netloc:
+        raise ValueError(f"{field_name} must be an http(s) URL or relative path")
+    return cleaned
+
+
+def _validate_custom_domain(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().lower().rstrip(".")
+    if not cleaned:
+        return None
+    if not _CUSTOM_DOMAIN_RE.fullmatch(cleaned):
+        raise ValueError("custom_domain must be a valid hostname")
+    try:
+        ipaddress.ip_address(cleaned)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("custom_domain must not be an IP address")
+    if cleaned in _RESERVED_PLATFORM_DOMAINS or any(
+        cleaned.endswith(suffix) for suffix in _RESERVED_PLATFORM_SUFFIXES
+    ):
+        raise ValueError("custom_domain cannot claim a reserved platform domain")
+    return cleaned
 
 
 class BrandingOut(BaseModel):
@@ -54,6 +98,21 @@ class BrandingIn(BaseModel):
     footer_text: str | None = Field(None, max_length=500)
     custom_domain: str | None = Field(None, max_length=255)
 
+    @field_validator("logo_url")
+    @classmethod
+    def _check_logo_url(cls, value: str | None) -> str | None:
+        return _validate_asset_url(value, "logo_url")
+
+    @field_validator("favicon_url")
+    @classmethod
+    def _check_favicon_url(cls, value: str | None) -> str | None:
+        return _validate_asset_url(value, "favicon_url")
+
+    @field_validator("custom_domain")
+    @classmethod
+    def _check_custom_domain(cls, value: str | None) -> str | None:
+        return _validate_custom_domain(value)
+
 
 _DEFAULT_BRANDING = BrandingOut(
     product_name="AgenticOrg",
@@ -67,43 +126,16 @@ _DEFAULT_BRANDING = BrandingOut(
 )
 
 
-# ── Rate limit + cache for the public endpoint ─────────────────────
-#
-# We can't use the existing tool-gateway rate limiter here because the
-# request is unauthenticated and the tenant context isn't established
-# yet. A small in-process token bucket per source IP is enough — the
-# endpoint is read-only and the worst case is a noisy NAT triggering
-# 429s for legitimate users sharing the IP.
+# ── Short-TTL read cache for the public endpoint ───────────────────
+# Rate limiting is enforced uniformly by ``api/route_enforcement.py`` via
+# ``@route_meta(rate_limit="branding-public-lookup")`` (Redis-backed across
+# replicas). Only the bounded 60s read cache lives in-process and is cleared
+# whenever an admin updates or resets branding.
 
-_BRANDING_RPM = 30
-_BRANDING_MAX_RATE_WINDOWS = 10_000
 _BRANDING_MAX_CACHE_ENTRIES = 1_024
-# enterprise-gate: process-local-ok reason=bounded-local-public-branding-rate-window
-_branding_window: dict[str, deque[float]] = {}
 # enterprise-gate: process-local-ok reason=bounded-ttl-db-backed-public-branding-cache
 _branding_cache: dict[str, tuple[BrandingOut, float]] = {}
 _BRANDING_CACHE_TTL = 60.0
-
-
-def _evict_branding_window_if_needed(ip: str, now: float) -> None:
-    if ip in _branding_window or len(_branding_window) < _BRANDING_MAX_RATE_WINDOWS:
-        return
-    empty_keys: list[str] = []
-    oldest_ip = ""
-    oldest_seen = now
-    for key, window in _branding_window.items():
-        while window and now - window[0] > 60:
-            window.popleft()
-        if not window:
-            empty_keys.append(key)
-            continue
-        if window[0] <= oldest_seen:
-            oldest_ip = key
-            oldest_seen = window[0]
-    for key in empty_keys:
-        _branding_window.pop(key, None)
-    if len(_branding_window) >= _BRANDING_MAX_RATE_WINDOWS and oldest_ip:
-        _branding_window.pop(oldest_ip, None)
 
 
 def _store_branding_cache(cache_key: str, public: BrandingOut, expires_at: float) -> None:
@@ -120,19 +152,6 @@ def _store_branding_cache(cache_key: str, public: BrandingOut, expires_at: float
             oldest_key = min(_branding_cache, key=lambda item: _branding_cache[item][1])
             _branding_cache.pop(oldest_key, None)
     _branding_cache[cache_key] = (public, expires_at)
-
-
-def _check_branding_rate(ip: str) -> bool:
-    """Token-bucket: 30 req per rolling 60s per IP."""
-    now = time.time()
-    _evict_branding_window_if_needed(ip, now)
-    window = _branding_window.setdefault(ip, deque())
-    while window and now - window[0] > 60:
-        window.popleft()
-    if len(window) >= _BRANDING_RPM:
-        return False
-    window.append(now)
-    return True
 
 
 def _public_view(branding: BrandingOut) -> BrandingOut:
@@ -172,9 +191,8 @@ async def get_public_branding(
     """Return branding for the login page — no auth required.
 
     Lookup order:
-      1. custom_domain matches the request's Host header (trusted path:
-         set by nginx / load balancer via X-Forwarded-Host, which in a
-         well-configured deploy is the real client-visible domain)
+      1. custom_domain matches the request's Host header (or X-Forwarded-Host
+         only when ``settings.trust_proxy_headers`` is enabled)
       2. tenant_slug explicitly passed
       3. default AgenticOrg branding
 
@@ -182,25 +200,13 @@ async def get_public_branding(
     removed. Previously an attacker could enumerate tenant custom
     domains by probing the public endpoint with guessed values. The
     canonical host now comes from the request headers only.
-
-    Hardening:
-      - Per-IP rate limit (30 req/min)
-      - 60s in-process cache
-      - Public view strips internal-only fields
     """
-    # Per-IP rate limit
-    client_ip = request.client.host if request.client else "unknown"
-    if not _check_branding_rate(client_ip):
-        logger.warning("branding_rate_limited", ip=client_ip)
-        raise HTTPException(429, "Too many branding lookups, slow down")
-
-    # Prefer X-Forwarded-Host (set by our nginx ingress) over Host so
-    # proxied environments see the real client-visible domain.
-    host = (
-        request.headers.get("x-forwarded-host")
-        or request.headers.get("host")
-        or ""
-    ).split(",")[0].strip().lower()
+    raw_host = (
+        request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        if getattr(settings, "trust_proxy_headers", False)
+        else request.headers.get("host") or ""
+    )
+    host = raw_host.split(",")[0].strip().lower().split(":", 1)[0]
 
     cache_key = f"{host}:{tenant_slug or ''}"
     now = time.time()
@@ -245,9 +251,8 @@ async def get_public_branding(
 
 
 def _clear_branding_cache() -> None:
-    """Test helper — flushes the in-process branding cache."""
+    """Flush the in-process branding cache."""
     _branding_cache.clear()
-    _branding_window.clear()
 
 
 @admin_router.get("", response_model=BrandingOut)
@@ -287,6 +292,20 @@ async def upsert_tenant_branding(
     tenant_id: str = Depends(get_current_tenant),
 ) -> BrandingOut:
     tid = uuid.UUID(tenant_id)
+    if body.custom_domain:
+        async with get_platform_session() as platform_session:
+            existing_owner = (
+                await platform_session.execute(
+                    select(TenantBranding.tenant_id).where(
+                        TenantBranding.custom_domain == body.custom_domain
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_owner is not None and existing_owner != tid:
+                raise HTTPException(
+                    status_code=409,
+                    detail="That custom domain is already configured by another organization",
+                )
     async with get_tenant_session(tid) as session:
         result = await session.execute(
             select(TenantBranding).where(TenantBranding.tenant_id == tid)
@@ -301,6 +320,7 @@ async def upsert_tenant_branding(
         await session.commit()
         await session.refresh(branding)
 
+    _clear_branding_cache()
     logger.info(
         "branding_upserted",
         tenant_id=tenant_id,
@@ -332,6 +352,7 @@ async def reset_branding(
             raise HTTPException(404, "No custom branding configured")
         await session.delete(branding)
         await session.commit()
+    _clear_branding_cache()
     logger.info("branding_reset", tenant_id=tenant_id)
 
 

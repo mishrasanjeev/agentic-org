@@ -536,7 +536,7 @@
     "public_exempt_reason": null,
     "rate_limit": "branding-admin-write",
     "scope": "branding.sensitive.write",
-    "source_line": 322,
+    "source_line": 342,
     "tenant_required": true
   },
   {
@@ -554,7 +554,7 @@
     "public_exempt_reason": null,
     "rate_limit": "branding-admin-read",
     "scope": "branding.sensitive.read",
-    "source_line": 262,
+    "source_line": 267,
     "tenant_required": true
   },
   {
@@ -572,7 +572,7 @@
     "public_exempt_reason": null,
     "rate_limit": "branding-admin-write",
     "scope": "branding.sensitive.write",
-    "source_line": 285,
+    "source_line": 290,
     "tenant_required": true
   },
   {
@@ -1742,7 +1742,7 @@
     "public_exempt_reason": "auth-bootstrap-config-no-tenant-data",
     "rate_limit": "public-read",
     "scope": "public:auth.config",
-    "source_line": 999,
+    "source_line": 1007,
     "tenant_required": false
   },
   {
@@ -1760,7 +1760,7 @@
     "public_exempt_reason": "password-reset-bootstrap-rate-limited",
     "rate_limit": "auth-password-reset",
     "scope": "public:auth.password_reset.request",
-    "source_line": 724,
+    "source_line": 731,
     "tenant_required": false
   },
   {
@@ -1814,7 +1814,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.session.logout",
-    "source_line": 841,
+    "source_line": 848,
     "tenant_required": true
   },
   {
@@ -1832,7 +1832,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.session.logout",
-    "source_line": 878,
+    "source_line": 886,
     "tenant_required": true
   },
   {
@@ -1850,7 +1850,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "auth.session.read",
-    "source_line": 929,
+    "source_line": 937,
     "tenant_required": true
   },
   {
@@ -1868,7 +1868,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.mfa.manage",
-    "source_line": 259,
+    "source_line": 260,
     "tenant_required": true
   },
   {
@@ -1886,7 +1886,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.mfa.manage",
-    "source_line": 221,
+    "source_line": 222,
     "tenant_required": true
   },
   {
@@ -1904,7 +1904,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.mfa.manage",
-    "source_line": 284,
+    "source_line": 285,
     "tenant_required": true
   },
   {
@@ -1922,7 +1922,7 @@
     "public_exempt_reason": null,
     "rate_limit": "auth-mutating",
     "scope": "auth.mfa.manage",
-    "source_line": 188,
+    "source_line": 189,
     "tenant_required": true
   },
   {
@@ -1940,7 +1940,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "auth.mfa.read",
-    "source_line": 163,
+    "source_line": 164,
     "tenant_required": true
   },
   {
@@ -1958,7 +1958,7 @@
     "public_exempt_reason": "second-factor-of-a-pending-sign-in",
     "rate_limit": "auth-login",
     "scope": "public:auth.mfa.verify",
-    "source_line": 312,
+    "source_line": 313,
     "tenant_required": false
   },
   {
@@ -1976,7 +1976,7 @@
     "public_exempt_reason": "one-time-reset-code-validated",
     "rate_limit": "auth-password-reset",
     "scope": "public:auth.password_reset.consume",
-    "source_line": 784,
+    "source_line": 791,
     "tenant_required": false
   },
   {
@@ -2372,7 +2372,7 @@
     "public_exempt_reason": "public-login-branding-sanitized-host-or-slug-lookup",
     "rate_limit": "branding-public-lookup",
     "scope": "public:branding.sanitized.read",
-    "source_line": 168,
+    "source_line": 187,
     "tenant_required": false
   },
   {
@@ -7340,7 +7340,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "feed.events.read",
-    "source_line": 361,
+    "source_line": 403,
     "tenant_required": true
   },
   {
@@ -11570,7 +11570,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "api_keys.security.sensitive.list",
-    "source_line": 203,
+    "source_line": 205,
     "tenant_required": true
   },
   {
@@ -11588,7 +11588,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "api_keys.security.create",
-    "source_line": 92,
+    "source_line": 93,
     "tenant_required": true
   },
   {
@@ -11606,7 +11606,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "api_keys.security.revoke",
-    "source_line": 243,
+    "source_line": 245,
     "tenant_required": true
   },
   {
@@ -11678,7 +11678,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "org.members.delete.admin",
-    "source_line": 430,
+    "source_line": 435,
     "tenant_required": true
   },
   {
@@ -11696,7 +11696,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "org.members.mfa.reset.admin",
-    "source_line": 471,
+    "source_line": 476,
     "tenant_required": true
   },
   {
@@ -11714,7 +11714,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "org.onboarding.update.admin",
-    "source_line": 393,
+    "source_line": 398,
     "tenant_required": true
   },
   {
@@ -14810,7 +14810,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-read",
     "scope": "sso.config.sensitive.list",
-    "source_line": 380,
+    "source_line": 404,
     "tenant_required": true
   },
   {
@@ -14828,7 +14828,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "sso.config.write",
-    "source_line": 413,
+    "source_line": 437,
     "tenant_required": true
   },
   {
@@ -14846,7 +14846,7 @@
     "public_exempt_reason": null,
     "rate_limit": "security-admin-write",
     "scope": "sso.config.write",
-    "source_line": 493,
+    "source_line": 517,
     "tenant_required": true
   },
   {
@@ -16574,7 +16574,7 @@
     "public_exempt_reason": null,
     "rate_limit": "websocket-connect",
     "scope": "feed.websocket.connect",
-    "source_line": 387,
+    "source_line": 429,
     "tenant_required": true
   }
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import uuid
@@ -144,7 +145,8 @@ async def create_api_key(body: CreateKeyRequest, request: Request):
         if len(active_keys) >= 10:
             raise HTTPException(status_code=400, detail="Maximum 10 active API keys per organization")
 
-    full_key, prefix, key_hash = _generate_api_key()
+    # bcrypt hashing is CPU-bound: run off the asyncio event loop.
+    full_key, prefix, key_hash = await asyncio.to_thread(_generate_api_key)
 
     expires_at = None
     if body.expires_days:

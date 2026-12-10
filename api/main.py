@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio as _asyncio
 import logging as _logging
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,7 @@ from api.middleware import DeprecationHeaderMiddleware
 from api.middleware.marketing_cors import MarketingCORSMiddleware
 from api.middleware.merchant_host import MerchantHostMiddleware
 from api.middleware.request_id import RequestIDMiddleware
+from api.middleware.security_headers import SecurityHeadersMiddleware
 from api.middleware.spend_gate import SpendRequestGate
 from api.route_enforcement import enforce_route_metadata
 from api.v1 import (
@@ -206,7 +208,12 @@ async def lifespan(app: FastAPI):
 
         grantex = get_grantex_client()
         # Dummy enforce() - will fail on token validation but triggers JWKS fetch (~300ms)
-        grantex.enforce(grant_token="warmup", connector="salesforce", tool="get_contact")
+        await _asyncio.to_thread(
+            grantex.enforce,
+            grant_token="warmup",
+            connector="salesforce",
+            tool="get_contact",
+        )
     # enterprise-gate: broad-except-ok reason=grantex-warmup-expected-to-fail-validation
     except Exception:  # noqa: S110
         pass  # Expected to fail - we only care about the JWKS fetch side effect
@@ -283,10 +290,20 @@ _cors_origins = (
         else ["https://agenticorg.ai", "https://app.agenticorg.ai", "https://www.agenticorg.ai"]
     )
 )
-# AI spend (api/middleware/spend_gate.py): registered before CORS, so it runs
-# inside authentication and CORS: off, every spend path but the status is not
-# found before its body is read; on, an import body is bounded as it streams.
+# Starlette runs ``add_middleware``-registered middleware in reverse insertion
+# order — the LAST add_middleware call is outermost (runs first on request).
+# Request flow:
+#   RequestID -> SecurityHeaders -> MerchantHost -> MarketingCORS -> Deprecation
+#   -> AcpErrorShape -> GrantexAuth -> CSRF -> SpendRequestGate -> route
+# Placing MarketingCORS outside GrantexAuth and CSRF guarantees that 401/403/429
+# auth/CSRF refusals still carry CORS headers for cross-origin browser clients,
+# while SpendRequestGate remains innermost (inside auth, CSRF, and CORS).
 app.add_middleware(SpendRequestGate)
+app.add_middleware(CSRFMiddleware)
+app.add_middleware(GrantexAuthMiddleware)
+# ACP routes answer every pre-route refusal (auth, scope, rate limit, flag) as an ACP Error.
+app.add_middleware(commerce_acp.AcpErrorShapeMiddleware)
+app.add_middleware(DeprecationHeaderMiddleware)
 app.add_middleware(
     MarketingCORSMiddleware,
     allow_origins=_cors_origins,
@@ -296,23 +313,12 @@ app.add_middleware(
     # Let browser clients read the correlation id for support tickets.
     expose_headers=["X-Request-ID"],
 )
-# SEC-2026-05-P1-003: CSRF middleware sits BETWEEN CORS and the auth
-# middleware in the chain. Starlette runs ``add_middleware``-registered
-# middleware in reverse insertion order - the LAST add_middleware call
-# is the outermost (runs first on the request). So with this ordering:
-#   request flow: RequestID -> Deprecation -> GrantexAuth -> CSRF -> CORS -> SpendRequestGate -> route
-# CSRF runs AFTER auth (so it only checks already-validated requests)
-# and BEFORE the route handler.
-app.add_middleware(CSRFMiddleware)
-app.add_middleware(GrantexAuthMiddleware)
-# ACP routes answer every pre-route refusal (auth, scope, rate limit, flag) as an ACP Error.
-app.add_middleware(commerce_acp.AcpErrorShapeMiddleware)
-app.add_middleware(DeprecationHeaderMiddleware)
 # Merchant custom domains behind Firebase Hosting (api/middleware/merchant_host.py): on the
 # agent paths, a verified X-Forwarded-Host becomes Host, and a response without Cache-Control
 # gets no-store (so Firebase never caches it). Outside the auth middleware so it also covers auth
 # refusals; a no-op unless AGENTICORG_CUSTOM_DOMAIN_FIREBASE_ENABLED is on.
 app.add_middleware(MerchantHostMiddleware)
+app.add_middleware(SecurityHeadersMiddleware, enable_hsts=_is_strict_runtime)
 # Outermost (last add_middleware): binds request_id into structlog
 # contextvars before auth/CSRF run so every log line of the request —
 # including 401/403 rejections — carries the same correlation id.

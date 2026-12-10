@@ -217,7 +217,7 @@ class TestInviteStatusGate:
             patch("api.v1.org.get_tenant_session", _session_factory(session)),
         ):
             with pytest.raises(HTTPException) as exc:
-                await accept_invite(AcceptInviteRequest(token="tok", password="Passw0rd!"))
+                await accept_invite(AcceptInviteRequest(token="tok", password="Passw0rd!"), MagicMock())
         assert exc.value.status_code == 409
         assert user.status == "inactive"
         session.commit.assert_not_awaited()
@@ -248,7 +248,7 @@ class TestInviteStatusGate:
             ),
             patch("api.v1.org.get_tenant_session", _session_factory(session)),
         ):
-            out = await accept_invite(AcceptInviteRequest(token="tok", password="Passw0rd!"))
+            out = await accept_invite(AcceptInviteRequest(token="tok", password="Passw0rd!"), MagicMock())
         assert user.status == "active"
         assert out["access_token"]
 
