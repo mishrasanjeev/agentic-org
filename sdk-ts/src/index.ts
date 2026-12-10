@@ -158,58 +158,75 @@ export interface KnowledgeSearchResult {
   document_name: string;
 }
 
+function encodeSegment(value: string, label: string): string {
+  if (!value || value === "." || value === ".." || /[/\\?#\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error(`Invalid ${label}: must be a single non-empty path segment`);
+  }
+  return encodeURIComponent(value);
+}
+
 class HttpClient {
   private baseUrl: string;
   private headers: Record<string, string>;
   private timeout: number;
 
   constructor(baseUrl: string, headers: Record<string, string>, timeout: number) {
-    this.baseUrl = baseUrl;
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.headers = headers;
     this.timeout = timeout;
   }
 
-  async get(path: string, params?: Record<string, string>, extraHeaders: Record<string, string> = {}): Promise<unknown> {
-    const url = new URL(path, this.baseUrl);
+  private buildUrl(path: string, params?: Record<string, string>): URL {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const url = new URL(`${this.baseUrl}${normalizedPath}`);
     if (params) {
       Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
     }
+    return url;
+  }
+
+  private async parseJsonResponse(resp: Response): Promise<unknown> {
+    if (resp.status === 204) return {};
+    const text = await resp.text();
+    if (!text.trim()) return {};
+    return JSON.parse(text);
+  }
+
+  async get(path: string, params?: Record<string, string>, extraHeaders: Record<string, string> = {}): Promise<unknown> {
+    const url = this.buildUrl(path, params);
     const resp = await fetch(url.toString(), {
       headers: { ...this.headers, ...extraHeaders },
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return resp.json();
+    return this.parseJsonResponse(resp);
   }
 
   async post(path: string, body?: unknown, contentType = "application/json", extraHeaders: Record<string, string> = {}): Promise<unknown> {
-    const resp = await fetch(new URL(path, this.baseUrl).toString(), {
+    const resp = await fetch(this.buildUrl(path).toString(), {
       method: "POST",
       headers: { ...this.headers, "Content-Type": contentType, ...extraHeaders },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return resp.json();
+    return this.parseJsonResponse(resp);
   }
 
   async delete(path: string): Promise<unknown> {
-    const resp = await fetch(new URL(path, this.baseUrl).toString(), {
+    const resp = await fetch(this.buildUrl(path).toString(), {
       method: "DELETE",
       headers: this.headers,
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return resp.json();
+    return this.parseJsonResponse(resp);
   }
 
   async upload(path: string, form: FormData, params?: Record<string, string>): Promise<unknown> {
     const headers = { ...this.headers };
     delete headers["Content-Type"];
-    const url = new URL(path, this.baseUrl);
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-    }
+    const url = this.buildUrl(path, params);
     const resp = await fetch(url.toString(), {
       method: "POST",
       headers,
@@ -217,7 +234,7 @@ class HttpClient {
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return resp.json();
+    return this.parseJsonResponse(resp);
   }
 }
 
@@ -231,7 +248,7 @@ class AgentsResource {
   }
 
   async get(agentId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/agents/${agentId}`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/agents/${encodeSegment(agentId, "agentId")}`)) as Record<string, unknown>;
   }
 
   async run(agentIdOrType: string, options: RunOptions = {}): Promise<AgentRunResult> {
@@ -247,7 +264,7 @@ class AgentsResource {
     let raw: Record<string, unknown>;
     if (agentIdOrType.includes("-") && agentIdOrType.length > 30) {
       raw = (await this.http.post(
-        `/api/v1/agents/${agentIdOrType}/run`,
+        `/api/v1/agents/${encodeSegment(agentIdOrType, "agentId")}/run`,
         payload,
       )) as Record<string, unknown>;
     } else {
@@ -292,15 +309,15 @@ class ConnectorsResource {
   }
 
   async get(connectorId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/connectors/${connectorId}`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/connectors/${encodeSegment(connectorId, "connectorId")}`)) as Record<string, unknown>;
   }
 
   async health(connectorId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/connectors/${connectorId}/health`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/connectors/${encodeSegment(connectorId, "connectorId")}/health`)) as Record<string, unknown>;
   }
 
   async test(connectorId: string): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/connectors/${connectorId}/test`)) as Record<string, unknown>;
+    return (await this.http.post(`/api/v1/connectors/${encodeSegment(connectorId, "connectorId")}/test`)) as Record<string, unknown>;
   }
 }
 
@@ -468,21 +485,21 @@ class WorkflowsResource {
   }
 
   async get(workflowId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/workflows/${workflowId}`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}`)) as Record<string, unknown>;
   }
 
   async run(workflowId: string, options: WorkflowRunOptions = {}): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/workflows/${workflowId}/run`, {
+    return (await this.http.post(`/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}/run`, {
       payload: options.payload ?? {},
     })) as Record<string, unknown>;
   }
 
   async getRun(runId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/workflows/runs/${runId}`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/workflows/runs/${encodeSegment(runId, "runId")}`)) as Record<string, unknown>;
   }
 
   async cancelRun(runId: string): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/workflows/runs/${runId}/cancel`)) as Record<string, unknown>;
+    return (await this.http.post(`/api/v1/workflows/runs/${encodeSegment(runId, "runId")}/cancel`)) as Record<string, unknown>;
   }
 }
 
@@ -523,7 +540,7 @@ class KnowledgeResource {
   }
 
   async delete(documentId: string): Promise<Record<string, unknown>> {
-    return (await this.http.delete(`/api/v1/knowledge/documents/${documentId}`)) as Record<string, unknown>;
+    return (await this.http.delete(`/api/v1/knowledge/documents/${encodeSegment(documentId, "documentId")}`)) as Record<string, unknown>;
   }
 
   async health(): Promise<Record<string, unknown>> {
@@ -591,7 +608,7 @@ class RPAResource {
 
   /** Run an RPA script. The selected script may perform external actions. */
   async run(scriptId: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/rpa/scripts/${scriptId}/run`, { params })) as Record<string, unknown>;
+    return (await this.http.post(`/api/v1/rpa/scripts/${encodeSegment(scriptId, "scriptId")}/run`, { params })) as Record<string, unknown>;
   }
 }
 
@@ -607,15 +624,15 @@ class BridgesResource {
   }
 
   async status(bridgeId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/bridge/${bridgeId}/status`)) as Record<string, unknown>;
+    return (await this.http.get(`/api/v1/bridge/${encodeSegment(bridgeId, "bridgeId")}/status`)) as Record<string, unknown>;
   }
 
   async deregister(bridgeId: string): Promise<Record<string, unknown>> {
-    return (await this.http.delete(`/api/v1/bridge/${bridgeId}`)) as Record<string, unknown>;
+    return (await this.http.delete(`/api/v1/bridge/${encodeSegment(bridgeId, "bridgeId")}`)) as Record<string, unknown>;
   }
 
   async route(connectorType: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/bridge/route/${connectorType}`, payload)) as Record<string, unknown>;
+    return (await this.http.post(`/api/v1/bridge/route/${encodeSegment(connectorType, "connectorType")}`, payload)) as Record<string, unknown>;
   }
 }
 
@@ -629,7 +646,7 @@ class CommerceResource {
   }
 
   async onboardingPacket(packetId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`${this.prefix}/seller-agents/onboarding-packets/${packetId}`)) as Record<string, unknown>;
+    return (await this.http.get(`${this.prefix}/seller-agents/onboarding-packets/${encodeSegment(packetId, "packetId")}`)) as Record<string, unknown>;
   }
 
   async configureShopify(data: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -695,7 +712,7 @@ class CommerceResource {
       seller_agent_id: sellerAgentId,
     };
     if (buyerAgentId) params.buyer_agent_id = buyerAgentId;
-    return (await this.http.get(`${this.prefix}/protocol-adapters/${surface}`, params)) as Record<string, unknown>;
+    return (await this.http.get(`${this.prefix}/protocol-adapters/${encodeSegment(surface, "surface")}`, params)) as Record<string, unknown>;
   }
 
   async bridgeSurfaces(): Promise<Record<string, unknown>> {

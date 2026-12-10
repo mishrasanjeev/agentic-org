@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { configFromEnv, createHostedHandler, createRateLimiter } from "../dist/http.js";
+import { allowedUrl } from "../dist/ucp.js";
 
 const ACCESS = "synthetic-caller-token-0123456789abcdef";
 const config = {
@@ -271,4 +272,39 @@ test("anonymous clients can use only the shop tools with the operator's fixed bi
       } finally { await client.close(); }
     });
   } finally { await new Promise(resolve => merchant.close(resolve)); }
+});
+
+test("allowedUrl blocks private, link-local, metadata, and reserved IP literals while keeping loopback dev", () => {
+  for (const blocked of [
+    "https://169.254.169.254/latest/meta-data/",
+    "https://10.0.0.1/.well-known/ucp",
+    "https://172.16.0.5/.well-known/ucp",
+    "https://192.168.1.10/.well-known/ucp",
+    "https://100.64.0.1/.well-known/ucp",
+    "https://0.0.0.0/.well-known/ucp",
+    "https://127.0.0.2/.well-known/ucp",
+    "https://[fe80::1]/.well-known/ucp",
+    "https://[fd00::1]/.well-known/ucp",
+    "https://[::ffff:169.254.169.254]/.well-known/ucp",
+    "http://merchant.example/.well-known/ucp",
+  ]) {
+    assert.equal(allowedUrl(blocked), null, `expected ${blocked} to be blocked`);
+  }
+  assert.ok(allowedUrl("https://merchant.example/.well-known/ucp"));
+  assert.ok(allowedUrl("http://127.0.0.1:8080/.well-known/ucp"));
+  assert.ok(allowedUrl("http://localhost:8080/.well-known/ucp"));
+});
+
+test("createRateLimiter caps tracked client cardinality and resets on next window", () => {
+  let now = 1_000_000;
+  const limit = createRateLimiter(5, 100, () => now, 2);
+  assert.equal(limit("client-a"), 0);
+  assert.equal(limit("client-b"), 0);
+  // Existing clients still allowed within their per-client quota
+  assert.equal(limit("client-a"), 0);
+  // Third distinct client rejected fail-closed rather than growing map unboundedly
+  assert.ok(limit("client-c") > 0);
+  // After window rollover, map clears and new client is accepted
+  now += 60_000;
+  assert.equal(limit("client-c"), 0);
 });

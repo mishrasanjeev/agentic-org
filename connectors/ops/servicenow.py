@@ -48,7 +48,10 @@ class ServicenowConnector(BaseConnector):
         instance = require_dns_label(self.config.get("instance", "org"), "ServiceNow instance")
         token_origin = f"https://{instance}.service-now.com"
 
-        async with httpx.AsyncClient(base_url=token_origin) as client:
+        async with httpx.AsyncClient(
+            base_url=token_origin,
+            timeout=self.timeout_ms / 1000,
+        ) as client:
             resp = await client.post(
                 "/oauth_token.do",
                 data={

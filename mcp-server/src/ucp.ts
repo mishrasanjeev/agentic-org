@@ -22,6 +22,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -71,7 +72,46 @@ function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
-/** https only, except a loopback host (local development and the test stub). */
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  return (
+    a === 0 || // 0.0.0.0/8 unspecified
+    a === 10 || // 10.0.0.0/8 RFC1918
+    a === 127 || // 127.0.0.0/8 loopback (explicitly allowed only via isLoopback)
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local / cloud metadata
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 RFC1918
+    (a === 192 && b === 168) || // 192.168.0.0/16 RFC1918
+    a >= 224 // multicast & reserved
+  );
+}
+
+function isPrivateOrReservedIp(hostname: string): boolean {
+  const bare = hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1).toLowerCase()
+    : hostname.toLowerCase();
+  const family = isIP(bare);
+  if (family === 4) return isBlockedIpv4(bare);
+  if (family === 6) {
+    if (bare === "::" || bare === "::1") return true;
+    // IPv4-mapped IPv6 addresses (e.g. ::ffff:169.254.169.254 or ::ffff:a9fe:a9fe)
+    if (bare.startsWith("::ffff:")) return true;
+    // Link-local (fe80::/10), unique-local (fc00::/7), multicast (ff00::/8)
+    const firstHextet = Number.parseInt(bare.split(":")[0] || "0", 16);
+    if (!Number.isNaN(firstHextet)) {
+      if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7
+      if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10
+      if ((firstHextet & 0xff00) === 0xff00) return true; // ff00::/8
+    }
+  }
+  return false;
+}
+
+/** https only (excluding private/link-local/metadata IP literals), except a loopback host (local dev and test stub). */
 export function allowedUrl(raw: string): URL | null {
   let url: URL;
   try {
@@ -80,9 +120,12 @@ export function allowedUrl(raw: string): URL | null {
     return null;
   }
   if (url.username || url.password) return null;
-  if (url.protocol === "https:") return url;
-  if (url.protocol === "http:" && isLoopback(url.hostname)) return url;
-  return null;
+  if (isLoopback(url.hostname)) {
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (isPrivateOrReservedIp(url.hostname)) return null;
+  return url;
 }
 
 async function fetchProfile(url: URL): Promise<Json> {

@@ -87,6 +87,7 @@ const CHALLENGE_TOKEN = /^[A-Za-z0-9._~+/=-]{8,512}$/;
 const MAX_BODY_BYTES = 64 * 1024;
 const BINDING_TTL_MS = 5 * 60 * 1000;
 const WINDOW_MS = 60 * 1000;
+const MAX_TRACKED_CLIENTS = 10_000;
 
 export interface HostedConfig {
   /** Demo mode: the one shop's profile. Unused in network mode. */
@@ -112,9 +113,15 @@ export interface HostedConfig {
 }
 
 /** Fixed one-minute windows per client and per instance; returns seconds to wait, or 0. */
-export function createRateLimiter(perClient: number, global: number, now: () => number = Date.now) {
+export function createRateLimiter(
+  perClient: number,
+  global: number,
+  now: () => number = Date.now,
+  maxClients: number = MAX_TRACKED_CLIENTS,
+) {
   positiveInteger(perClient, "per-client rate");
   positiveInteger(global, "global rate");
+  positiveInteger(maxClients, "max tracked clients");
   let windowStart = now();
   let total = 0;
   const counts = new Map<string, number>();
@@ -125,8 +132,15 @@ export function createRateLimiter(perClient: number, global: number, now: () => 
       total = 0;
       counts.clear();
     }
-    const used = counts.get(client) ?? 0;
-    if (used >= perClient || total >= global) return Math.max(1, Math.ceil((windowStart + WINDOW_MS - t) / 1000));
+    const existing = counts.get(client);
+    const used = existing ?? 0;
+    if (
+      used >= perClient ||
+      total >= global ||
+      (existing === undefined && counts.size >= maxClients)
+    ) {
+      return Math.max(1, Math.ceil((windowStart + WINDOW_MS - t) / 1000));
+    }
     counts.set(client, used + 1);
     total += 1;
     return 0;
