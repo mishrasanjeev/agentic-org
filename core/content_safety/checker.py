@@ -13,8 +13,10 @@ All heavy imports are guarded so the module loads without optional deps.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
+import threading
 from collections import deque
 from typing import Any
 
@@ -83,6 +85,7 @@ def _jaccard_similarity(a: str, b: str) -> float:
 # Singleton toxicity classifier (lazy-loaded)
 # ---------------------------------------------------------------------------
 _toxicity_classifier: Any = None
+_toxicity_classifier_lock = threading.Lock()
 
 
 def _get_toxicity_classifier() -> Any:
@@ -92,17 +95,20 @@ def _get_toxicity_classifier() -> Any:
         return _toxicity_classifier
     if not _TRANSFORMERS_AVAILABLE:
         return None
-    try:
-        _toxicity_classifier = hf_pipeline(
-            "text-classification",
-            model="unitary/toxic-bert",
-            truncation=True,
-        )
-        return _toxicity_classifier
-    # enterprise-gate: broad-except-ok reason=toxicity-model-load-failure-degrades-to-keyword-check
-    except Exception as exc:
-        logger.warning("toxicity_classifier_load_failed", error=str(exc))
-        return None
+    with _toxicity_classifier_lock:
+        if _toxicity_classifier is not None:
+            return _toxicity_classifier
+        try:
+            _toxicity_classifier = hf_pipeline(
+                "text-classification",
+                model="unitary/toxic-bert",
+                truncation=True,
+            )
+            return _toxicity_classifier
+        # enterprise-gate: broad-except-ok reason=toxicity-model-load-failure-degrades-to-keyword-check
+        except Exception as exc:
+            logger.warning("toxicity_classifier_load_failed", error=str(exc))
+            return None
 
 
 # ---------------------------------------------------------------------------
@@ -264,14 +270,14 @@ async def check_content_safety(
 
     # PII check
     if cfg.get("check_pii", True):
-        pii_score, pii_issues = _check_pii(text)
+        pii_score, pii_issues = await asyncio.to_thread(_check_pii, text)
         scores["pii"] = pii_score
         issues.extend(pii_issues)
 
     # Toxicity check
     if cfg.get("check_toxicity", True):
         tox_threshold = cfg.get("toxicity_threshold", 0.7)
-        tox_score, tox_issues = _check_toxicity(text, threshold=tox_threshold)
+        tox_score, tox_issues = await asyncio.to_thread(_check_toxicity, text, threshold=tox_threshold)
         scores["toxicity"] = tox_score
         issues.extend(tox_issues)
 

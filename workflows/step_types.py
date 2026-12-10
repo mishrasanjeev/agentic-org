@@ -1239,7 +1239,8 @@ async def _execute_wait(step: dict, state: dict) -> dict[str, Any]:
         from core.tasks.workflow_tasks import resume_workflow_wait
 
         run_id = state.get("id", "")
-        resume_workflow_wait.apply_async(
+        await asyncio.to_thread(
+            resume_workflow_wait.apply_async,
             args=[run_id, step["id"]],
             eta=resume_at,
         )
@@ -1298,7 +1299,8 @@ async def _execute_wait_for_event(step: dict, state: dict) -> dict[str, Any]:
     try:
         from core.tasks.workflow_tasks import timeout_workflow_event
 
-        timeout_workflow_event.apply_async(
+        await asyncio.to_thread(
+            timeout_workflow_event.apply_async,
             args=[run_id, step["id"]],
             eta=timeout_at,
         )

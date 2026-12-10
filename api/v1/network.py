@@ -372,7 +372,7 @@ async def network_telegram_webhook(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True})
     from core.tasks.network_tasks import handle_telegram_update  # noqa: PLC0415 - Celery app import on demand
 
-    handle_telegram_update.delay(update)
+    await asyncio.to_thread(handle_telegram_update.delay, update)
     return JSONResponse({"ok": True})
 
 

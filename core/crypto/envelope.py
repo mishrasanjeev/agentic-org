@@ -34,6 +34,7 @@ import base64
 import json
 import os
 import secrets
+import threading
 from dataclasses import dataclass
 
 import structlog
@@ -45,21 +46,25 @@ _DEFAULT_KEK_RESOURCE = os.getenv("AGENTICORG_PLATFORM_KEK", "")
 
 # Import the KMS client lazily so tests can run without it installed.
 _kms_client = None
+_kms_client_lock = threading.Lock()
 
 
 def _get_kms():
     global _kms_client
     if _kms_client is not None:
         return _kms_client
-    try:
-        from google.cloud import kms
-    except ImportError as exc:
-        raise RuntimeError(
-            "google-cloud-kms is required for BYOK/CMEK. "
-            "Run: pip install google-cloud-kms"
-        ) from exc
-    _kms_client = kms.KeyManagementServiceClient()
-    return _kms_client
+    with _kms_client_lock:
+        if _kms_client is not None:
+            return _kms_client
+        try:
+            from google.cloud import kms
+        except ImportError as exc:
+            raise RuntimeError(
+                "google-cloud-kms is required for BYOK/CMEK. "
+                "Run: pip install google-cloud-kms"
+            ) from exc
+        _kms_client = kms.KeyManagementServiceClient()
+        return _kms_client
 
 
 @dataclass

@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -378,6 +379,7 @@ def _settings() -> Any:
 
 
 _DEFAULT: AgentIdentityGuard | None = None
+_DEFAULT_LOCK = threading.Lock()
 
 
 def default_guard() -> AgentIdentityGuard | None:
@@ -385,9 +387,12 @@ def default_guard() -> AgentIdentityGuard | None:
     global _DEFAULT
     if not enabled():
         return None
-    if _DEFAULT is None:
-        _DEFAULT = AgentIdentityGuard()
-    return _DEFAULT
+    if _DEFAULT is not None:
+        return _DEFAULT
+    with _DEFAULT_LOCK:
+        if _DEFAULT is None:
+            _DEFAULT = AgentIdentityGuard()
+        return _DEFAULT
 
 
 async def check_action(tenant_id: Any, role: str, scope: str | None = None) -> IdentityCheck:

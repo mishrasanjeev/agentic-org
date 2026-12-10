@@ -368,10 +368,25 @@ class PluralExecutor:
         self._credentials = credentials
         self._transport_factory = transport_factory
         self._journal = journal if journal is not None else DbPaymentJournal()
+        self._cached_client: PluralApiClient | None = None
+        self._cached_cred_key: tuple[str, str, str] | None = None
 
     def _client(self) -> PluralApiClient | None:
         credentials = self._credentials()
-        return None if credentials is None else PluralApiClient(credentials, transport_factory=self._transport_factory)
+        if credentials is None:
+            self._cached_client = None
+            self._cached_cred_key = None
+            return None
+        cred_key = (
+            credentials.base_url,
+            credentials.client_id,
+            credentials.client_secret,
+        )
+        if self._cached_client is not None and self._cached_cred_key == cred_key:
+            return self._cached_client
+        self._cached_client = PluralApiClient(credentials, transport_factory=self._transport_factory)
+        self._cached_cred_key = cred_key
+        return self._cached_client
 
     async def execute(self, session: ExecutionCheckout, decision: ConsumedDecision) -> ExecutionResult:
         from core.commerce.india_rails import INSTRUMENT_UPI_AUTOPAY

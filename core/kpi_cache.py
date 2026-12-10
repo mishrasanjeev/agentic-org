@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import text
 
-from core.config import redis_connection_resilience_kwargs, redis_socket_timeout_kwargs, settings
 from core.database import get_tenant_session
 
 logger = logging.getLogger(__name__)
@@ -48,22 +48,26 @@ def _company_param(company_id: str | None) -> str | None:
 
 
 async def _get_redis():
-    """Lazily connect to Redis; returns None if unavailable."""
+    """Return the shared async Redis pool; returns None if unavailable."""
     try:
-        from redis.asyncio import from_url
+        from core.async_redis import get_async_redis
 
-        client = from_url(
-            settings.redis_url,
-            decode_responses=True,
-            **redis_socket_timeout_kwargs(),
-            **redis_connection_resilience_kwargs(),
-        )
-        await client.ping()
-        return client
+        return await get_async_redis()
     # enterprise-gate: broad-except-ok reason=kpi-redis-unavailable-degrades-to-postgres-cache
     except Exception:
         logger.debug("Redis unavailable, falling back to PostgreSQL")
         return None
+
+
+async def _release_redis(client: Any) -> None:
+    """Close only ephemeral/injected clients, never the shared process pool."""
+    from core import async_redis as _shared
+
+    if client is None or client is _shared._pool:
+        return
+    aclose = getattr(client, "aclose", None)
+    if callable(aclose):
+        await aclose()
 
 
 class KPICache:
@@ -86,7 +90,7 @@ class KPICache:
             except Exception:
                 logger.debug("Redis GET failed, falling back to PG")
             finally:
-                await redis.aclose()
+                await _release_redis(redis)
 
         # PostgreSQL fallback
         return await self._pg_get(tenant_id, role, metric_name, company_id)
@@ -133,7 +137,7 @@ class KPICache:
             except Exception:
                 logger.debug("Redis SET failed")
             finally:
-                await redis.aclose()
+                await _release_redis(redis)
 
         # Always write to PostgreSQL for historical record
         await self._pg_upsert(tenant_id, role, metric_name, value, ttl, source, company_id)
@@ -168,7 +172,7 @@ class KPICache:
             except Exception:
                 logger.debug("Redis SCAN failed, falling back to PG")
             finally:
-                await redis.aclose()
+                await _release_redis(redis)
 
         # PostgreSQL fallback
         return await self._pg_get_all_for_role(tenant_id, role, company_id)
@@ -203,7 +207,7 @@ class KPICache:
             except Exception:
                 logger.debug("Redis invalidate failed")
             finally:
-                await redis.aclose()
+                await _release_redis(redis)
 
         # Mark as stale in PostgreSQL
         await self._pg_mark_stale(tenant_id, role, metric_name, company_id)
@@ -227,7 +231,7 @@ class KPICache:
             except Exception:
                 logger.debug("Redis TTL check failed")
             finally:
-                await redis.aclose()
+                await _release_redis(redis)
 
         # Check PostgreSQL
         return await self._pg_is_stale(tenant_id, role, metric_name, company_id)
