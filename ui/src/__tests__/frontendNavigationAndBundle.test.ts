@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
 import { describe, expect, it } from "vitest";
 
 const marketingSource = (
