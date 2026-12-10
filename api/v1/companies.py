@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from api.deps import get_current_tenant, get_current_user, require_tenant_admin
+from api.deps import get_current_tenant, get_current_user, require_roles, require_tenant_admin
 from api.route_metadata import route_meta
 from core.crypto import decrypt_for_tenant, encrypt_for_tenant
 from core.database import get_tenant_session
@@ -1551,6 +1551,7 @@ async def list_filing_approvals(
     "/companies/{company_id}/approvals",
     response_model=FilingApprovalOut,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -1619,6 +1620,7 @@ async def create_filing_approval(
 @router.post(
     "/companies/{company_id}/approvals/{approval_id}/approve",
     response_model=FilingApprovalOut,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -1712,6 +1714,7 @@ async def approve_filing(
 @router.post(
     "/companies/{company_id}/approvals/{approval_id}/reject",
     response_model=FilingApprovalOut,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -1860,6 +1863,7 @@ async def list_gstn_uploads(
     "/companies/{company_id}/gstn-uploads",
     response_model=GSTNUploadOut,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -1923,6 +1927,7 @@ async def create_gstn_upload(
 @router.patch(
     "/companies/{company_id}/gstn-uploads/{upload_id}",
     response_model=GSTNUploadOut,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2032,6 +2037,7 @@ async def get_ca_subscription(
     "/ca-subscription/activate",
     response_model=CASubscriptionOut,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo")],
 )
 @route_meta(
     auth_required=True,
@@ -2200,6 +2206,7 @@ async def list_gstn_credentials(
     "/companies/{company_id}/credentials",
     response_model=GSTNCredentialOut,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo")],
 )
 @route_meta(
     auth_required=True,
@@ -2257,6 +2264,7 @@ async def create_gstn_credential(
 @router.delete(
     "/companies/{company_id}/credentials/{credential_id}",
     status_code=204,
+    dependencies=[require_roles("admin", "cfo")],
 )
 @route_meta(
     auth_required=True,
@@ -2309,6 +2317,7 @@ async def deactivate_gstn_credential(
 
 @router.post(
     "/companies/{company_id}/credentials/{credential_id}/verify",
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2386,6 +2395,7 @@ class BulkApproveResponse(BaseModel):
 @router.post(
     "/companies/bulk-approve",
     response_model=BulkApproveResponse,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2600,6 +2610,7 @@ _DEADLINE_CALENDAR: dict[str, int] = {
     "/companies/{company_id}/deadlines/generate",
     response_model=ComplianceDeadlineListOut,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2692,6 +2703,7 @@ async def generate_compliance_deadlines(
 @router.patch(
     "/companies/{company_id}/deadlines/{deadline_id}/filed",
     response_model=ComplianceDeadlineOut,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2786,6 +2798,7 @@ class TallyDetectResponse(BaseModel):
 @router.post(
     "/companies/tally-detect",
     response_model=TallyDetectResponse,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2909,6 +2922,7 @@ class TallyTestResponse(BaseModel):
 @router.post(
     "/companies/test-tally",
     response_model=TallyTestResponse,
+    dependencies=[require_roles("admin", "cfo", "coo")],
 )
 @route_meta(
     auth_required=True,
@@ -2997,6 +3011,7 @@ class BridgeGenerateResponse(BaseModel):
     "/companies/{company_id}/bridge/generate",
     response_model=BridgeGenerateResponse,
     status_code=201,
+    dependencies=[require_roles("admin", "cfo")],
 )
 @route_meta(
     auth_required=True,

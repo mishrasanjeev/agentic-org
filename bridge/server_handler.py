@@ -27,7 +27,7 @@ from bridge.state import (
     get_bridge_state_repository,
     payload_hash,
 )
-from core.database import async_session_factory
+from core.database import get_platform_session
 from core.models.bridge import BridgeRegistration
 
 logger = structlog.get_logger()
@@ -96,7 +96,7 @@ def _bridge_token_matches(metadata: dict[str, Any], presented: str) -> bool:
 
 async def _get_bridge_registration(bridge_id: str) -> BridgeRegistration | None:
     """Load the bridge registration row used for bridge-token auth."""
-    async with async_session_factory() as session:
+    async with get_platform_session() as session:
         result = await session.execute(
             select(BridgeRegistration).where(BridgeRegistration.bridge_id == bridge_id)
         )

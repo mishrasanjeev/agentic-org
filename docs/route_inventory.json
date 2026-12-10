@@ -2624,7 +2624,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "companies.subscription.sensitive.read",
-    "source_line": 2008,
+    "source_line": 2013,
     "tenant_required": true
   },
   {
@@ -2642,7 +2642,7 @@
     "public_exempt_reason": null,
     "rate_limit": "company-write",
     "scope": "companies.subscription.write",
-    "source_line": 2044,
+    "source_line": 2050,
     "tenant_required": true
   },
   {
@@ -4910,7 +4910,7 @@
     "public_exempt_reason": null,
     "rate_limit": "approval-decision",
     "scope": "companies.approvals.decide",
-    "source_line": 2398,
+    "source_line": 2408,
     "tenant_required": true
   },
   {
@@ -4982,7 +4982,7 @@
     "public_exempt_reason": null,
     "rate_limit": "external-bridge",
     "scope": "companies.tally.detect",
-    "source_line": 2798,
+    "source_line": 2811,
     "tenant_required": true
   },
   {
@@ -5000,7 +5000,7 @@
     "public_exempt_reason": null,
     "rate_limit": "external-bridge",
     "scope": "companies.tally.test",
-    "source_line": 2921,
+    "source_line": 2935,
     "tenant_required": true
   },
   {
@@ -5090,7 +5090,7 @@
     "public_exempt_reason": null,
     "rate_limit": "approval-write",
     "scope": "companies.approvals.write",
-    "source_line": 1563,
+    "source_line": 1564,
     "tenant_required": true
   },
   {
@@ -5108,7 +5108,7 @@
     "public_exempt_reason": null,
     "rate_limit": "approval-decision",
     "scope": "companies.approvals.decide",
-    "source_line": 1631,
+    "source_line": 1633,
     "tenant_required": true
   },
   {
@@ -5126,7 +5126,7 @@
     "public_exempt_reason": null,
     "rate_limit": "approval-decision",
     "scope": "companies.approvals.decide",
-    "source_line": 1724,
+    "source_line": 1727,
     "tenant_required": true
   },
   {
@@ -5144,7 +5144,7 @@
     "public_exempt_reason": null,
     "rate_limit": "credential-write",
     "scope": "companies.bridge.write",
-    "source_line": 3009,
+    "source_line": 3024,
     "tenant_required": true
   },
   {
@@ -5162,7 +5162,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "companies.credentials.sensitive.list",
-    "source_line": 2157,
+    "source_line": 2163,
     "tenant_required": true
   },
   {
@@ -5180,7 +5180,7 @@
     "public_exempt_reason": null,
     "rate_limit": "credential-write",
     "scope": "companies.credentials.write",
-    "source_line": 2212,
+    "source_line": 2219,
     "tenant_required": true
   },
   {
@@ -5198,7 +5198,7 @@
     "public_exempt_reason": null,
     "rate_limit": "credential-write",
     "scope": "companies.credentials.write",
-    "source_line": 2269,
+    "source_line": 2277,
     "tenant_required": true
   },
   {
@@ -5216,7 +5216,7 @@
     "public_exempt_reason": null,
     "rate_limit": "external-credential-check",
     "scope": "companies.credentials.verify",
-    "source_line": 2321,
+    "source_line": 2330,
     "tenant_required": true
   },
   {
@@ -5234,7 +5234,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "companies.sensitive.deadlines.list",
-    "source_line": 2535,
+    "source_line": 2545,
     "tenant_required": true
   },
   {
@@ -5252,7 +5252,7 @@
     "public_exempt_reason": null,
     "rate_limit": "company-write",
     "scope": "companies.deadlines.write",
-    "source_line": 2612,
+    "source_line": 2623,
     "tenant_required": true
   },
   {
@@ -5270,7 +5270,7 @@
     "public_exempt_reason": null,
     "rate_limit": "company-write",
     "scope": "companies.deadlines.write",
-    "source_line": 2704,
+    "source_line": 2716,
     "tenant_required": true
   },
   {
@@ -5288,7 +5288,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "companies.sensitive.gstn_uploads.list",
-    "source_line": 1812,
+    "source_line": 1815,
     "tenant_required": true
   },
   {
@@ -5306,7 +5306,7 @@
     "public_exempt_reason": null,
     "rate_limit": "company-write",
     "scope": "companies.gstn_uploads.write",
-    "source_line": 1872,
+    "source_line": 1876,
     "tenant_required": true
   },
   {
@@ -5324,7 +5324,7 @@
     "public_exempt_reason": null,
     "rate_limit": "company-write",
     "scope": "companies.gstn_uploads.write",
-    "source_line": 1935,
+    "source_line": 1940,
     "tenant_required": true
   },
   {
@@ -9248,7 +9248,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.documents.list",
-    "source_line": 1061,
+    "source_line": 1066,
     "tenant_required": true
   },
   {
@@ -9266,7 +9266,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-write",
     "scope": "knowledge.documents.delete",
-    "source_line": 1178,
+    "source_line": 1187,
     "tenant_required": true
   },
   {
@@ -9284,7 +9284,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1842,
+    "source_line": 1855,
     "tenant_required": true
   },
   {
@@ -9302,7 +9302,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1793,
+    "source_line": 1806,
     "tenant_required": true
   },
   {
@@ -9320,7 +9320,7 @@
     "public_exempt_reason": "deployment-smoke-test-no-tenant-data",
     "rate_limit": "healthcheck",
     "scope": "knowledge.health.public",
-    "source_line": 2150,
+    "source_line": 2163,
     "tenant_required": false
   },
   {
@@ -9338,7 +9338,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.stats",
-    "source_line": 1682,
+    "source_line": 1691,
     "tenant_required": true
   },
   {
@@ -9356,7 +9356,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1704,
+    "source_line": 1713,
     "tenant_required": true
   },
   {
@@ -9374,7 +9374,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.upload",
-    "source_line": 1725,
+    "source_line": 1738,
     "tenant_required": true
   },
   {
@@ -9392,7 +9392,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1930,
+    "source_line": 1943,
     "tenant_required": true
   },
   {
@@ -9410,7 +9410,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.stats",
-    "source_line": 2263,
+    "source_line": 2276,
     "tenant_required": true
   },
   {
@@ -9446,7 +9446,7 @@
     "public_exempt_reason": null,
     "rate_limit": "file-upload",
     "scope": "knowledge.upload",
-    "source_line": 642,
+    "source_line": 647,
     "tenant_required": true
   },
   {
@@ -11840,7 +11840,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "companies.sensitive.partner_dashboard",
-    "source_line": 3192,
+    "source_line": 3207,
     "tenant_required": true
   },
   {
@@ -16232,7 +16232,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.sensitive.list",
-    "source_line": 472,
+    "source_line": 490,
     "tenant_required": true
   },
   {
@@ -16250,7 +16250,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-write",
     "scope": "workflows.write",
-    "source_line": 605,
+    "source_line": 627,
     "tenant_required": true
   },
   {
@@ -16304,7 +16304,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.read",
-    "source_line": 1042,
+    "source_line": 1068,
     "tenant_required": true
   },
   {
@@ -16322,7 +16322,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-control",
     "scope": "workflows.runs.cancel",
-    "source_line": 1128,
+    "source_line": 1174,
     "tenant_required": true
   },
   {
@@ -16340,7 +16340,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.replan-history",
-    "source_line": 1086,
+    "source_line": 1122,
     "tenant_required": true
   },
   {
@@ -16358,7 +16358,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.templates.read",
-    "source_line": 447,
+    "source_line": 465,
     "tenant_required": false
   },
   {
@@ -16394,7 +16394,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-write",
     "scope": "workflows.write",
-    "source_line": 673,
+    "source_line": 695,
     "tenant_required": true
   },
   {
@@ -16412,7 +16412,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.sensitive.read",
-    "source_line": 523,
+    "source_line": 541,
     "tenant_required": true
   },
   {
@@ -16430,7 +16430,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.read",
-    "source_line": 418,
+    "source_line": 431,
     "tenant_required": true
   },
   {
@@ -16448,7 +16448,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-write",
     "scope": "workflows.write",
-    "source_line": 1230,
+    "source_line": 1294,
     "tenant_required": true
   },
   {
@@ -16466,7 +16466,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-execution",
     "scope": "workflows.run",
-    "source_line": 916,
+    "source_line": 940,
     "tenant_required": true
   },
   {
@@ -16484,7 +16484,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.list",
-    "source_line": 547,
+    "source_line": 567,
     "tenant_required": true
   },
   {

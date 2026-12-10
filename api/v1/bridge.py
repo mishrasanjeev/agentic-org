@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from api.deps import get_current_tenant
+from api.deps import get_current_tenant, require_scope, require_tenant_admin
 from api.route_metadata import route_meta
 from core.database import get_tenant_session
 from core.models.bridge import BridgeRegistration
@@ -53,7 +53,7 @@ class BridgeStatus(BaseModel):
     reconnect_count: int = 0
 
 
-@router.post("/register", response_model=BridgeRegisterResponse)
+@router.post("/register", response_model=BridgeRegisterResponse, dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -201,7 +201,7 @@ async def list_bridges(
     return bridges
 
 
-@router.delete("/{bridge_id}")
+@router.delete("/{bridge_id}", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -232,7 +232,7 @@ async def deregister_bridge(
     return {"status": "deregistered", "bridge_id": bridge_id}
 
 
-@router.post("/route/{connector_type}")
+@router.post("/route/{connector_type}", dependencies=[require_scope("agents:write")])
 @route_meta(
     auth_required=True,
     tenant_required=True,

@@ -9,7 +9,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
-from api.deps import get_current_tenant
+from api.deps import get_current_tenant, require_roles
 from api.route_metadata import route_meta
 from auth.aa_callback_signing import (
     NONCE_HEADER,
@@ -181,7 +181,7 @@ async def consent_status(
     return result
 
 
-@router.post("/consent/request")
+@router.post("/consent/request", dependencies=[require_roles("admin", "cfo")])
 @route_meta(
     auth_required=True,
     tenant_required=True,

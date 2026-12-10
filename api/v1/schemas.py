@@ -7,7 +7,7 @@ import uuid as _uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 
-from api.deps import get_current_tenant
+from api.deps import get_current_tenant, require_tenant_admin
 from api.route_metadata import route_meta
 from core.database import get_tenant_session
 from core.models.schema_registry import SchemaRegistry
@@ -113,7 +113,7 @@ async def get_schema_by_name(
 
 
 # ── POST /schemas ────────────────────────────────────────────────────────────
-@router.post("/schemas", status_code=201)
+@router.post("/schemas", status_code=201, dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -143,7 +143,7 @@ async def create_schema(
 
 
 # ── PUT /schemas/{name} ─────────────────────────────────────────────────────
-@router.put("/schemas/{name}")
+@router.put("/schemas/{name}", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,

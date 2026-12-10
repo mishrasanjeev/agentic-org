@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from api.deps import get_current_tenant
+from api.deps import get_current_tenant, require_roles
 from api.route_metadata import route_meta
 from core.database import get_tenant_session
 from core.file_ingestion.limits import cleanup_tempfile, stream_to_tempfile
@@ -290,7 +290,7 @@ def _parse_account_id(account_id: str) -> _uuid.UUID:
 
 # ── Endpoints ──────────────────────────────────────────────────────────
 
-@router.post("/accounts/upload")
+@router.post("/accounts/upload", dependencies=[require_roles("admin", "cmo")])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -545,7 +545,7 @@ async def list_accounts(
     }
 
 
-@router.post("/accounts")
+@router.post("/accounts", dependencies=[require_roles("admin", "cmo")])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -716,7 +716,7 @@ async def get_account_intent(
         }
 
 
-@router.post("/accounts/{account_id}/campaign")
+@router.post("/accounts/{account_id}/campaign", dependencies=[require_roles("admin", "cmo")])
 @route_meta(
     auth_required=True,
     tenant_required=True,

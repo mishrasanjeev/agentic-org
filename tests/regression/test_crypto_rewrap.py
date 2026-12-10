@@ -219,7 +219,7 @@ def test_run_rewraps_old_rows_under_active_key(
 
     async def capturing_execute(stmt, params=None):
         sql = str(getattr(stmt, "text", stmt))
-        if "UPDATE" in sql:
+        if sql.lstrip().startswith("UPDATE "):
             captured_updates.append((sql, params or {}))
             return _update_result()
         return await original_execute(stmt, params)
@@ -272,7 +272,7 @@ def test_run_keyset_pages_past_active_rows_to_legacy_rows(
 
     async def execute(statement, params=None):
         sql = str(getattr(statement, "text", statement))
-        if "UPDATE" in sql:
+        if sql.lstrip().startswith("UPDATE "):
             updated_ids.append((params or {})["id"])
             return _update_result()
         select_params.append(dict(params or {}))
@@ -317,7 +317,7 @@ def test_run_with_only_kid_filter(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def capturing_execute(stmt, params=None):
         sql = str(getattr(stmt, "text", stmt))
-        if "UPDATE" in sql:
+        if sql.lstrip().startswith("UPDATE "):
             captured_updates.append(params or {})
             return _update_result()
         return await original_execute(stmt, params)
