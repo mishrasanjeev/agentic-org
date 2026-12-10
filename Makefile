@@ -105,7 +105,7 @@ DEV_SECRET_KEY ?= agenticorg-dev-only-do-not-use-in-production
 # uses it: a sandbox developer's root grant needs no principal's passkey.
 DEV_GRANTEX_SANDBOX_KEY ?= agenticorg-dev-grantex-sandbox-key
 
-.PHONY: help dev seed seed-cases down clean logs ps \ demo-case
+.PHONY: help dev seed seed-cases down clean logs ps demo-case \
 	tools-image test test-unit test-contract test-integration test-db coverage-gate \
 	check check-ruff check-mypy check-bandit check-secrets check-licence-headers check-schemas check-denylist check-pip-audit check-cross-loop-baseline check-ambient-redis-allowlist \
 	e2e e2e-decisions e2e-onboarding-desk
