@@ -267,14 +267,27 @@ PY
 }
 
 image_digest() {
-  gcloud artifacts docker images describe "$1" \
+  local image="$1"
+  local digest
+  digest="$(gcloud artifacts docker images describe "$image" \
     --project="$GCP_PROJECT_ID" \
-    --format="value(image_summary.digest)" 2>/dev/null || true
+    --format="value(image_summary.digest)" 2>/dev/null || true)"
+  if [[ -z "$digest" && "$image" == *:* ]]; then
+    local pkg="${image%:*}"
+    local tag="${image##*:}"
+    digest="$(gcloud artifacts docker images list "$pkg" \
+      --project="$GCP_PROJECT_ID" \
+      --include-tags \
+      --filter="tags:${tag}" \
+      --format="value(version)" 2>/dev/null | head -n 1 || true)"
+  fi
+  echo "$digest"
 }
 
 image_acceptable_digests() {
   local image="$1"
   local json_file
+  local hdr_file
   local rc=0
 
   json_file="$(mktemp)"
@@ -304,6 +317,58 @@ print(",".join(digests))
 PY
     rm -f "$json_file"
     return "$rc"
+  fi
+
+  # Under --skip-build (e.g. CI deploy-production), Docker is often not logged
+  # into Artifact Registry so imagetools fails. Query the Registry v2 manifest
+  # directly with gcloud's OAuth bearer token (passed via curl -K stdin, never
+  # argv) so multi-container Cloud Run services accept the linux/amd64 child
+  # manifest digest as well as the parent OCI index digest.
+  if [[ "$image" == */*:* ]]; then
+    local host="${image%%/*}"
+    local rest="${image#*/}"
+    local repo="${rest%:*}"
+    local tag="${rest##*:}"
+    local token="${CLOUDSDK_AUTH_ACCESS_TOKEN:-}"
+    if [[ -z "$token" ]]; then
+      token="$(gcloud auth print-access-token 2>/dev/null || true)"
+    fi
+    if [[ -n "$token" ]]; then
+      hdr_file="$(mktemp)"
+      if printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sf -K - -D "$hdr_file" \
+          -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+          "https://${host}/v2/${repo}/manifests/${tag}" > "$json_file" 2>/dev/null; then
+        "$PYTHON_BIN" - "$hdr_file" "$json_file" <<'PY' || rc=$?
+import json
+import sys
+
+digests = []
+
+def add(value):
+    if isinstance(value, str) and value.startswith("sha256:") and value not in digests:
+        digests.append(value)
+
+with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+    for line in fh:
+        if line.lower().startswith("docker-content-digest:"):
+            add(line.split(":", 1)[1].strip())
+
+with open(sys.argv[2], encoding="utf-8") as fh:
+    payload = json.load(fh)
+
+for item in payload.get("manifests", []) or []:
+    platform = item.get("platform", {}) or {}
+    if platform.get("os") == "unknown" and platform.get("architecture") == "unknown":
+        continue
+    add(item.get("digest"))
+
+print(",".join(digests))
+PY
+        rm -f "$json_file" "$hdr_file"
+        return "$rc"
+      fi
+      rm -f "$hdr_file"
+    fi
   fi
 
   rm -f "$json_file"

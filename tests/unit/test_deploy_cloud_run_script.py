@@ -479,3 +479,84 @@ def test_dry_run_plan_skips_background_services_set_to_empty(
             assert f"run services describe {default_name} " in gcloud_calls
             if traffic == "manual":
                 assert f'gcloud run services update "{default_name}"' in result.stdout
+
+
+def test_image_acceptable_digests_resolves_oci_child_manifest_via_registry_api(
+    tmp_path: Path,
+) -> None:
+    """When docker buildx imagetools fails (--skip-build), resolve index + linux/amd64 digests."""
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash not available")
+
+    script = _deploy_script()
+    fn_start = script.index("image_digest() {")
+    fn_end = script.index("require_image_digest() {", fn_start)
+    fn_block = script[fn_start:fn_end]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    docker_bin = bin_dir / "docker"
+    docker_bin.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    docker_bin.chmod(0o755)
+
+    gcloud_bin = bin_dir / "gcloud"
+    gcloud_bin.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1 $2" == "auth print-access-token" ]]; then echo "test-token"; exit 0; fi\n'
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gcloud_bin.chmod(0o755)
+
+    curl_log = tmp_path / "curl.args"
+    curl_bin = bin_dir / "curl"
+    curl_bin.write_text(
+        "#!/usr/bin/env bash\n"
+        f'printf "%s\\n" "$@" > "{curl_log.as_posix()}"\n'
+        "hdr=''\n"
+        'while [[ $# -gt 0 ]]; do\n'
+        '  if [[ "$1" == "-D" ]]; then hdr="$2"; shift 2; continue; fi\n'
+        "  shift\n"
+        "done\n"
+        'printf "HTTP/2 200\\r\\ndocker-content-digest: sha256:1111111111111111\\r\\n\\r\\n" > "$hdr"\n'
+        'cat <<\'JSON\'\n'
+        '{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[\n'
+        '  {"digest":"sha256:2222222222222222","platform":{"os":"linux","architecture":"amd64"}},\n'
+        '  {"digest":"sha256:3333333333333333","platform":{"os":"unknown","architecture":"unknown"}}\n'
+        "]}\n"
+        "JSON\n",
+        encoding="utf-8",
+    )
+    curl_bin.chmod(0o755)
+
+    runner = tmp_path / "run.sh"
+    runner.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'PYTHON_BIN="{sys.executable}"\n'
+        'GCP_PROJECT_ID="example-project"\n'
+        + fn_block
+        + '\nimage_acceptable_digests "asia-south1-docker.pkg.dev/example-project/agenticorg/agenticorg:abc1234"\n',
+        encoding="utf-8",
+    )
+    runner.chmod(0o755)
+
+    env = os.environ.copy()
+    env.pop("CLOUDSDK_AUTH_ACCESS_TOKEN", None)
+    env["PATH"] = f"{bin_dir.as_posix()}:{env.get('PATH', '')}"
+
+    res = subprocess.run(  # noqa: S603
+        [bash, runner.as_posix()],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "sha256:1111111111111111,sha256:2222222222222222"
+    # Token must travel via curl -K stdin, never argv.
+    assert "test-token" not in curl_log.read_text(encoding="utf-8")
+
