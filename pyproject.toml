@@ -66,7 +66,7 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.165.2",
-    "uvicorn[standard]>=0.55.0",
+    "uvicorn[standard]>=0.56.0",
     # Held to the 2.1 series to match requirements.txt: the tools image installs
     # these ranges, and 2.1.0's typing changes failed mypy until the code was
     # annotated for them (FINDINGS A-70), so the next minor moves deliberately.
@@ -90,7 +90,7 @@ dependencies = [
     "mcp>=1.30.0,<2",
     # Twilio webhook signatures are protocol-defined HMAC-SHA1. Delegate
     # canonicalisation and constant-time validation to the maintained SDK.
-    "twilio>=9.13.0",
+    "twilio>=9.14.0",
     # Billing checkout is a production request path. Keep the Stripe SDK in
     # base deps so Docker's `pip install .[v4]` image can create Checkout
     # Sessions when STRIPE_SECRET_KEY and price IDs are configured.
@@ -106,26 +106,26 @@ dependencies = [
     "dnspython>=2.9.2",
     "structlog>=24.4.0",
     # Capped below the 1.46 / 0.67 family: it moved the logs API to
-    # opentelemetry.logs with a new get_logger signature, and FastAPI's native
-    # telemetry still calls the old one (TypeError on every request).
-    "opentelemetry-api>=1.45.3,<1.46",
-    "opentelemetry-sdk>=1.45.3,<1.46",
-    "opentelemetry-exporter-otlp>=1.45.3,<1.46",
-    "opentelemetry-instrumentation-fastapi>=0.66b3,<0.67",
+    # Upgrade the API, SDK, exporter and instrumentation together: the SDK
+    # and instrumentation share an exact semantic-conventions dependency.
+    "opentelemetry-api>=1.46.1,<1.47",
+    "opentelemetry-sdk>=1.46.1,<1.47",
+    "opentelemetry-exporter-otlp>=1.46.1,<1.47",
+    "opentelemetry-instrumentation-fastapi>=0.67b1,<0.68",
     "wrapt>=1.17.3",
     "prometheus-client>=0.26.0",
-    "langgraph>=1.2.24",
+    "langgraph>=1.2.25",
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.4",
-    "langchain-anthropic>=1.8.0",
-    "langchain-openai>=1.8.6",
+    "langchain-anthropic>=1.9.0",
+    "langchain-openai>=1.8.7",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
     "langgraph-checkpoint-postgres==3.2.1",
     "langgraph-checkpoint==4.3.2",
-    "grantex>=0.7.2",
+    "grantex>=0.8.0",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@f006cc82bf2261e3b2e9601c93587395956fb685#subdirectory=packages/agent-httpsig-py",
-    "langsmith>=0.16.3",
+    "langsmith>=0.16.9",
     "pypdf>=6.21.4",
     # Canonical document extraction. The production image below ships the
     # matching Tesseract, Poppler, and LibreOffice system dependencies.

@@ -274,50 +274,63 @@ image_digest() {
 
 image_acceptable_digests() {
   local image="$1"
+  local root_digest
   local json_file
   local rc=0
 
+  root_digest="$(image_digest "$image")"
+  if [[ ! "$root_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    return 1
+  fi
   json_file="$(mktemp)"
-  if docker buildx imagetools inspect "$image" --format '{{json .}}' > "$json_file" 2>/dev/null; then
-    "$PYTHON_BIN" - "$json_file" <<'PY' || rc=$?
+  if ! docker buildx imagetools inspect "${image%:*}@$root_digest" --raw > "$json_file"; then
+    rm -f "$json_file"
+    return 1
+  fi
+  "$PYTHON_BIN" - "$json_file" "$root_digest" <<'PY' || rc=$?
 import json
+import re
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as fh:
-    payload = json.load(fh)
+    manifest = json.load(fh)
 
-digests = []
-
-def add(value):
-    if isinstance(value, str) and value.startswith("sha256:") and value not in digests:
-        digests.append(value)
-
-manifest = payload.get("manifest", {}) or {}
-add(manifest.get("digest"))
-for item in manifest.get("manifests", []) or []:
-    platform = item.get("platform", {}) or {}
-    if platform.get("os") == "unknown" and platform.get("architecture") == "unknown":
-        continue
-    add(item.get("digest"))
-
-print(",".join(digests))
+if manifest.get("schemaVersion") != 2:
+    sys.exit("Unsupported image manifest schema")
+media_type = manifest.get("mediaType")
+image_types = {
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+}
+if media_type in image_types and manifest.get("config") and isinstance(manifest.get("layers"), list):
+    print(sys.argv[2])
+elif media_type in {
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+}:
+    children = []
+    for item in manifest.get("manifests", []):
+        platform = item.get("platform", {})
+        if (platform.get("os"), platform.get("architecture")) == ("linux", "amd64"):
+            if item.get("mediaType") not in image_types:
+                sys.exit("Unsupported linux/amd64 manifest")
+            children.append(item.get("digest", ""))
+    if len(children) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", children[0]):
+        sys.exit("Expected exactly one valid linux/amd64 image manifest")
+    print(children[0])
+else:
+    sys.exit("Unsupported image manifest media type")
 PY
-    rm -f "$json_file"
-    return "$rc"
-  fi
-
   rm -f "$json_file"
-  image_digest "$image"
+  return "$rc"
 }
 
 require_image_digest() {
   local image="$1"
   local label="$2"
   local digest
-  digest="$(image_acceptable_digests "$image")"
-  if [[ -z "$digest" ]]; then
-    echo "::error::$label image not found in Artifact Registry: $image" >&2
-    echo "  Build/push it first or remove --skip-build." >&2
+  if ! digest="$(image_acceptable_digests "$image")" || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::Could not verify the $label image manifest in Artifact Registry: $image" >&2
     exit 1
   fi
   echo "$digest"
@@ -780,7 +793,10 @@ case "$COMMERCE_PUBLIC_DISCOVERY_VALUE" in
     exit 2
     ;;
 esac
-API_UPDATE_ENV_VARS="AGENTICORG_GIT_SHA=${DEPLOY_SHA},AGENTICORG_COMMERCE_PUBLIC_DISCOVERY_ENABLED=${COMMERCE_PUBLIC_DISCOVERY_VALUE}"
+API_UPDATE_ENV_VARS="AGENTICORG_GIT_SHA=${DEPLOY_SHA}"
+if [[ "${PRESERVE_CUSTOMER_FLAGS:-0}" != "1" ]]; then
+  API_UPDATE_ENV_VARS+=",AGENTICORG_COMMERCE_PUBLIC_DISCOVERY_ENABLED=${COMMERCE_PUBLIC_DISCOVERY_VALUE}"
+fi
 UI_UPDATE_ENV_VARS="GIT_SHA=${DEPLOY_SHA}"
 # Worker/beat share the API image; stamp the commit so revision readiness
 # verification (image digest + AGENTICORG_GIT_SHA) applies to them too.
@@ -853,6 +869,8 @@ if [[ $DRY_RUN -eq 1 ]]; then
 else
   API_IMAGE_DIGEST="$(require_image_digest "$API_IMAGE" "API")"
   UI_IMAGE_DIGEST="$(require_image_digest "$UI_IMAGE" "UI")"
+  API_IMAGE="${API_IMAGE%:*}@$API_IMAGE_DIGEST"
+  UI_IMAGE="${UI_IMAGE%:*}@$UI_IMAGE_DIGEST"
 fi
 echo "API image tag/digest: $API_IMAGE @ $API_IMAGE_DIGEST"
 echo "UI image tag/digest : $UI_IMAGE @ $UI_IMAGE_DIGEST"

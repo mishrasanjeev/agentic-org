@@ -54,10 +54,23 @@ def test_recovery_does_not_enable_production_deployment_or_e2e() -> None:
     jobs = _workflow()["jobs"]
     deploy_job = jobs["deploy-production"]
     deploy_if = " ".join(deploy_job["if"].split())
-    assert "validate_release_artifacts" not in deploy_if
-    assert "needs.classify-changes.outputs.docs_only != 'true'" in deploy_if
-    assert "inputs.deploy_production == true" in deploy_if
-    assert "github.event_name == 'push'" in deploy_if
+    assert deploy_if == " && ".join(
+        (
+            "github.event_name == 'workflow_dispatch'",
+            "github.ref == 'refs/heads/main'",
+            "inputs.deploy_production == true",
+            "inputs.validate_release_artifacts == true",
+            "needs.classify-changes.outputs.docs_only != 'true'",
+            "needs.build.result == 'success'",
+            "needs.integration-tests.result == 'success'",
+            "needs.security-scan.result == 'success'",
+            "needs.approval-gate.result == 'success'",
+        )
+    )
+    assert jobs["approval-gate"]["environment"] == {"name": "production-approval"}
+    assert "inputs.deploy_production == true && inputs.validate_release_artifacts == true" in (
+        " ".join(jobs["approval-gate"]["if"].split())
+    )
     assert deploy_job["concurrency"] == {
         "group": "production-deploy",
         "cancel-in-progress": False,
@@ -68,12 +81,20 @@ def test_recovery_does_not_enable_production_deployment_or_e2e() -> None:
     )
     assert rollout_step["env"]["CLOUD_RUN_REGION"] == "asia-southeast1"
     assert "GAR_REGION" in rollout_step["env"]
+    assert rollout_step["env"]["BEAT_SERVICE"] == ""
+    assert rollout_step["env"]["PRESERVE_CUSTOMER_FLAGS"] == "1"
     assert "scripts/deploy_cloud_run.sh" in rollout_step["run"]
     assert "--skip-build" in rollout_step["run"]
     assert "--with-migrations" in rollout_step["run"]
     assert "${{" not in rollout_step["run"]
-    assert "inputs.run_post_deploy_e2e == true" in jobs["e2e-tests"]["if"]
-    assert "validate_release_artifacts" not in jobs["e2e-tests"]["if"]
+    assert " ".join(jobs["e2e-tests"]["if"].split()) == " && ".join(
+        (
+            "needs.classify-changes.outputs.docs_only != 'true'",
+            "github.event_name == 'workflow_dispatch'",
+            "github.ref == 'refs/heads/main'",
+            "inputs.run_post_deploy_e2e == true",
+        )
+    )
     assert jobs["build"]["permissions"] == {"id-token": "write", "contents": "read"}
 
 

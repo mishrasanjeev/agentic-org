@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -18,9 +19,11 @@ def _deploy_script() -> str:
 def test_cloud_run_deploy_stamps_api_and_ui_commit_metadata() -> None:
     script = _deploy_script()
 
+    assert 'API_UPDATE_ENV_VARS="AGENTICORG_GIT_SHA=${DEPLOY_SHA}"' in script
     assert (
-        'API_UPDATE_ENV_VARS="AGENTICORG_GIT_SHA=${DEPLOY_SHA},'
-        'AGENTICORG_COMMERCE_PUBLIC_DISCOVERY_ENABLED=${COMMERCE_PUBLIC_DISCOVERY_VALUE}"'
+        'if [[ "${PRESERVE_CUSTOMER_FLAGS:-0}" != "1" ]]; then\n'
+        '  API_UPDATE_ENV_VARS+=",AGENTICORG_COMMERCE_PUBLIC_DISCOVERY_ENABLED=${COMMERCE_PUBLIC_DISCOVERY_VALUE}"\n'
+        'fi'
     ) in script
     assert 'COMMERCE_PUBLIC_DISCOVERY_VALUE="${AGENTICORG_COMMERCE_PUBLIC_DISCOVERY_ENABLED:-false}"' in script
     assert 'UI_UPDATE_ENV_VARS="GIT_SHA=${DEPLOY_SHA}"' in script
@@ -274,6 +277,64 @@ def test_deploy_script_accepts_cloud_run_platform_digest_from_manifest_list() ->
     assert 'manifest.get("manifests"' in script
     assert "candidate_digest in image_digests" in ready_block
     assert "digest(s)" in ready_block
+    assert 'API_IMAGE="${API_IMAGE%:*}@$API_IMAGE_DIGEST"' in script
+    assert 'UI_IMAGE="${UI_IMAGE%:*}@$UI_IMAGE_DIGEST"' in script
+
+
+@pytest.mark.parametrize("case", ["index", "manifest", "missing", "ambiguous", "transport"])
+def test_manifest_resolution_pins_only_the_verified_platform(tmp_path: Path, case: str) -> None:
+    git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+    bash = str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
+    assert bash is not None
+    script = _deploy_script()
+    helper = script[script.index("image_acceptable_digests()") : script.index("require_image_digest()")]
+    index_type = "application/vnd.oci.image.index.v1+json"
+    manifest_type = "application/vnd.oci.image.manifest.v1+json"
+    root_digest, amd64_digest, arm_digest, attestation = ("sha256:" + c * 64 for c in "abcd")
+    candidates = [
+        {"mediaType": manifest_type, "platform": {"os": os_name, "architecture": arch}, "digest": digest}
+        for os_name, arch, digest in (
+            ("linux", "amd64", amd64_digest),
+            ("linux", "arm64", arm_digest),
+            ("unknown", "unknown", attestation),
+        )
+    ]
+    payload = {"schemaVersion": 2, "mediaType": index_type, "manifests": candidates}
+    if case == "manifest":
+        payload = {"schemaVersion": 2, "mediaType": manifest_type, "config": {"digest": root_digest}, "layers": []}
+    elif case == "missing":
+        payload["manifests"] = candidates[1:]
+    elif case == "ambiguous":
+        payload["manifests"] = [*candidates, candidates[0]]
+    (tmp_path / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
+    path = tmp_path / "resolve.sh"
+    path.write_text(
+        """set -eu
+image_digest() { printf '%s\\n' "$ROOT_DIGEST"; }
+docker() {
+  [[ "$*" = "buildx imagetools inspect registry.example/agenticorg@$ROOT_DIGEST --raw" ]] || exit 97
+  [[ "$CASE" != transport ]] || return 98
+  cat manifest.json
+}
+"""
+        + helper
+        + 'image_acceptable_digests "registry.example/agenticorg:tested"\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(  # noqa: S603
+        [bash, path.name],
+        cwd=tmp_path,
+        env={**os.environ, "ROOT_DIGEST": root_digest, "PYTHON_BIN": sys.executable.replace("\\", "/"), "CASE": case},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if case in {"index", "manifest"}:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == (amd64_digest if case == "index" else root_digest)
+    else:
+        assert result.returncode != 0
+        assert not result.stdout
 
 
 def test_deploy_script_supports_noninteractive_yes_confirmation() -> None:
