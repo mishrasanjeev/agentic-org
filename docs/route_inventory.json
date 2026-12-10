@@ -8168,7 +8168,7 @@
     "public_exempt_reason": "public-readiness-probe-limited-db-redis-status",
     "rate_limit": "infra-health-probe",
     "scope": "public:health.readiness.dependency_status",
-    "source_line": 187,
+    "source_line": 188,
     "tenant_required": false
   },
   {
@@ -8186,7 +8186,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-sla-read",
     "scope": "health.sla.sensitive.read",
-    "source_line": 288,
+    "source_line": 292,
     "tenant_required": false
   },
   {
@@ -8204,7 +8204,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-diagnostics-read",
     "scope": "health.diagnostics.admin.sensitive.read",
-    "source_line": 403,
+    "source_line": 407,
     "tenant_required": false
   },
   {
@@ -8222,7 +8222,7 @@
     "public_exempt_reason": "public-liveness-probe-no-dependency-detail",
     "rate_limit": "infra-health-probe",
     "scope": "public:health.liveness",
-    "source_line": 215,
+    "source_line": 219,
     "tenant_required": false
   },
   {
@@ -8240,7 +8240,7 @@
     "public_exempt_reason": null,
     "rate_limit": "health-sla-read",
     "scope": "health.sla.sensitive.read",
-    "source_line": 338,
+    "source_line": 342,
     "tenant_required": false
   },
   {
@@ -9320,7 +9320,7 @@
     "public_exempt_reason": "deployment-smoke-test-no-tenant-data",
     "rate_limit": "healthcheck",
     "scope": "knowledge.health.public",
-    "source_line": 2163,
+    "source_line": 2202,
     "tenant_required": false
   },
   {
@@ -9410,7 +9410,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.stats",
-    "source_line": 2276,
+    "source_line": 2310,
     "tenant_required": true
   },
   {

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import redis.asyncio as aioredis
 import structlog
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 
@@ -194,12 +195,15 @@ async def health_readiness():
     checks = await _critical_dependency_checks()
 
     core_healthy = checks["db"] == "healthy" and checks["redis"] == "healthy"
-    return {
+    payload = {
         "status": "healthy" if core_healthy else "unhealthy",
         "version": APP_VERSION,
         "commit": _deployed_commit(),
         "checks": checks,
     }
+    if not core_healthy and getattr(settings, "health_readiness_503_enabled", False) is True:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 @router.get("/health/liveness")
