@@ -211,3 +211,59 @@ async def test_abm_csv_upload_uses_savepoint_preserving_prior_rows_on_concurrent
     assert result["created"] == 2
     assert len(result["dedup_skipped"]) == 1
     assert result["dedup_skipped"][0]["domain"] == "conflict.example"
+
+
+@pytest.mark.asyncio
+async def test_get_tenant_session_restores_commit_and_rollback_methods_on_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exiting get_tenant_session must restore original commit/rollback attributes."""
+    session_double = _GucTrackingSession()
+    orig_commit = session_double.commit
+    orig_rollback = session_double.rollback
+
+    @asynccontextmanager
+    async def _factory():
+        yield session_double
+
+    monkeypatch.setattr(database, "async_session_factory", _factory)
+
+    async with database.get_tenant_session(TENANT_ID) as s:
+        assert s.commit != orig_commit
+        assert s.rollback != orig_rollback
+
+    assert session_double.commit == orig_commit
+    assert session_double.rollback == orig_rollback
+
+
+@pytest.mark.asyncio
+async def test_get_tenant_session_tolerates_minimal_session_without_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Minimal test session doubles without a rollback attribute must still work."""
+
+    class _MinimalSession:
+        def __init__(self) -> None:
+            self.executed = 0
+            self.committed = 0
+
+        async def execute(self, stmt: object, params: dict | None = None) -> None:
+            self.executed += 1
+
+        async def commit(self) -> None:
+            self.committed += 1
+
+    minimal = _MinimalSession()
+
+    @asynccontextmanager
+    async def _factory():
+        yield minimal
+
+    monkeypatch.setattr(database, "async_session_factory", _factory)
+
+    async with database.get_tenant_session(TENANT_ID):
+        pass
+
+    assert minimal.executed == 2
+    assert minimal.committed == 1
+

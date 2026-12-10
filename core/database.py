@@ -392,7 +392,7 @@ def run_db_coroutine_sync[T](make_coroutine: Callable[[], Awaitable[T]]) -> T:
     return asyncio.run(_run())
 
 
-_UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+_UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 async def _bind_tenant_context(session: AsyncSession, tid_str: str, company_str: str) -> None:
@@ -414,11 +414,11 @@ def _validated_context_strings(tenant_id: UUID | str, company_id: UUID | str | N
     import re as _re
 
     tid_str = str(tenant_id)
-    if not _re.fullmatch(_UUID_RE, tid_str):
+    if not _re.fullmatch(_UUID_RE, tid_str, _re.IGNORECASE):
         raise ValueError(f"Invalid tenant_id format: {tid_str}")
     tid_str = tid_str.lower()
     company_str = str(company_id) if company_id is not None else ""
-    if company_str and not _re.fullmatch(_UUID_RE, company_str):
+    if company_str and not _re.fullmatch(_UUID_RE, company_str, _re.IGNORECASE):
         raise ValueError(f"Invalid company_id format: {company_str}")
     company_str = company_str.lower()
     return tid_str, company_str
@@ -466,25 +466,31 @@ async def get_tenant_session(
         # while unhandled-exception exit calls the raw rollback without
         # opening a new transaction.
         original_commit = session.commit
-        original_rollback = session.rollback
+        original_rollback = getattr(session, "rollback", None)
 
         async def _commit_and_rebind() -> None:
             await original_commit()
             await _bind_tenant_context(session, tid_str, company_str)
 
-        async def _rollback_and_rebind() -> None:
-            await original_rollback()
-            await _bind_tenant_context(session, tid_str, company_str)
-
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
-        session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
+        if callable(original_rollback):
+            async def _rollback_and_rebind() -> None:
+                await original_rollback()
+                await _bind_tenant_context(session, tid_str, company_str)
+
+            session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
         try:
             yield session
             await original_commit()
         # enterprise-gate: broad-except-ok reason=tenant-session-failure-rolls-back-and-reraises
         except Exception:
-            await original_rollback()
+            if callable(original_rollback):
+                await original_rollback()
             raise
+        finally:
+            session.commit = original_commit  # type: ignore[method-assign]
+            if callable(original_rollback):
+                session.rollback = original_rollback  # type: ignore[method-assign]
 
 
 @asynccontextmanager
@@ -510,25 +516,31 @@ async def get_platform_session() -> AsyncGenerator[AsyncSession, None]:
         await bind_platform_context(session)
 
         original_commit = session.commit
-        original_rollback = session.rollback
+        original_rollback = getattr(session, "rollback", None)
 
         async def _commit_and_rebind() -> None:
             await original_commit()
             await bind_platform_context(session)
 
-        async def _rollback_and_rebind() -> None:
-            await original_rollback()
-            await bind_platform_context(session)
-
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
-        session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
+        if callable(original_rollback):
+            async def _rollback_and_rebind() -> None:
+                await original_rollback()
+                await bind_platform_context(session)
+
+            session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
         try:
             yield session
             await original_commit()
         # enterprise-gate: broad-except-ok reason=platform-session-failure-rolls-back-and-reraises
         except Exception:
-            await original_rollback()
+            if callable(original_rollback):
+                await original_rollback()
             raise
+        finally:
+            session.commit = original_commit  # type: ignore[method-assign]
+            if callable(original_rollback):
+                session.rollback = original_rollback  # type: ignore[method-assign]
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
