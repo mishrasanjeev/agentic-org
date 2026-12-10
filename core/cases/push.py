@@ -76,7 +76,9 @@ push_dead_letters_total = Counter(
     "agenticorg_case_push_dead_letters_total", "Case push events dead-lettered, by reason", ["reason"]
 )
 push_dead_letter_backlog = Gauge(
-    "agenticorg_case_push_dead_letter_backlog", "Dead-lettered case push events seen by the last dispatcher sweep"
+    "agenticorg_case_push_dead_letter_backlog",
+    "Dead-lettered case push events seen by the last dispatcher sweep",
+    multiprocess_mode="livemax",
 )
 push_attempt_seconds = Histogram("agenticorg_case_push_attempt_duration_seconds", "Case push delivery attempt latency")
 

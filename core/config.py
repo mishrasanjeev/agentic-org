@@ -281,6 +281,10 @@ class Settings(BaseSettings):
     # Upper bound equals core.redis_resilience.MAX_HEALTH_CHECK_INTERVAL_SECONDS.
     redis_health_check_interval_seconds: int = Field(default=0, ge=0, le=300)
     redis_health_probe_retry: bool = False
+    # Opt-in: return HTTP 503 (same JSON body) on /api/v1/health when DB or Redis
+    # is unhealthy so Kubernetes/Cloud Run readiness probes stop routing traffic.
+    # Defaults off to preserve legacy 200-with-status-body monitors until enabled.
+    health_readiness_503_enabled: bool = False
 
     # Object Storage (GCS / S3-compatible)
     storage_bucket: str = "agenticorg-docs-dev"

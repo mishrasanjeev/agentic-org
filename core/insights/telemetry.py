@@ -53,6 +53,7 @@ export_jobs_total = Counter(
 rollup_last_success = Gauge(
     "agenticorg_insights_rollup_last_success_timestamp",
     "Unix time the closed-day Insights rollup sweep last finished.",
+    multiprocess_mode="livemax",
 )
 
 

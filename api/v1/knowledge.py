@@ -2146,6 +2146,45 @@ async def _search_knowledge(req: SearchRequest, tenant_id: str, domains: list[st
         ) from exc
 
 
+_RAGFLOW_HEALTH_CACHE_TTL_SECONDS = 10.0
+_ragflow_health_cache: tuple[float, str, bool, str | None] | None = None
+
+
+def _reset_knowledge_health_cache() -> None:
+    """Reset the cached RAGFlow health probe result (used by tests)."""
+    global _ragflow_health_cache
+    _ragflow_health_cache = None
+
+
+async def _probe_ragflow_health() -> tuple[bool, str | None]:
+    """Probe RAGFlow reachability with a short TTL cache to prevent unauthenticated fan-out."""
+    global _ragflow_health_cache
+    now = time.monotonic()
+    cached = _ragflow_health_cache
+    if (
+        cached is not None
+        and cached[1] == _RAGFLOW_URL
+        and now - cached[0] <= _RAGFLOW_HEALTH_CACHE_TTL_SECONDS
+    ):
+        return cached[2], cached[3]
+
+    reachable = False
+    note: str | None = None
+    try:
+        async with _httpx.AsyncClient(timeout=2) as client:
+            resp = await client.get(_RAGFLOW_URL, headers=_ragflow_headers())
+            reachable = resp.status_code < 500
+            if not reachable:
+                note = f"RAGFlow responded HTTP {resp.status_code}."
+    except _RAGFLOW_ERRORS as exc:
+        # Never echo raw exception strings (which may include internal URLs,
+        # hostnames, or transport details) on an unauthenticated endpoint.
+        note = f"RAGFlow unreachable ({type(exc).__name__})."
+
+    _ragflow_health_cache = (time.monotonic(), _RAGFLOW_URL, reachable, note)
+    return reachable, note
+
+
 # Codex 2026-04-22 release-signoff residual: KB "semantic retrieval is
 # unverified — infra dependency". This probe exposes enough signal so
 # ops can confirm retrieval readiness without waiting on a user report.
@@ -2179,14 +2218,9 @@ async def knowledge_health():
     elif _httpx is None:
         notes.append("httpx package missing — install to enable the RAGFlow probe.")
     else:
-        try:
-            async with _httpx.AsyncClient(timeout=2) as client:
-                resp = await client.get(_RAGFLOW_URL, headers=_ragflow_headers())
-                ragflow_reachable = resp.status_code < 500
-                if not ragflow_reachable:
-                    notes.append(f"RAGFlow responded HTTP {resp.status_code}.")
-        except _RAGFLOW_ERRORS as exc:
-            notes.append(f"RAGFlow unreachable: {exc}")
+        ragflow_reachable, ragflow_note = await _probe_ragflow_health()
+        if ragflow_note:
+            notes.append(ragflow_note)
 
     # Check pgvector + BGE embeddings availability without a tenant scope.
     pgvector_ready = False
@@ -2195,7 +2229,7 @@ async def knowledge_health():
 
         pgvector_ready = True
     except (ImportError, RuntimeError, ValueError) as exc:
-        notes.append(f"pgvector/BGE fallback unavailable: {exc}")
+        notes.append(f"pgvector/BGE fallback unavailable ({type(exc).__name__}).")
 
     if ragflow_configured and ragflow_reachable:
         effective_mode = "ragflow"

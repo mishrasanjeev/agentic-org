@@ -32,16 +32,20 @@ agent_runs_stopped_total = Counter(
 )
 
 # ── HITL ────────────────────────────────────────────────────────────
+# Every Gauge uses a live* multiprocess_mode so mark_process_dead removes dead
+# Celery/Gunicorn workers instead of leaving stale alerts behind after OOM/SIGKILL.
 
 hitl_rate = Gauge(
     "agenticorg_hitl_rate",
     "HITL intervention rate",
     ["domain", "agent_type"],
+    multiprocess_mode="liveall",
 )
 hitl_overdue = Gauge(
     "agenticorg_hitl_overdue_count",
     "Overdue HITL items",
     ["assignee_role", "priority"],
+    multiprocess_mode="livemax",
 )
 
 # ── Agent quality ───────────────────────────────────────────────────
@@ -50,16 +54,19 @@ confidence_avg = Gauge(
     "agenticorg_agent_confidence_avg",
     "Average confidence score",
     ["agent_type"],
+    multiprocess_mode="liveall",
 )
 tool_success_rate = Gauge(
     "agenticorg_tool_success_rate",
     "Tool success rate observed during agent runs",
     ["agent_type"],
+    multiprocess_mode="liveall",
 )
 shadow_accuracy = Gauge(
     "agenticorg_shadow_accuracy",
     "Shadow comparison accuracy",
     ["domain"],
+    multiprocess_mode="liveall",
 )
 
 # ── Connectors / tools ─────────────────────────────────────────────
@@ -68,11 +75,13 @@ tool_error_rate = Gauge(
     "agenticorg_tool_error_rate",
     "Tool error rate",
     ["connector_name", "error_code"],
+    multiprocess_mode="liveall",
 )
 circuit_breaker_state = Gauge(
     "agenticorg_circuit_breaker_state",
     "Circuit breaker state (0=closed, 1=open)",
     ["connector_name"],
+    multiprocess_mode="livemax",
 )
 
 # ── Grant enforcement ───────────────────────────────────────────────
@@ -246,6 +255,7 @@ stp_rate = Gauge(
     "agenticorg_stp_rate",
     "Straight-through processing rate",
     ["domain"],
+    multiprocess_mode="liveall",
 )
 
 # Scaling
@@ -254,6 +264,7 @@ agent_replicas = Gauge(
     "agenticorg_agent_replicas",
     "Agent replicas running",
     ["agent_type"],
+    multiprocess_mode="livemax",
 )
 # ── Tamper-evident chains and spend caps (PRD §10 alerts) ───────────
 

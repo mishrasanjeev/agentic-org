@@ -44,6 +44,91 @@ def resolve_log_format() -> str:
     return requested if requested in LOG_FORMATS else "json"
 
 
+# Keys whose values represent secrets, credentials, or direct PII and must never
+# be emitted raw to container logs. Non-secret metadata keys (e.g. token_count,
+# api_key_prefix, key_id, secret_name) are intentionally excluded so operational
+# diagnostics remain intact.
+_SENSITIVE_LOG_KEYS = frozenset(
+    {
+        "password",
+        "passwd",
+        "secret",
+        "client_secret",
+        "api_secret",
+        "webhook_secret",
+        "signing_secret",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "bearer_token",
+        "auth_token",
+        "session_token",
+        "api_key",
+        "apikey",
+        "authorization",
+        "proxy_authorization",
+        "cookie",
+        "set_cookie",
+        "private_key",
+        "private_key_pem",
+        "credential",
+        "credentials",
+        "email",
+        "user_email",
+        "recipient_email",
+        "to_email",
+        "from_email",
+    }
+)
+_INLINE_AUTH_HEADER = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE)
+_INLINE_SECRET_KV = re.compile(
+    r"\b(access_token|refresh_token|api_key|apikey|client_secret|password|passwd|webhook_secret|signing_secret)"
+    r"(\s*[:=]\s*)([^\s&,\"';}]+)",
+    re.IGNORECASE,
+)
+_MAX_SCRUB_DEPTH = 5
+
+
+def _scrub_string(value: str) -> str:
+    masked = _INLINE_AUTH_HEADER.sub(r"\1 [redacted]", value)
+    masked = _INLINE_SECRET_KV.sub(r"\1\2[redacted]", masked)
+    masked = _WEBHOOK_PATH_TOKEN.sub(r"\1[redacted]", masked)
+    masked = _CHANNEL_VERIFY_TOKEN.sub(r"\1[redacted]", masked)
+    return masked
+
+
+def _scrub_value(value: Any, *, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        return _scrub_string(value)
+    if depth >= _MAX_SCRUB_DEPTH:
+        return value
+    if isinstance(value, dict):
+        return {
+            k: "[redacted]"
+            if isinstance(k, str) and k.lower() in _SENSITIVE_LOG_KEYS and v is not None
+            else _scrub_value(v, depth=depth + 1)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_value(item, depth=depth + 1) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_value(item, depth=depth + 1) for item in value)
+    return value
+
+
+def scrub_sensitive_fields(
+    _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Structlog processor: mask secret/PII keys and inline bearer/query credentials."""
+    for key in list(event_dict.keys()):
+        val = event_dict[key]
+        if isinstance(key, str) and key.lower() in _SENSITIVE_LOG_KEYS and val is not None:
+            event_dict[key] = "[redacted]"
+        else:
+            event_dict[key] = _scrub_value(val, depth=0)
+    return event_dict
+
+
 def _shared_processors() -> list[structlog.typing.Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -52,6 +137,7 @@ def _shared_processors() -> list[structlog.typing.Processor]:
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
+        scrub_sensitive_fields,
     ]
 
 
