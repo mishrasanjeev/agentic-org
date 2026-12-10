@@ -392,7 +392,7 @@ def run_db_coroutine_sync[T](make_coroutine: Callable[[], Awaitable[T]]) -> T:
     return asyncio.run(_run())
 
 
-_UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
 async def _bind_tenant_context(session: AsyncSession, tid_str: str, company_str: str) -> None:
@@ -416,9 +416,11 @@ def _validated_context_strings(tenant_id: UUID | str, company_id: UUID | str | N
     tid_str = str(tenant_id)
     if not _re.fullmatch(_UUID_RE, tid_str):
         raise ValueError(f"Invalid tenant_id format: {tid_str}")
+    tid_str = tid_str.lower()
     company_str = str(company_id) if company_id is not None else ""
     if company_str and not _re.fullmatch(_UUID_RE, company_str):
         raise ValueError(f"Invalid company_id format: {company_str}")
+    company_str = company_str.lower()
     return tid_str, company_str
 
 
@@ -455,24 +457,33 @@ async def get_tenant_session(
         await _bind_tenant_context(session, tid_str, company_str)
 
         # ``set_config(..., is_local=true)`` lives only for the current
-        # transaction. A handler that calls ``session.commit()`` and keeps
-        # using the session (refresh, follow-up SELECT, second write) would
+        # transaction. A handler that calls ``session.commit()`` or
+        # ``session.rollback()`` and keeps using the session (refresh,
+        # follow-up SELECT, reactivation lookup, second write) would
         # silently continue *without* tenant context — RLS then hides every
         # row (or, for the pre-auth tables, shows every tenant's rows).
-        # Wrap commit so the context is re-bound after each commit.
+        # Wrap commit and rollback so the context is re-bound immediately,
+        # while unhandled-exception exit calls the raw rollback without
+        # opening a new transaction.
         original_commit = session.commit
+        original_rollback = session.rollback
 
         async def _commit_and_rebind() -> None:
             await original_commit()
             await _bind_tenant_context(session, tid_str, company_str)
 
+        async def _rollback_and_rebind() -> None:
+            await original_rollback()
+            await _bind_tenant_context(session, tid_str, company_str)
+
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
+        session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
         try:
             yield session
             await original_commit()
         # enterprise-gate: broad-except-ok reason=tenant-session-failure-rolls-back-and-reraises
         except Exception:
-            await session.rollback()
+            await original_rollback()
             raise
 
 
@@ -499,18 +510,24 @@ async def get_platform_session() -> AsyncGenerator[AsyncSession, None]:
         await bind_platform_context(session)
 
         original_commit = session.commit
+        original_rollback = session.rollback
 
         async def _commit_and_rebind() -> None:
             await original_commit()
             await bind_platform_context(session)
 
+        async def _rollback_and_rebind() -> None:
+            await original_rollback()
+            await bind_platform_context(session)
+
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
+        session.rollback = _rollback_and_rebind  # type: ignore[method-assign]
         try:
             yield session
             await original_commit()
         # enterprise-gate: broad-except-ok reason=platform-session-failure-rolls-back-and-reraises
         except Exception:
-            await session.rollback()
+            await original_rollback()
             raise
 
 

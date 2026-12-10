@@ -447,14 +447,14 @@ async def upload_accounts(
                 # instead of the silent 0 the QA plan flagged.
                 intent_score=_seed_intent_score(tier, domain),
             )
-            session.add(acct)
             try:
-                await session.flush()
+                async with session.begin_nested():
+                    session.add(acct)
+                    await session.flush()
             except IntegrityError:
-                # Last-line defence: a concurrent request inserted the
-                # same domain while we were validating. Undo and mark
-                # the row as skipped rather than surfacing a 500.
-                await session.rollback()
+                # Last-line defence for a concurrent insert of the same domain:
+                # rolling back only the savepoint preserves earlier rows in the
+                # batch and keeps transaction-local RLS GUCs intact.
                 dedup_skipped.append({
                     "row": str(row_num),
                     "domain": domain,
