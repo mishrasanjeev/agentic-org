@@ -14,9 +14,14 @@ on:
       run_post_deploy_e2e:
         description: >-
           Run the post-deploy E2E suite (pytest e2e + synthetic + Playwright)
-          against production. Production is deployed manually via
-          scripts/deploy_cloud_run.sh, so this is how the gate is exercised
-          after a release.
+          against production on demand without triggering a rollout.
+        required: false
+        default: false
+        type: boolean
+      deploy_production:
+        description: >-
+          Roll out the already-built images for this ref to production Cloud Run
+          (migrations, API, worker, beat, and UI). Requires main branch.
         required: false
         default: false
         type: boolean
@@ -785,20 +790,35 @@ jobs:
 
   deploy-production:
     needs: [classify-changes, build, integration-tests, security-scan, approval-gate]
-    # GKE cluster removed in Stage 4 of the Cloud Run cost-cut migration
-    # (2026-04-25). The helm-based deploy below targets a cluster that no
-    # longer exists. A Cloud Run deploy CI rewrite is pending; until then,
-    # production releases are done by manual `gcloud run services update`
-    # against the agenticorg-api/agenticorg-ui Cloud Run services in
-    # asia-southeast1. Re-enable this job once the new deploy steps are
-    # in place.
-    if: ${{ false && needs.classify-changes.outputs.docs_only != 'true' }}
+    if: |
+      always() &&
+      needs.classify-changes.outputs.docs_only != 'true' &&
+      (
+        (
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+          needs.build.result == 'success' &&
+          needs.integration-tests.result == 'success' &&
+          needs.security-scan.result == 'success' &&
+          (needs.approval-gate.result == 'success' || needs.approval-gate.result == 'skipped')
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          inputs.deploy_production == true &&
+          github.ref == 'refs/heads/main'
+        )
+      )
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
@@ -809,159 +829,36 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
-      - name: Install GKE auth plugin
-        run: gcloud components install gke-gcloud-auth-plugin --quiet
-
-      - name: Configure kubectl for GKE production
-        run: |
-          gcloud container clusters get-credentials ${{ secrets.GKE_CLUSTER_PRODUCTION }} \
-            --region ${{ env.GCP_REGION }} \
-            --project ${{ env.GCP_PROJECT_ID }}
-
-      - name: Run Alembic migrations pre-rollout
+      - name: Roll out Cloud Run production release
+        # scripts/deploy_cloud_run.sh --with-migrations executes the Cloud Run
+        # migrate job running `python scripts/alembic_migrate.py`, then stages
+        # and health-probes API before rolling worker, beat, and UI.
         env:
-          JOB_NAME: agenticorg-migrate-${{ github.run_id }}
-          IMAGE: ${{ env.GAR_REGISTRY }}/agenticorg:${{ github.sha }}
+          DEPLOY_SHA: ${{ github.sha }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          CLOUD_RUN_REGION: asia-southeast1
+          GAR_REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+          GAR_REGISTRY: ${{ env.GAR_REGISTRY }}
+          PROD_API_URL: ${{ secrets.PROD_API_URL }}
         run: |
           set -euo pipefail
-          # Resolve the actual secret name from the running API deployment
-          # so the migrate Job uses the same env/secret wiring. Falls back
-          # to 'agenticorg-secrets' (helm default) if we cannot introspect.
-          SECRET_NAME=$(kubectl get deployment agenticorg-api -n agenticorg \
-              -o jsonpath='{.spec.template.spec.containers[0].envFrom[0].secretRef.name}' 2>/dev/null || true)
-          SECRET_NAME="${SECRET_NAME:-agenticorg-secrets}"
-          echo "Using secret: ${SECRET_NAME}"
-
-          cat <<EOF | kubectl apply -n agenticorg -f -
-          apiVersion: batch/v1
-          kind: Job
-          metadata:
-            name: ${JOB_NAME}
-          spec:
-            backoffLimit: 0
-            ttlSecondsAfterFinished: 600
-            template:
-              spec:
-                restartPolicy: Never
-                containers:
-                  - name: migrate
-                    image: ${IMAGE}
-                    command: ["python", "scripts/alembic_migrate.py"]
-                    envFrom:
-                      - secretRef:
-                          name: ${SECRET_NAME}
-                    env:
-                      - name: AGENTICORG_DDL_MANAGED_BY_ALEMBIC
-                        value: "true"
-          EOF
-
-          # Poll until the job finishes (complete or failed) or we time out.
-          for i in $(seq 1 60); do
-            SUCCEEDED=$(kubectl get job ${JOB_NAME} -n agenticorg -o jsonpath='{.status.succeeded}' 2>/dev/null || echo "")
-            FAILED=$(kubectl get job ${JOB_NAME} -n agenticorg -o jsonpath='{.status.failed}' 2>/dev/null || echo "")
-            if [ "$SUCCEEDED" = "1" ]; then
-              echo "Migration job succeeded"
-              break
-            fi
-            if [ -n "$FAILED" ] && [ "$FAILED" != "0" ]; then
-              echo "Migration job failed (failed=$FAILED)"
-              break
-            fi
-            sleep 5
-          done
-
-          echo "::group::Alembic migrate logs"
-          kubectl logs --namespace agenticorg job/${JOB_NAME} --tail=100 || true
-          echo "::endgroup::"
-
-          FINAL_SUCCEEDED=$(kubectl get job ${JOB_NAME} -n agenticorg -o jsonpath='{.status.succeeded}' 2>/dev/null || echo "")
-          kubectl delete job --namespace agenticorg ${JOB_NAME} --wait=false || true
-          if [ "$FINAL_SUCCEEDED" != "1" ]; then
-            echo "::error::Alembic migration did not complete successfully"
-            exit 1
+          if [[ -n "$PROD_API_URL" ]]; then
+            export HEALTH_URL="${PROD_API_URL%/}/api/v1/health"
           fi
-
-      - name: Update production images
-        run: |
-          kubectl set image deploy/agenticorg-api api=${{ env.GAR_REGISTRY }}/agenticorg:${{ github.sha }} \
-            --namespace agenticorg
-          kubectl set image deploy/agenticorg-ui ui=${{ env.GAR_REGISTRY }}/agenticorg-ui:${{ github.sha }} \
-            --namespace agenticorg
-
-      # Codex 2026-04-24 enterprise sign-off blocker:
-      # /api/v1/health returned commit: "unknown" because this job
-      # rolls new images via `kubectl set image` (fast) without
-      # threading the commit SHA into the container env. Set the env
-      # var directly on the Deployment so the next pod rollout reads
-      # the same SHA that was just deployed. This runs BEFORE the
-      # rollout-verify step so the new pods come up with the variable
-      # already present.
-      - name: Inject deployed commit SHA into API env
-        run: |
-          kubectl set env deploy/agenticorg-api \
-            AGENTICORG_GIT_SHA=${{ github.sha }} \
-            --namespace agenticorg
-
-      - name: Verify production rollout
-        run: |
-          set -euo pipefail
-
-          dump_rollout_debug() {
-            local deployment_name="$1"
-            local app_label="$2"
-
-            echo "::group::${deployment_name} rollout diagnostics"
-            kubectl get deployment "${deployment_name}" --namespace agenticorg -o wide || true
-            kubectl rollout history deployment/"${deployment_name}" --namespace agenticorg || true
-            kubectl get pods --namespace agenticorg -l "app=${app_label}" --no-headers -o custom-columns="NAME:.metadata.name,STATUS:.status.phase,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount" || true
-            echo "::endgroup::"
-          }
-
-          # Re-check actual deployment readiness after a rollout-status
-          # timeout. GKE Autopilot occasionally reports the watch as timed
-          # out even when the deployment has reconciled to all-new + ready.
-          deployment_is_fully_rolled() {
-            local deployment_name="$1"
-            local desired updated available
-            desired=$(kubectl get deployment "${deployment_name}" -n agenticorg \
-              -o jsonpath='{.spec.replicas}' 2>/dev/null || echo "0")
-            updated=$(kubectl get deployment "${deployment_name}" -n agenticorg \
-              -o jsonpath='{.status.updatedReplicas}' 2>/dev/null || echo "0")
-            available=$(kubectl get deployment "${deployment_name}" -n agenticorg \
-              -o jsonpath='{.status.availableReplicas}' 2>/dev/null || echo "0")
-            [ "$desired" = "$updated" ] && [ "$desired" = "$available" ] && [ "$desired" != "0" ]
-          }
-
-          check_rollout() {
-            local deployment_name="$1"
-            local app_label="$2"
-
-            # 900s matches the deployment's progressDeadlineSeconds in helm.
-            if kubectl rollout status deployment/"${deployment_name}" \
-              --namespace agenticorg \
-              --timeout=900s; then
-              echo "${deployment_name} rollout reported success"
-              return 0
-            fi
-
-            echo "::warning::${deployment_name} rollout status reported timeout — re-checking actual readiness"
-            if deployment_is_fully_rolled "${deployment_name}"; then
-              echo "${deployment_name} is in fact fully rolled (replicas == updated == available); accepting"
-              return 0
-            fi
-
-            dump_rollout_debug "${deployment_name}" "${app_label}"
-            exit 1
-          }
-
-          check_rollout agenticorg-api agenticorg-api
-          check_rollout agenticorg-ui agenticorg-ui
+          bash scripts/deploy_cloud_run.sh \
+            --sha "$DEPLOY_SHA" \
+            --skip-build \
+            --with-migrations \
+            --yes
 
       - name: Post-deploy production health check
+        env:
+          PROD_API_URL: ${{ secrets.PROD_API_URL }}
         run: |
-          PROD_URL="${{ secrets.PROD_API_URL }}"
+          set -euo pipefail
+          PROD_URL="${PROD_API_URL:-https://app.agenticorg.ai}"
           for i in $(seq 1 20); do
-            RESP=$(curl -sf "${PROD_URL}/api/v1/health" || true)
+            RESP=$(curl -sf "${PROD_URL%/}/api/v1/health" || true)
             if echo "$RESP" | grep -qE '"status":"healthy"'; then
               echo "Production health check passed"
               echo "$RESP"

@@ -88,7 +88,7 @@ USER agenticorg
 RUN --network=none python -m scripts.validate_packaged_nlp \
     && rm -rf /home/agenticorg/.cache/python-tldextract
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/liveness', timeout=4).read()"
 # Uvicorn defaults to one worker and honors WEB_CONCURRENCY when operators
 # deliberately allocate enough CPU and DB connections for more. Do not
