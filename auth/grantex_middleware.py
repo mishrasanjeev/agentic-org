@@ -611,14 +611,18 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
                     "API key expired",
                 )
 
-            # Update last_used_at (tenant-scoped write)
-            async with get_tenant_session(matched_key.tenant_id) as session:
-                await session.execute(
-                    update(APIKey)
-                    .where(APIKey.id == matched_key.id)
-                    .values(last_used_at=datetime.now(UTC))
-                )
-                await session.commit()
+            # Throttle last_used_at writes to at most once per 60s to avoid
+            # per-request DB write amplification on hot API-key traffic.
+            now_utc = datetime.now(UTC)
+            last_used = getattr(matched_key, "last_used_at", None)
+            if last_used is None or (now_utc - last_used).total_seconds() >= 60:
+                async with get_tenant_session(matched_key.tenant_id) as session:
+                    await session.execute(
+                        update(APIKey)
+                        .where(APIKey.id == matched_key.id)
+                        .values(last_used_at=now_utc)
+                    )
+                    await session.commit()
 
             # Set request state
             request.state.claims = {

@@ -161,16 +161,20 @@ async def list_policies(
             select(ApprovalPolicy).where(ApprovalPolicy.tenant_id == tid)
         )
         policies = result.scalars().all()
+        if not policies:
+            return []
 
-        out = []
-        for p in policies:
-            step_res = await session.execute(
-                select(ApprovalStep)
-                .where(ApprovalStep.policy_id == p.id)
-                .order_by(ApprovalStep.sequence)
-            )
-            out.append(_to_out(p, step_res.scalars().all()))
-        return out
+        policy_ids = [p.id for p in policies]
+        step_res = await session.execute(
+            select(ApprovalStep)
+            .where(ApprovalStep.policy_id.in_(policy_ids))
+            .order_by(ApprovalStep.policy_id, ApprovalStep.sequence)
+        )
+        steps_by_policy: dict[uuid.UUID, list[ApprovalStep]] = {pid: [] for pid in policy_ids}
+        for step in step_res.scalars().all():
+            steps_by_policy.setdefault(step.policy_id, []).append(step)
+
+        return [_to_out(p, steps_by_policy.get(p.id, [])) for p in policies]
 
 
 @router.delete("/{policy_id}", status_code=204)

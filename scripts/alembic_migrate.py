@@ -29,11 +29,14 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect
+from sqlalchemy import text as _sa_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -122,6 +125,31 @@ def _assert_database_index_health() -> None:
         )
 
 
+# Session-scoped advisory lock distinct from migrations/env.py's transaction-scoped
+# empty-DB bootstrap lock (4815162342) so concurrent migrate jobs serialize end-to-end
+# even across autocommit_block() revisions without self-deadlocking.
+MIGRATE_WRAPPER_ADVISORY_LOCK = 4815162343
+
+
+@contextmanager
+def _migration_advisory_lock(engine) -> Iterator[None]:
+    """Acquire and release a session-scoped PostgreSQL advisory lock on an autocommit connection."""
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_conn:
+        logger.info("acquiring migration advisory lock %d", MIGRATE_WRAPPER_ADVISORY_LOCK)
+        lock_conn.execute(
+            _sa_text("SELECT pg_advisory_lock(:key)"),
+            {"key": MIGRATE_WRAPPER_ADVISORY_LOCK},
+        )
+        try:
+            yield
+        finally:
+            lock_conn.execute(
+                _sa_text("SELECT pg_advisory_unlock(:key)"),
+                {"key": MIGRATE_WRAPPER_ADVISORY_LOCK},
+            )
+            logger.info("released migration advisory lock %d", MIGRATE_WRAPPER_ADVISORY_LOCK)
+
+
 def _upgrade_head_and_verify(cfg: Config, engine, complete_message: str) -> None:
     command.upgrade(cfg, "head")
     _assert_required_runtime_tables(engine)
@@ -133,42 +161,43 @@ def main() -> int:
     url = _sync_url()
     logger.info("connecting to database for pre-rollout migration check")
     engine = create_engine(url, pool_pre_ping=True)
-    with engine.connect() as conn:
-        inspector = inspect(conn)
-        tables = set(inspector.get_table_names())
+    with _migration_advisory_lock(engine):
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            tables = set(inspector.get_table_names())
 
-    cfg = _alembic_cfg()
+        cfg = _alembic_cfg()
 
-    if ALEMBIC_VERSION_TABLE in tables:
-        logger.info("alembic_version present — running upgrade head")
-        _upgrade_head_and_verify(cfg, engine, "alembic upgrade head complete")
-        return 0
+        if ALEMBIC_VERSION_TABLE in tables:
+            logger.info("alembic_version present — running upgrade head")
+            _upgrade_head_and_verify(cfg, engine, "alembic upgrade head complete")
+            return 0
 
-    if BASELINE_PROBE_TABLE in tables:
-        logger.info(
-            "legacy schema detected (no alembic_version, %s present) — stamping %s then upgrading head",
-            BASELINE_PROBE_TABLE,
-            BASELINE_REVISION,
+        if BASELINE_PROBE_TABLE in tables:
+            logger.info(
+                "legacy schema detected (no alembic_version, %s present) — stamping %s then upgrading head",
+                BASELINE_PROBE_TABLE,
+                BASELINE_REVISION,
+            )
+            command.stamp(cfg, BASELINE_REVISION)
+            _upgrade_head_and_verify(cfg, engine, "stamp + upgrade complete")
+            return 0
+
+        if not tables:
+            logger.info(
+                "empty database — creating ORM baseline, stamping %s, then upgrading head",
+                BASELINE_REVISION,
+            )
+            # migrations/env.py builds and stamps the baseline inside the upgrade.
+            _upgrade_head_and_verify(cfg, engine, "empty database bootstrap + upgrade complete")
+            return 0
+
+        table_sample = ", ".join(sorted(tables)[:10])
+        raise RuntimeError(
+            "Database has existing tables but no alembic_version and no "
+            f"{BASELINE_PROBE_TABLE!r} baseline probe table. Refusing to guess "
+            f"migration state. Existing tables include: {table_sample}"
         )
-        command.stamp(cfg, BASELINE_REVISION)
-        _upgrade_head_and_verify(cfg, engine, "stamp + upgrade complete")
-        return 0
-
-    if not tables:
-        logger.info(
-            "empty database — creating ORM baseline, stamping %s, then upgrading head",
-            BASELINE_REVISION,
-        )
-        # migrations/env.py builds and stamps the baseline inside the upgrade.
-        _upgrade_head_and_verify(cfg, engine, "empty database bootstrap + upgrade complete")
-        return 0
-
-    table_sample = ", ".join(sorted(tables)[:10])
-    raise RuntimeError(
-        "Database has existing tables but no alembic_version and no "
-        f"{BASELINE_PROBE_TABLE!r} baseline probe table. Refusing to guess "
-        f"migration state. Existing tables include: {table_sample}"
-    )
 
 
 if __name__ == "__main__":

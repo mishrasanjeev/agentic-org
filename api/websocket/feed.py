@@ -134,13 +134,16 @@ async def _claims_from_api_key(token: str) -> dict[str, Any]:
     if matched_key.expires_at and matched_key.expires_at < datetime.now(UTC):
         raise WebSocketAuthError("expired_api_key", "API key expired")
 
-    async with get_tenant_session(matched_key.tenant_id) as session:
-        await session.execute(
-            update(APIKey)
-            .where(APIKey.id == matched_key.id)
-            .values(last_used_at=datetime.now(UTC))
-        )
-        await session.commit()
+    now_utc = datetime.now(UTC)
+    last_used = getattr(matched_key, "last_used_at", None)
+    if last_used is None or (now_utc - last_used).total_seconds() >= 60:
+        async with get_tenant_session(matched_key.tenant_id) as session:
+            await session.execute(
+                update(APIKey)
+                .where(APIKey.id == matched_key.id)
+                .values(last_used_at=now_utc)
+            )
+            await session.commit()
 
     return {
         "sub": f"apikey:{matched_key.prefix}",

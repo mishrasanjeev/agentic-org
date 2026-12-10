@@ -267,6 +267,12 @@ class Settings(BaseSettings):
     # previously tied to env=development, so every dev container emitted
     # multi-line SQL on stdout.
     db_echo: bool = False
+    # Opt-in PostgreSQL session timeouts passed via asyncpg server_settings.
+    # Defaults off so existing environments keep current behavior until enabled.
+    db_session_timeouts_enabled: bool = False
+    db_statement_timeout_ms: int = Field(default=30000, ge=0, le=300000)
+    db_lock_timeout_ms: int = Field(default=10000, ge=0, le=120000)
+    db_idle_in_transaction_session_timeout_ms: int = Field(default=60000, ge=0, le=600000)
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
