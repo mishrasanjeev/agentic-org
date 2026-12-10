@@ -734,10 +734,13 @@ fi
 
 # 2. Sanity-check services and capture current traffic before writing.
 for svc in "$API_SERVICE" "$UI_SERVICE" $WORKER_SERVICE $BEAT_SERVICE; do
-  if ! gcloud run services describe "$svc" \
+  if ! describe_err="$(gcloud run services describe "$svc" \
         --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
-        --format="value(status.url)" >/dev/null 2>&1; then
-    echo "::error::Cloud Run service '$svc' not found in $GCP_REGION/$GCP_PROJECT_ID." >&2
+        --format="value(status.url)" 2>&1 >/dev/null)"; then
+    echo "::error::Failed to describe Cloud Run service '$svc' in $GCP_REGION/$GCP_PROJECT_ID." >&2
+    if [[ -n "$describe_err" ]]; then
+      printf '%s\n' "$describe_err" >&2
+    fi
     echo "  Override with API_SERVICE/UI_SERVICE/WORKER_SERVICE/BEAT_SERVICE/GCP_REGION env vars." >&2
     exit 1
   fi
@@ -878,9 +881,13 @@ fi
 
 # 5. Run migrations (optional).
 if [[ $RUN_MIGRATIONS -eq 1 ]]; then
-  if ! gcloud run jobs describe "$MIGRATE_JOB" \
-        --project="$GCP_PROJECT_ID" --region="$GCP_REGION" >/dev/null 2>&1; then
-    echo "::error::Migrate job '$MIGRATE_JOB' missing; re-run with --create-migrate-job first." >&2
+  if ! migrate_describe_err="$(gcloud run jobs describe "$MIGRATE_JOB" \
+        --project="$GCP_PROJECT_ID" --region="$GCP_REGION" 2>&1 >/dev/null)"; then
+    echo "::error::Failed to describe migrate job '$MIGRATE_JOB' in $GCP_REGION/$GCP_PROJECT_ID." >&2
+    if [[ -n "$migrate_describe_err" ]]; then
+      printf '%s\n' "$migrate_describe_err" >&2
+    fi
+    echo "  Re-run with --create-migrate-job if the job does not exist yet." >&2
     exit 1
   fi
   run gcloud run jobs update "$MIGRATE_JOB" \

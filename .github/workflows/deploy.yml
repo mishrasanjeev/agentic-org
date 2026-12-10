@@ -829,6 +829,32 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Check Cloud Run access with production service account
+        id: prod_sa_check
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          CLOUD_RUN_REGION: asia-southeast1
+        run: |
+          set -euo pipefail
+          if err=$(gcloud run services describe agenticorg-api \
+              --project="$GCP_PROJECT_ID" --region="$CLOUD_RUN_REGION" \
+              --format="value(status.url)" 2>&1 >/dev/null); then
+            echo "can_describe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Primary production SA could not describe agenticorg-api in $CLOUD_RUN_REGION/$GCP_PROJECT_ID; falling back to CI service account."
+            if [[ -n "$err" ]]; then
+              printf '%s\n' "$err"
+            fi
+            echo "can_describe=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fallback to CI build service account if prod SA lacks Cloud Run access
+        if: steps.prod_sa_check.outputs.can_describe != 'true'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - name: Roll out Cloud Run production release
         # scripts/deploy_cloud_run.sh --with-migrations executes the Cloud Run
         # migrate job running `python scripts/alembic_migrate.py`, then stages

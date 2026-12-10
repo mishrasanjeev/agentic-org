@@ -101,3 +101,25 @@ def test_container_hygiene_contracts() -> None:
 
     trivy = yaml.safe_load((ROOT / ".trivyignore.yaml").read_text(encoding="utf-8"))
     assert trivy.get("vulnerabilities") == []
+
+
+def test_deploy_production_surfaces_gcloud_errors_and_has_sa_fallback() -> None:
+    deploy_job = _workflow()["jobs"]["deploy-production"]
+    steps = deploy_job["steps"]
+
+    check_step = next(s for s in steps if s.get("id") == "prod_sa_check")
+    assert "${{" not in check_step["run"]
+    assert check_step["env"]["CLOUD_RUN_REGION"] == "asia-southeast1"
+    assert "gcloud run services describe agenticorg-api" in check_step["run"]
+
+    fallback_step = next(
+        s for s in steps if s.get("name") == "Fallback to CI build service account if prod SA lacks Cloud Run access"
+    )
+    assert fallback_step["if"] == "steps.prod_sa_check.outputs.can_describe != 'true'"
+    assert fallback_step["uses"] == "google-github-actions/auth@v3"
+    assert fallback_step["with"]["service_account"] == "${{ secrets.GCP_SERVICE_ACCOUNT }}"
+
+    script = (ROOT / "scripts/deploy_cloud_run.sh").read_text(encoding="utf-8")
+    assert 'describe_err="$(gcloud run services describe' in script
+    assert 'migrate_describe_err="$(gcloud run jobs describe' in script
+
