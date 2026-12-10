@@ -16,6 +16,8 @@ export default function CompanySwitcher() {
   const [loading, setLoading] = useState(true);
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
+  const [loaded, setLoaded] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -29,19 +31,7 @@ export default function CompanySwitcher() {
             ? res.data.items
             : [];
         setCompanies(list);
-
-        // Validate the stored selection against the tenant's real list. A
-        // stale id (deleted company, or another user's tenant on a shared
-        // browser) would otherwise scope every dashboard to an empty set.
-        const storedIsValid = current !== "" && list.some((c) => c.id === current);
-        if (!storedIsValid) {
-          if (list.length > 0) {
-            const first = list[0].id;
-            setSelectedCompanyId(first);
-          } else if (current) {
-            setSelectedCompanyId("");
-          }
-        }
+        setLoaded(true);
       } catch {
         // Silently fail — header should still render
       } finally {
@@ -51,13 +41,26 @@ export default function CompanySwitcher() {
     return () => {
       cancelled = true;
     };
-  }, [current]);
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    // Validate the stored selection against the tenant's real list. A
+    // stale id (deleted company, or another user's tenant on a shared
+    // browser) would otherwise scope every dashboard to an empty set.
+    const storedIsValid = current !== "" && companies.some((c) => c.id === current);
+    if (!storedIsValid) {
+      if (companies.length > 0) {
+        setSelectedCompanyId(companies[0].id);
+      } else if (current) {
+        setSelectedCompanyId("");
+      }
+    }
+  }, [loaded, companies, current]);
 
   const handleSelect = (id: string) => {
     setSelectedCompanyId(id);
     setDropdownOpen(false);
-    // Reload the page so all data refreshes for the new company context
-    window.location.reload();
   };
 
   const currentCompany = companies.find((c) => c.id === current);

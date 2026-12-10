@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import api, { extractApiError } from "@/lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 const DOMAINS = ["finance", "hr", "marketing", "ops", "backoffice"];
 
@@ -43,7 +44,7 @@ export default function SOPUpload() {
   const [error, setError] = useState("");
   const [parsedConfig, setParsedConfig] = useState<ParsedConfig | null>(null);
   const [editMode, setEditMode] = useState(false);
-  const selectedCompanyId = localStorage.getItem("company_id") || "";
+  const selectedCompanyId = useSelectedCompanyId();
 
   async function handleParse() {
     setError("");

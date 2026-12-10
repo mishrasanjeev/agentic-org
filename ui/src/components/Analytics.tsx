@@ -13,21 +13,15 @@ export function trackEvent(
   window.gtag("event", eventName, params);
 }
 
-/** Set user properties for GA4 (role, plan, tenant). Call after login. */
+/** Set non-PII user properties for GA4 (role, plan). Call after login. */
 export function identifyUser(props: {
-  user_id?: string;
   role?: string;
   plan?: string;
-  tenant_id?: string;
 }) {
   if (!GA_ID || !window.gtag) return;
-  if (props.user_id) {
-    window.gtag("config", GA_ID, { user_id: props.user_id });
-  }
   window.gtag("set", "user_properties", {
     role: props.role || "",
     plan: props.plan || "",
-    tenant_id: props.tenant_id || "",
   });
 }
 

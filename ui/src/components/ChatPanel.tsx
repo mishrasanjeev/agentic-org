@@ -3,6 +3,7 @@ import api, { extractApiError } from "../lib/api";
 import { extractReadableAgentOutput } from "@/lib/agent-output";
 import { AgenticOrgWS, type FeedMessage } from "@/lib/websocket";
 import { useAuth } from "../contexts/AuthContext";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 export interface Message {
   id: string;
@@ -78,7 +79,7 @@ export default function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const companyId = localStorage.getItem("company_id") || "";
+  const companyId = useSelectedCompanyId();
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {

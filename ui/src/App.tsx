@@ -17,19 +17,40 @@ import { ENTITY_SEGMENTS } from "@/lib/insights/entities";
 import LegacyRedirect from "@/components/LegacyRedirect";
 import { defaultLandingForRole } from "@/contexts/AuthContext";
 
-/* -- Lazy import with auto-reload on chunk failure -- */
-function lazyRetry(factory: () => Promise<{ default: React.ComponentType }>) {
-  return lazy(() =>
-    factory().catch(() => {
-      const reloaded = sessionStorage.getItem("chunk_reload");
-      if (!reloaded) {
-        sessionStorage.setItem("chunk_reload", "1");
-        window.location.reload();
+/* -- Lazy import with single auto-reload on stale chunk failure -- */
+export function loadWithChunkRetry<T>(factory: () => Promise<T>): Promise<T> {
+  return factory()
+    .then((mod) => {
+      try {
+        sessionStorage.removeItem("chunk_reload");
+      } catch {
+        // ignore storage restrictions
       }
-      sessionStorage.removeItem("chunk_reload");
-      return factory();
+      return mod;
     })
-  );
+    .catch((err) => {
+      let alreadyReloaded: boolean;
+      try {
+        alreadyReloaded = sessionStorage.getItem("chunk_reload") === "1";
+        if (!alreadyReloaded) {
+          sessionStorage.setItem("chunk_reload", "1");
+        } else {
+          sessionStorage.removeItem("chunk_reload");
+        }
+      } catch {
+        // Without sessionStorage we cannot guard against an infinite reload loop.
+        throw err;
+      }
+      if (!alreadyReloaded) {
+        window.location.reload();
+        return new Promise<T>(() => {});
+      }
+      throw err;
+    });
+}
+
+function lazyRetry(factory: () => Promise<{ default: React.ComponentType }>) {
+  return lazy(() => loadWithChunkRetry(factory));
 }
 
 /* -- Everything else lazy-loaded -- */

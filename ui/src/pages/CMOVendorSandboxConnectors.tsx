@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import api, { extractApiError } from "@/lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 type Category = "CRM" | "Ads" | "Analytics" | "Email";
 
@@ -157,6 +158,7 @@ export default function CMOVendorSandboxConnectors() {
   const navigate = useNavigate();
   const [forms, setForms] = useState<Record<Category, FormState>>(() => initialState());
   const [statusRows, setStatusRows] = useState<CategoryStatus[]>([]);
+  const companyId = useSelectedCompanyId();
   const [missingCategories, setMissingCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -172,7 +174,6 @@ export default function CMOVendorSandboxConnectors() {
     try {
       // Marketing operations reads company-scoped rows; without company_id the
       // connectors would be read/written tenant-global and never show up.
-      const companyId = localStorage.getItem("company_id") || "";
       const { data } = await api.get("/connectors/cmo-vendor-sandbox", {
         params: companyId ? { company_id: companyId } : {},
       });
@@ -187,7 +188,7 @@ export default function CMOVendorSandboxConnectors() {
 
   useEffect(() => {
     void fetchStatus();
-  }, []);
+  }, [companyId]);
 
   function updateProvider(category: Category, connectorName: string) {
     setForms((current) => ({
@@ -253,7 +254,6 @@ export default function CMOVendorSandboxConnectors() {
 
     setSaving(true);
     try {
-      const companyId = localStorage.getItem("company_id") || "";
       const { data } = await api.post("/connectors/cmo-vendor-sandbox", {
         connectors,
         ...(companyId ? { company_id: companyId } : {}),

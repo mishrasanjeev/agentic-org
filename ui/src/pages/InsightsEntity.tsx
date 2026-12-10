@@ -18,6 +18,7 @@ import { errorStatus, readErrorDetail } from "@/lib/insights/api";
 import { isIsoDate } from "@/lib/insights/dates";
 import { entitiesApi, entityPath, kindFromSegment, type EntityKind, type EntityPage } from "@/lib/insights/entities";
 import { MISSING } from "@/lib/insights/format";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 type State =
   | { kind: "loading" }
@@ -25,14 +26,6 @@ type State =
   | { kind: "missing" }
   | { kind: "forbidden" }
   | { kind: "error"; message: string | null };
-
-function readCompanyId(): string {
-  try {
-    return localStorage.getItem("company_id") || "";
-  } catch {
-    return "";
-  }
-}
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
@@ -56,6 +49,7 @@ export default function InsightsEntity() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const from = searchParams.get("from");
   const to = searchParams.get("to");
+  const companyId = useSelectedCompanyId();
 
   useEffect(() => {
     if (!kind) {
@@ -68,7 +62,7 @@ export default function InsightsEntity() {
       .get(kind, id, {
         from: isIsoDate(from) ? from : undefined,
         to: isIsoDate(to) ? to : undefined,
-        company_id: kind === "company" ? undefined : readCompanyId() || undefined,
+        company_id: kind === "company" ? undefined : companyId || undefined,
       })
       .then((page) => {
         if (live) setState({ kind: "ready", page });
@@ -83,7 +77,7 @@ export default function InsightsEntity() {
     return () => {
       live = false;
     };
-  }, [kind, id, from, to]);
+  }, [kind, id, from, to, companyId]);
 
   const kindLabel = kind ? t(`insightsEntity.kinds.${kind}`) : "";
   const title = state.kind === "ready" ? state.page.title : kindLabel;

@@ -12,8 +12,12 @@ function selectedCompanyId(): string {
 }
 
 export function setSelectedCompanyId(id: string): void {
-  if (id) localStorage.setItem("company_id", id);
-  else localStorage.removeItem("company_id");
+  try {
+    if (id) localStorage.setItem("company_id", id);
+    else localStorage.removeItem("company_id");
+  } catch {
+    // ignore — private browsing or storage disabled
+  }
   window.dispatchEvent(new Event(COMPANY_SCOPE_EVENT));
 }
 

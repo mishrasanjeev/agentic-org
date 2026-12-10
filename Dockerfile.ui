@@ -9,6 +9,7 @@ ARG CACHE_BUST=1
 COPY ui/ .
 # Copy backend source for llms.txt/sitemap generators (they parse agents + connectors)
 COPY pyproject.toml README.md ../
+COPY core/billing/limits.py ../core/billing/limits.py
 COPY core/billing/catalog.py ../core/billing/catalog.py
 COPY core/agents/ ../core/agents/
 COPY core/governance/model_gateway.py ../core/governance/model_gateway.py

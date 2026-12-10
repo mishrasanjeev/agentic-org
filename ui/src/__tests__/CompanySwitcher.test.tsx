@@ -231,7 +231,7 @@ describe("CompanySwitcher", () => {
     );
   });
 
-  it("selecting a company triggers page reload", async () => {
+  it("selecting a company updates reactively without reloading the page", async () => {
     mockGet.mockResolvedValue({ data: MULTI_COMPANIES });
     localStorage.setItem("company_id", "comp-001");
 
@@ -251,7 +251,9 @@ describe("CompanySwitcher", () => {
       fireEvent.click(acmeOption);
     });
 
-    expect(window.location.reload).toHaveBeenCalled();
+    expect(window.location.reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("button")).toHaveTextContent("Acme Corp");
+    expect(mockGet).toHaveBeenCalledTimes(1);
   });
 
   it("updates the header when another tab changes the selected company", async () => {

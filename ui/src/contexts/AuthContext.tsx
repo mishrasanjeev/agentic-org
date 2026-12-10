@@ -1,7 +1,8 @@
-import { createContext, useContext, useState, useCallback, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from "react";
 import { useLocation } from "react-router";
 import { INSIGHTS_ROLES } from "@/lib/insights/metrics";
 import { WORKBENCH_ROLES } from "@/lib/roles";
+import { setSelectedCompanyId } from "@/lib/companyScope";
 
 const API_BASE = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api/v1`
@@ -77,6 +78,8 @@ interface AuthContextType {
   loginWithToken: (token?: string) => Promise<AuthUser>;
   signup: (orgName: string, name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Explicitly re-fetch /auth/me without tearing down the mounted layout. */
+  refreshSession: () => Promise<AuthUser | null>;
   isAuthenticated: boolean;
   /** True until the initial /auth/me hydration completes. UI gates
    *  should defer rendering protected routes while this is true. */
@@ -141,18 +144,17 @@ function _clearPerSessionSelections() {
   // The selected company is tenant-scoped state; it must not survive a
   // logout, otherwise the next user on this browser inherits a company id
   // from another tenant and every scoped fetch returns an empty set.
-  try {
-    localStorage.removeItem("company_id");
-  } catch {
-    // ignore
-  }
+  setSelectedCompanyId("");
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isHydrating, setIsHydrating] = useState(true);
+  const [isHydrating, setIsHydrating] = useState(() =>
+    shouldHydrateSessionForPath(location.pathname),
+  );
+  const hasHydratedSessionRef = useRef(false);
 
   const _hydrateFromCookie = useCallback(async () => {
     try {
@@ -163,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ...data,
           onboardingComplete: data.onboarding_complete ?? false,
         };
+        hasHydratedSessionRef.current = true;
         setUser(sessionUser);
         setIsAuthenticated(true);
         return sessionUser;
@@ -170,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // best effort — fall through to logged-out state
     }
+    hasHydratedSessionRef.current = false;
     setUser(null);
     setIsAuthenticated(false);
     return null;
@@ -181,8 +185,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsHydrating(false);
       return;
     }
+    // Once a session is hydrated (on first protected load or via login/signup/SSO),
+    // keep the mounted dashboard shell intact across in-dashboard route changes.
+    if (hasHydratedSessionRef.current) {
+      setIsHydrating(false);
+      return;
+    }
+    let cancelled = false;
     setIsHydrating(true);
-    void _hydrateFromCookie().finally(() => setIsHydrating(false));
+    void _hydrateFromCookie().finally(() => {
+      if (!cancelled) setIsHydrating(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [_hydrateFromCookie, location.pathname]);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -204,17 +220,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // user shape, which has drifted across endpoints in the past.
     const sessionUser = await _hydrateFromCookie();
     if (!sessionUser) throw new Error("Login succeeded but the session could not be verified");
-    const loginUser = data.user;
-    if (loginUser) {
-      import("@/components/Analytics").then(m => {
-        m.trackEvent("login", { method: "email" });
-        m.identifyUser({
-          user_id: loginUser.email,
-          role: loginUser.role,
-          tenant_id: loginUser.tenant_id,
-        });
-      }).catch(() => {});
-    }
+    import("@/components/Analytics").then(m => {
+      m.trackEvent("login", { method: "email" });
+      m.identifyUser({ role: sessionUser.role });
+    }).catch(() => {});
     return sessionUser;
   }, [_hydrateFromCookie]);
 
@@ -295,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!res.ok) {
       throw new Error("The server could not revoke this session. Please try again.");
     }
+    hasHydratedSessionRef.current = false;
     setUser(null);
     setIsAuthenticated(false);
     _purgeLegacyTokenStorage();
@@ -312,6 +322,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loginWithToken,
         signup,
         logout,
+        refreshSession: _hydrateFromCookie,
         isAuthenticated,
         isHydrating,
       }}

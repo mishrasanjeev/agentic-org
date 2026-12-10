@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import api from "../lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 interface QueryResponse {
   answer: string;
@@ -111,7 +112,7 @@ export default function NLQueryBar({ onOpenChat }: { onOpenChat?: () => void }) 
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const companyId = localStorage.getItem("company_id") || "";
+  const companyId = useSelectedCompanyId();
 
   const submitQuery = useCallback(
     async (text: string) => {

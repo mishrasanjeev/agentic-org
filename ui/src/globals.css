@@ -84,7 +84,10 @@
 @layer base {
   :root {
     --background: 0 0% 100%; --foreground: 222 84% 5%;
+    --card: 0 0% 100%; --card-foreground: 222 84% 5%;
+    --popover: 0 0% 100%; --popover-foreground: 222 84% 5%;
     --primary: 222 47% 11%; --primary-foreground: 210 40% 98%;
+    --secondary: 210 40% 96%; --secondary-foreground: 222 47% 11%;
     /* muted-foreground: tinted toward the brand slate/blue hue (chroma
        up from 16% → 18%, lightness 47% → 42% for AA body-text contrast).
        Per impeccable/color-and-contrast: pure gray is dead, tint
@@ -92,7 +95,8 @@
     --muted: 210 40% 96%; --muted-foreground: 215 18% 42%;
     --accent: 210 40% 96%; --accent-foreground: 222 47% 11%;
     --destructive: 0 84% 60%; --destructive-foreground: 210 40% 98%;
-    --border: 214 32% 91%; --radius: 0.5rem;
+    --border: 214 32% 91%; --input: 214 32% 85%; --ring: 222 47% 11%;
+    --radius: 0.5rem;
     /* Insights chart palette: eight categorical hues (blue, teal, violet,
        magenta, sky, brown, indigo, slate). Green, amber and red are kept
        out so they only ever mean state. */
@@ -105,9 +109,14 @@
   }
   .dark {
     --background: 222 84% 5%; --foreground: 210 40% 98%;
+    --card: 222 47% 9%; --card-foreground: 210 40% 98%;
+    --popover: 222 47% 11%; --popover-foreground: 210 40% 98%;
     --primary: 210 40% 98%; --primary-foreground: 222 47% 11%;
+    --secondary: 217 33% 17%; --secondary-foreground: 210 40% 98%;
     --muted: 217 33% 17%; --muted-foreground: 215 20% 65%;
-    --border: 217 33% 17%;
+    --accent: 217 33% 17%; --accent-foreground: 210 40% 98%;
+    --destructive: 0 72% 45%; --destructive-foreground: 210 40% 98%;
+    --border: 217 33% 17%; --input: 217 33% 24%; --ring: 213 94% 68%;
     --chart-1: 213 94% 68%; --chart-2: 172 66% 50%;
     --chart-3: 258 90% 76%; --chart-4: 329 86% 70%;
     --chart-5: 199 89% 60%; --chart-6: 27 55% 62%;
