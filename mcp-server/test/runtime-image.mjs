@@ -41,7 +41,7 @@ const fixedLibraries = new Map([
 ]);
 for (const [name, version] of fixedLibraries) assert.equal(packages.get(name), version, `Unreviewed ${name} version`);
 assert.equal(process.platform, "linux");
-assert.equal(process.version, "v26.14.0");
+assert.equal(process.version, "v26.15.0");
 assert.equal(process.getuid(), 1000);
 assert.equal(process.getgid(), 1000);
 assert.equal(process.execPath, "/nodejs/bin/node");
