@@ -84,12 +84,43 @@ class DSCAdapter:
         self._chain = None
         self._loaded = False
 
+    def _validated_cert_path(self) -> Path:
+        raw_path = str(self.dsc_path or "").strip()
+        if not raw_path or "\x00" in raw_path:
+            raise ValueError("Invalid DSC certificate path")
+        candidate = Path(raw_path)
+        if ".." in candidate.parts:
+            raise ValueError("DSC certificate path must not contain traversal segments")
+        if candidate.suffix.lower() not in {".pfx", ".p12"}:
+            raise ValueError("DSC certificate path must reference a .pfx or .p12 file")
+
+        import os
+
+        from core.config import is_strict_runtime_env, settings
+
+        allowed_dir_raw = os.getenv("AGENTICORG_DSC_CERT_DIR", "").strip()
+        if allowed_dir_raw or is_strict_runtime_env(settings.env):
+            if not allowed_dir_raw:
+                raise ValueError(
+                    "DSC certificate loading requires AGENTICORG_DSC_CERT_DIR in strict runtimes"
+                )
+            base_dir = Path(allowed_dir_raw).resolve(strict=False)
+            resolved = (
+                (base_dir / candidate).resolve(strict=False)
+                if not candidate.is_absolute()
+                else candidate.resolve(strict=False)
+            )
+            if not resolved.is_relative_to(base_dir):
+                raise ValueError("DSC certificate path must reside within AGENTICORG_DSC_CERT_DIR")
+            return resolved
+        return candidate
+
     def _load_pfx(self) -> None:
         """Load the PFX/P12 certificate file."""
         if self._loaded:
             return
 
-        path = Path(self.dsc_path)
+        path = self._validated_cert_path()
         if not path.exists():
             raise FileNotFoundError(f"DSC certificate not found: {self.dsc_path}")
 
@@ -111,7 +142,7 @@ class DSCAdapter:
             raise ValueError("DSC file does not contain a certificate")
 
         self._loaded = True
-        logger.info("dsc_loaded", path=self.dsc_path)
+        logger.info("dsc_loaded", filename=path.name)
 
     async def get_headers(self) -> dict[str, str]:
         """Return headers indicating DSC signing is available."""

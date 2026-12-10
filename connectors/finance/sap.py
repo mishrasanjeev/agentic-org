@@ -57,7 +57,7 @@ class SapConnector(BaseConnector):
                 f"https://{safe_subdomain}.authentication.{region}.hana.ondemand.com"
             )
 
-        async with httpx.AsyncClient(base_url=token_origin) as client:
+        async with httpx.AsyncClient(base_url=token_origin, timeout=self.timeout_ms / 1000) as client:
             resp = await client.post(
                 "/oauth/token",
                 data={
@@ -100,10 +100,11 @@ class SapConnector(BaseConnector):
                 "/API_BUSINESS_PARTNER/A_BusinessPartner",
                 params={"$top": "1"},
             )
-            return {"status": "healthy", "sample": data}
+            records_checked = len(data) if isinstance(data, list) else (1 if data else 0)
+            return {"status": "healthy", "records_checked": records_checked}
         # enterprise-gate: broad-except-ok reason=connector-health-boundary-reports-unhealthy
         except Exception as e:
-            return {"status": "unhealthy", "error": str(e)}
+            return {"status": "unhealthy", "error": self._sanitize_health_error(e)}
 
     # ── Journal Entry ──────────────────────────────────────────────────
 

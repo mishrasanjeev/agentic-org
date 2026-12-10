@@ -9,6 +9,7 @@ the adapter silently registers zero tools (no crash on startup).
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -49,6 +50,10 @@ class ComposioConnectorAdapter(BaseConnector):
 
     def __init__(self, config: dict[str, Any] | None = None):
         self._composio_toolset: Any | None = None
+        cfg = config or {}
+        self._entity_id: str | None = (
+            str(cfg.get("entity_id") or cfg.get("tenant_id") or "").strip() or None
+        )
         # BaseConnector.__init__ calls _register_tools()
         super().__init__(config)
 
@@ -123,9 +128,15 @@ class ComposioConnectorAdapter(BaseConnector):
 
         async def _handler(**params: Any) -> dict[str, Any]:
             try:
-                result = self._composio_toolset.execute_action(
-                    action=action_name,
-                    params=params,
+                call_kwargs: dict[str, Any] = {
+                    "action": action_name,
+                    "params": params,
+                }
+                if self._entity_id:
+                    call_kwargs["entity_id"] = self._entity_id
+                result = await asyncio.to_thread(
+                    self._composio_toolset.execute_action,
+                    **call_kwargs,
                 )
                 return {"success": True, "data": result}
             # enterprise-gate: broad-except-ok reason=composio-action-failure-returns-explicit-error
