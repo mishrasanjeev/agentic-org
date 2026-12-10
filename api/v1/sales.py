@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from api.deps import get_current_tenant
+from api.deps import get_current_tenant, require_tenant_admin
 from api.route_metadata import route_meta
 from auth.run_grants import NO_CALLER, CallerGrant, caller_grant_from_request
 from core.agents.registry import AgentRegistry
@@ -100,7 +100,7 @@ def _lead_to_dict(lead: LeadPipeline) -> dict:
 
 # ── POST /sales/pipeline/leads — Create a new lead ──
 
-@router.post("/sales/pipeline/leads", status_code=201)
+@router.post("/sales/pipeline/leads", status_code=201, dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -196,7 +196,7 @@ async def get_due_followups(tenant_id: str = Depends(get_current_tenant)):
     return [_lead_to_dict(lead) for lead in leads]
 
 
-@router.post("/sales/pipeline/process-lead")
+@router.post("/sales/pipeline/process-lead", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -288,7 +288,7 @@ async def get_lead(lead_id: UUID, tenant_id: str = Depends(get_current_tenant)):
 
 # ── PATCH /sales/pipeline/{id} ──
 
-@router.patch("/sales/pipeline/{lead_id}")
+@router.patch("/sales/pipeline/{lead_id}", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -613,6 +613,7 @@ async def import_leads_csv(
     request: Request,
     auto_process: bool = True,
     tenant_id: str = Depends(get_current_tenant),
+    _admin: object = require_tenant_admin,
 ):
     """Import leads from CSV. Expected columns: name, email, company, role, phone (optional).
 
@@ -759,7 +760,7 @@ FOLLOWUP_SCHEDULE = {
 }
 
 
-@router.post("/sales/run-followups")
+@router.post("/sales/run-followups", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -890,6 +891,7 @@ async def seed_target_prospects(
     request: Request,
     auto_process: bool = False,
     tenant_id: str = Depends(get_current_tenant),
+    _admin: object = require_tenant_admin,
 ):
     """Seed pre-built prospects into pipeline (demo/dev environments only).
     Set auto_process=true to immediately trigger sales agent on each.
@@ -957,7 +959,7 @@ async def seed_target_prospects(
 DEFAULT_TENANT = "00000000-0000-0000-0000-000000000001"
 
 
-@router.post("/sales/process-inbox")
+@router.post("/sales/process-inbox", dependencies=[require_tenant_admin])
 @route_meta(
     auth_required=True,
     tenant_required=True,

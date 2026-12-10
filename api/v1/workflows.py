@@ -406,6 +406,19 @@ async def workflow_builder_status(tenant_id: str = Depends(get_current_tenant)) 
     return {"enabled": workflow_graph.enabled()}
 
 
+def _require_workflow_domain_access(
+    domain: str | None,
+    user_domains: object,
+    *,
+    detail: str = "Workflow not found",
+) -> None:
+    """Fail closed (404) when a domain-scoped caller accesses a workflow outside their domains."""
+    if not isinstance(user_domains, list):
+        return
+    if domain not in user_domains:
+        raise HTTPException(404, detail)
+
+
 @router.get("/workflows/{wf_id}/graph")
 @route_meta(
     auth_required=True,
@@ -415,7 +428,11 @@ async def workflow_builder_status(tenant_id: str = Depends(get_current_tenant)) 
     idempotency="read-only",
     audit_event="workflows.graph.read",
 )
-async def workflow_graph_view(wf_id: UUID, tenant_id: str = Depends(get_current_tenant)) -> dict[str, Any]:
+async def workflow_graph_view(
+    wf_id: UUID,
+    tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
+) -> dict[str, Any]:
     """A stored workflow as the graph the console draws, with any problems its definition has."""
     tid = _uuid.UUID(tenant_id)
     async with get_tenant_session(tid) as session:
@@ -426,6 +443,7 @@ async def workflow_graph_view(wf_id: UUID, tenant_id: str = Depends(get_current_
         ).scalar_one_or_none()
         if row is None:
             raise HTTPException(404, "Workflow not found")
+        _require_workflow_domain_access(getattr(row, "domain", None), user_domains)
         definition = dict(row.definition or {})
     return {
         "workflow_id": str(wf_id),
@@ -523,6 +541,7 @@ async def list_workflows(
 async def get_workflow(
     wf_id: UUID,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     tid = _uuid.UUID(tenant_id)
     async with get_tenant_session(tid) as session:
@@ -532,6 +551,7 @@ async def get_workflow(
         wf = result.scalar_one_or_none()
     if not wf:
         raise HTTPException(404, "Workflow not found")
+    _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
     return _wf_to_dict(wf)
 
 
@@ -549,6 +569,7 @@ async def list_workflow_runs(
     page: int = 1,
     per_page: int = 5,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     """List recent runs for a workflow definition."""
 
@@ -557,16 +578,17 @@ async def list_workflow_runs(
     per_page = min(max(per_page, 1), 50)
     tid = _uuid.UUID(tenant_id)
     async with get_tenant_session(tid) as session:
-        workflow_exists = (
+        wf_row = (
             await session.execute(
-                select(WorkflowDefinition.id).where(
+                select(WorkflowDefinition.id, WorkflowDefinition.domain).where(
                     WorkflowDefinition.id == wf_id,
                     WorkflowDefinition.tenant_id == tid,
                 )
             )
-        ).scalar_one_or_none()
-        if workflow_exists is None:
+        ).first()
+        if wf_row is None:
             raise HTTPException(404, "Workflow not found")
+        _require_workflow_domain_access(wf_row[1], user_domains)
 
         filters = (
             WorkflowRun.workflow_def_id == wf_id,
@@ -673,6 +695,7 @@ async def create_workflow(
 async def delete_workflow(
     wf_id: UUID,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
     _admin_check=require_tenant_admin,
 ):
     """Soft-delete a workflow by setting is_active=False."""
@@ -687,6 +710,7 @@ async def delete_workflow(
         wf = result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow not found")
+        _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
         wf.is_active = False
         await session.commit()
     return {"status": "deleted", "workflow_id": str(wf_id)}
@@ -919,6 +943,7 @@ async def run_workflow(
     request: Request,
     body: WorkflowRunTrigger | None = None,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     if body is None:
         body = WorkflowRunTrigger()
@@ -934,6 +959,9 @@ async def run_workflow(
         wf = wf_result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow definition not found")
+        _require_workflow_domain_access(
+            getattr(wf, "domain", None), user_domains, detail="Workflow definition not found"
+        )
         if not wf.is_active:
             raise HTTPException(409, "Workflow definition is inactive")
         override = await check_operator_override(tenant_id, workflow_id=str(wf_id))
@@ -1042,6 +1070,7 @@ async def run_workflow(
 async def get_workflow_run(
     run_id: UUID,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     tid = _uuid.UUID(tenant_id)
     async with get_tenant_session(tid) as session:
@@ -1051,9 +1080,18 @@ async def get_workflow_run(
             .where(WorkflowRun.id == run_id, WorkflowRun.tenant_id == tid)
         )
         run = result.scalar_one_or_none()
-
-    if not run:
-        raise HTTPException(404, "Workflow run not found")
+        if not run:
+            raise HTTPException(404, "Workflow run not found")
+        if isinstance(user_domains, list):
+            wf_domain = (
+                await session.execute(
+                    select(WorkflowDefinition.domain).where(
+                        WorkflowDefinition.id == run.workflow_def_id,
+                        WorkflowDefinition.tenant_id == tid,
+                    )
+                )
+            ).scalar_one_or_none()
+            _require_workflow_domain_access(wf_domain, user_domains, detail="Workflow run not found")
 
     d = _run_to_dict(run, include_steps=True)
 
@@ -1086,6 +1124,7 @@ async def get_workflow_run(
 async def get_replan_history(
     run_id: UUID,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     """Return the list of re-planning events for a workflow run."""
     tid = _uuid.UUID(tenant_id)
@@ -1094,9 +1133,18 @@ async def get_replan_history(
             select(WorkflowRun).where(WorkflowRun.id == run_id, WorkflowRun.tenant_id == tid)
         )
         run = result.scalar_one_or_none()
-
-    if not run:
-        raise HTTPException(404, "Workflow run not found")
+        if not run:
+            raise HTTPException(404, "Workflow run not found")
+        if isinstance(user_domains, list):
+            wf_domain = (
+                await session.execute(
+                    select(WorkflowDefinition.domain).where(
+                        WorkflowDefinition.id == run.workflow_def_id,
+                        WorkflowDefinition.tenant_id == tid,
+                    )
+                )
+            ).scalar_one_or_none()
+            _require_workflow_domain_access(wf_domain, user_domains, detail="Workflow run not found")
 
     context = run.context or {}
     return {
@@ -1128,6 +1176,7 @@ async def get_replan_history(
 async def cancel_workflow_run(
     run_id: UUID,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
 ):
     """Cancel a running workflow run.
 
@@ -1148,6 +1197,16 @@ async def cancel_workflow_run(
         run = result.scalar_one_or_none()
         if not run:
             raise HTTPException(404, "Workflow run not found")
+        if isinstance(user_domains, list):
+            wf_domain = (
+                await session.execute(
+                    select(WorkflowDefinition.domain).where(
+                        WorkflowDefinition.id == run.workflow_def_id,
+                        WorkflowDefinition.tenant_id == tid,
+                    )
+                )
+            ).scalar_one_or_none()
+            _require_workflow_domain_access(wf_domain, user_domains, detail="Workflow run not found")
 
         terminal_states = {"completed", "failed", "cancelled"}
         if run.status in terminal_states:
@@ -1160,6 +1219,7 @@ async def cancel_workflow_run(
         # start time.
         engine_run_id = (run.context or {}).get("_engine_run_id")
         if engine_run_id:
+            state_store = None
             try:
                 from workflows.engine import WorkflowEngine  # noqa: PLC0415
                 from workflows.state_store import WorkflowStateStore  # noqa: PLC0415
@@ -1176,6 +1236,12 @@ async def cancel_workflow_run(
                     engine_run_id=engine_run_id,
                     error=str(exc),
                 )
+            finally:
+                if state_store is not None:
+                    try:
+                        await state_store.close()
+                    except (OSError, RuntimeError):
+                        _log.debug("workflow_state_store_close_failed", run_id=str(run_id))
 
         # 2. Persist the new status on the DB row. Even if the engine
         # call failed, this is the authoritative status the UI reads,
@@ -1231,6 +1297,7 @@ async def update_replan_config(
     wf_id: UUID,
     body: ReplanConfigUpdate,
     tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
     _admin_check=require_tenant_admin,
 ):
     """Toggle the replan_on_failure setting for a workflow definition."""
@@ -1242,6 +1309,7 @@ async def update_replan_config(
         wf = result.scalar_one_or_none()
         if not wf:
             raise HTTPException(404, "Workflow not found")
+        _require_workflow_domain_access(getattr(wf, "domain", None), user_domains)
 
         definition = dict(wf.definition) if wf.definition else {}
         definition["replan_on_failure"] = body.replan_on_failure

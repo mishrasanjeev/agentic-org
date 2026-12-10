@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
-from api.deps import get_current_tenant, get_user_domains
+from api.deps import get_current_tenant, get_user_domains, require_scope
 from api.route_metadata import route_meta
 from core import spend
 from core.config import settings
@@ -630,7 +630,12 @@ def _canonical_doc_id(value: object) -> str:
         return str(value)
 
 
-@router.post("/knowledge/upload", response_model=DocumentOut, status_code=201)
+@router.post(
+    "/knowledge/upload",
+    response_model=DocumentOut,
+    status_code=201,
+    dependencies=[require_scope("approvals:write")],
+)
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -1166,7 +1171,11 @@ async def list_documents(
     return DocumentListResponse(items=items, total=total)
 
 
-@router.delete("/knowledge/documents/{doc_id}", status_code=200)
+@router.delete(
+    "/knowledge/documents/{doc_id}",
+    status_code=200,
+    dependencies=[require_scope("approvals:write")],
+)
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -1713,7 +1722,11 @@ async def knowledge_grounding(
     return GroundingResponse(**rag_metrics.grounding(body.answer, body.chunks))
 
 
-@router.post("/knowledge/reindex", response_model=ReindexResponse)
+@router.post(
+    "/knowledge/reindex",
+    response_model=ReindexResponse,
+    dependencies=[require_scope("approvals:write")],
+)
 @route_meta(
     auth_required=True,
     tenant_required=True,

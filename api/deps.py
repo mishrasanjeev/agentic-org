@@ -58,6 +58,26 @@ def require_scope(scope: str):
 require_tenant_admin = require_scope("agenticorg:admin")
 
 
+def require_roles(*allowed_roles: str):
+    """Dependency admitting admin scope or a session whose role is in ``allowed_roles``."""
+    allowed = frozenset(allowed_roles)
+
+    def checker(request: Request) -> None:
+        scopes = getattr(request.state, "scopes", None) or []
+        if has_admin_scope(scopes):
+            return
+        claims = getattr(request.state, "claims", None) or {}
+        role = str(claims.get("role") or "")
+        if role in allowed:
+            return
+        raise HTTPException(
+            403,
+            f"Insufficient role; requires one of: {', '.join(sorted(allowed))}",
+        )
+
+    return Depends(checker)
+
+
 async def get_active_human_admin(request: Request) -> ActiveHumanAdmin:
     """Require an active same-tenant DB admin authenticated with a human session.
 

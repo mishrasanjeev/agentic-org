@@ -97,6 +97,12 @@ def test_corrupt_pdf_replacement_returns_415_before_any_lookup_or_mutation(monke
     monkeypatch.setattr(knowledge, "_db_find_existing_by_filename", no_database_access)
     monkeypatch.setattr(knowledge, "_db_store_doc", no_database_access)
     app = FastAPI()
+
+    @app.middleware("http")
+    async def _attach_writer_scopes(request, call_next):
+        request.state.scopes = ["approvals:write"]
+        return await call_next(request)
+
     app.include_router(knowledge.router, prefix="/api/v1")
     app.dependency_overrides[get_current_tenant] = lambda: str(UUID(int=101))
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -119,6 +125,12 @@ def test_valid_zip_with_invalid_office_contents_is_a_controlled_refusal(suffix) 
 
 def _domain_client():
     app = FastAPI()
+
+    @app.middleware("http")
+    async def _attach_writer_scopes(request, call_next):
+        request.state.scopes = ["approvals:write"]
+        return await call_next(request)
+
     app.include_router(knowledge.router, prefix="/api/v1")
     app.dependency_overrides[get_current_tenant] = lambda: str(UUID(int=101))
     app.dependency_overrides[get_user_domains] = lambda: ["hr"]

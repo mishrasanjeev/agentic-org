@@ -45,7 +45,7 @@ async def list_sops():
 
 
 # ── POST /sop/upload — Upload a document and parse it ──────────────────────
-@router.post("/sop/upload")
+@router.post("/sop/upload", dependencies=[require_scope("agents:write")])
 @route_meta(
     auth_required=True,
     tenant_required=True,
@@ -110,7 +110,7 @@ async def upload_and_parse_sop(
 
 
 # ── POST /sop/parse-text — Parse plain text SOP ────────────────────────────
-@router.post("/sop/parse-text")
+@router.post("/sop/parse-text", dependencies=[require_scope("agents:write")])
 @route_meta(
     auth_required=True,
     tenant_required=True,

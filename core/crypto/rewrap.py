@@ -96,6 +96,22 @@ def _active_kid() -> str:
     return keyring[0][0]
 
 
+def _known_kids() -> tuple[str, ...]:
+    """Return the non-secret key IDs present in the configured keyring plus 'legacy'."""
+    return tuple(dict.fromkeys([*(kid for kid, _ in _load_keyring()), "legacy"]))
+
+
+def _audit_kid_label(raw_kids: list[str] | str | None, known_kids: tuple[str, ...]) -> str:
+    """Map stamped key IDs strictly onto configured keyring IDs for audit output.
+
+    Prevents any byte sliced from an encrypted column or secret-named JSON key
+    from flowing directly into stdout logs.
+    """
+    candidates = [raw_kids] if isinstance(raw_kids, str) else list(raw_kids or [])
+    matched = [known for known in known_kids if known in candidates]
+    return ",".join(sorted(matched)) if matched else "unknown"
+
+
 def _stamp_kid(ciphertext: str | None) -> str | None:
     """Return the key id stamped in the ciphertext, or 'legacy' if unstamped.
 
@@ -191,6 +207,19 @@ _JSONB_ENCRYPTED_COLUMNS = frozenset(
         "speech_recordings.summary_encrypted",
         "speech_live_sessions.turns_encrypted",
         "personalisation_profiles.attributes",
+        "case_push_endpoints.signing_keys_encrypted",
+        "commerce_order_webhook_subscriptions.signing_keys_encrypted",
+    }
+)
+
+# Structured JSONB columns that carry encrypted strings nested inside clear-text
+# containers; rewrap must update only the ciphertext entries and preserve all
+# surrounding metadata fields.
+_NESTED_JSONB_COLUMNS = frozenset(
+    {
+        "sso_configs.config",
+        "governed_cases.excerpts_encrypted",
+        "commerce_c6z_merchant_configs.public_publishing",
     }
 )
 
@@ -230,6 +259,101 @@ def _wrap_ciphertext_for_column(label: str, ct: str) -> Any:
     return ct
 
 
+def _nested_pending_kids(
+    label: str,
+    raw: Any,
+    *,
+    only_kid: str | None,
+    active_kid: str,
+) -> list[str]:
+    """Return every pending vault key id inside a structured JSONB column value."""
+    from core.crypto.verify_all import iter_encrypted_values
+
+    kids: list[str] = []
+    for item in iter_encrypted_values(label, raw):
+        if not isinstance(item, str):
+            continue
+        kid = _stamp_kid(item)
+        if kid is None or kid == active_kid:
+            continue
+        if only_kid is not None and kid != only_kid:
+            continue
+        kids.append(kid)
+    return kids
+
+
+def _rewrap_nested_jsonb(
+    label: str,
+    raw: Any,
+    *,
+    only_kid: str | None,
+    active_kid: str,
+    row_id: Any,
+) -> tuple[Any, list[str]]:
+    """Re-encrypt pending vault ciphertexts inside structured JSONB, preserving siblings."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise _RewrapRowError(f"Malformed JSON in {label} row {row_id}: {exc}") from exc
+
+    old_kids: list[str] = []
+
+    def _rotate(ct: Any) -> Any:
+        if not isinstance(ct, str) or not ct.strip():
+            return ct
+        kid = _stamp_kid(ct)
+        if kid is None or kid == active_kid:
+            return ct
+        if only_kid is not None and kid != only_kid:
+            return ct
+        try:
+            plaintext = decrypt_credential(ct)
+        # enterprise-gate: broad-except-ok reason=rewrap-decrypt-failure-rolls-back-scoped-batch
+        except Exception as exc:
+            raise _RewrapRowError(
+                f"decrypt failed on {label} row {row_id} (stamp={kid!r}): {type(exc).__name__}: {exc}"
+            ) from exc
+        old_kids.append(kid)
+        return encrypt_credential(plaintext)
+
+    if label == "sso_configs.config" and isinstance(raw, dict):
+        updated = dict(raw)
+        if "client_secret_enc" in updated:
+            updated["client_secret_enc"] = _rotate(updated.get("client_secret_enc"))
+        return updated, old_kids
+
+    if label == "governed_cases.excerpts_encrypted" and isinstance(raw, list):
+        updated_list = []
+        for entry in raw:
+            if isinstance(entry, dict) and "text_encrypted" in entry:
+                item = dict(entry)
+                item["text_encrypted"] = _rotate(item.get("text_encrypted"))
+                updated_list.append(item)
+            else:
+                updated_list.append(entry)
+        return updated_list, old_kids
+
+    if label == "commerce_c6z_merchant_configs.public_publishing" and isinstance(raw, dict):
+        updated_pub = dict(raw)
+        ucp = updated_pub.get("ucp")
+        if isinstance(ucp, dict) and isinstance(ucp.get("signing_keys"), list):
+            updated_ucp = dict(ucp)
+            rotated_keys = []
+            for key_rec in ucp["signing_keys"]:
+                if isinstance(key_rec, dict) and "private_key_ciphertext" in key_rec:
+                    rec = dict(key_rec)
+                    rec["private_key_ciphertext"] = _rotate(rec.get("private_key_ciphertext"))
+                    rotated_keys.append(rec)
+                else:
+                    rotated_keys.append(key_rec)
+            updated_ucp["signing_keys"] = rotated_keys
+            updated_pub["ucp"] = updated_ucp
+        return updated_pub, old_kids
+
+    return raw, old_kids
+
+
 # ──────────────────────────────────────────────────────────────────────
 # DB helpers
 # ──────────────────────────────────────────────────────────────────────
@@ -262,6 +386,7 @@ async def _fetch_rows(
     scope: TenantCompanyScope | None = None,
     exact_company_scope: bool = False,
     after_id: Any | None = None,
+    for_update: bool = False,
 ) -> tuple[list[tuple[Any, Any]], Any | None, bool]:
     """Return one bounded keyset page and its pending rows.
 
@@ -277,15 +402,20 @@ async def _fetch_rows(
         cursor_sql = " AND id > CAST(:after_id AS UUID)"
         params["after_id"] = str(after_id)
     params["limit"] = limit
+    lock_sql = " FOR UPDATE" if for_update else ""
     q = (
         f"SELECT id, {column} FROM {table} "  # nosec B608 — table/column from _SCANNERS module-level constants
         f"WHERE {column} IS NOT NULL{scope_sql}{cursor_sql} "
-        "ORDER BY id LIMIT CAST(:limit AS INTEGER)"
+        f"ORDER BY id LIMIT CAST(:limit AS INTEGER){lock_sql}"
     )
     result = await session.execute(text(q), params)
     raw_rows = result.all()
     out: list[tuple[Any, Any]] = []
     for row in raw_rows:
+        if label in _NESTED_JSONB_COLUMNS:
+            if _nested_pending_kids(label, row[1], only_kid=only_kid, active_kid=active_kid):
+                out.append((row[0], row[1]))
+            continue
         ct = _extract_ciphertext(label, row[1])
         kid = _stamp_kid(ct)
         if kid is None:
@@ -351,7 +481,7 @@ async def _update_row(
     scope_sql, scope_params = _scope_sql(scope, exact_company_scope=exact_company_scope)
     if label in _BYTEA_ENCRYPTED_COLUMNS and not isinstance(new_value, bytes):
         raise _RewrapRowError("Encrypted audio UPDATE requires bytes")
-    if label in _JSONB_ENCRYPTED_COLUMNS:
+    if label in _JSONB_ENCRYPTED_COLUMNS or label in _NESTED_JSONB_COLUMNS:
         params = {"v": json.dumps(new_value), "id": str(row_id), **scope_params}
         result = await session.execute(
             text(
@@ -395,6 +525,7 @@ async def run(
 ) -> int:
     """Main rewrap loop. Returns process exit code."""
     active_kid = _active_kid()
+    known_kids = _known_kids()
     print(f"active key id: {active_kid}")
     columns = [(label, dotted) for label, dotted in _SCANNERS if only_column is None or label == only_column]
     if only_column is not None and not columns:
@@ -469,33 +600,46 @@ async def run(
                             scope=scope,
                             exact_company_scope=exact_company_scope,
                             after_id=after_id,
+                            for_update=True,
                         )
                         if rows:
                             touched_columns.add(label)
                         for row_id, raw in rows:
-                            ct = _extract_ciphertext(label, raw)
-                            if ct is None:
-                                continue
-                            old_kid = _stamp_kid(ct)
-                            try:
-                                plaintext = decrypt_credential(ct)
-                            # enterprise-gate: broad-except-ok reason=rewrap-decrypt-failure-rolls-back-scoped-batch
-                            except Exception as exc:
-                                logger.exception(
-                                    "rewrap_decrypt_failed",
-                                    column=label,
-                                    row_id=str(row_id),
-                                    old_kid=old_kid,
-                                    tenant_id=str(scope.tenant_id),
-                                    company_id=(str(scope.company_id) if scope.company_id is not None else None),
+                            if label in _NESTED_JSONB_COLUMNS:
+                                new_value, old_kids = _rewrap_nested_jsonb(
+                                    label,
+                                    raw,
+                                    only_kid=only_kid,
+                                    active_kid=active_kid,
+                                    row_id=row_id,
                                 )
-                                raise _RewrapRowError(
-                                    f"decrypt failed on {label} row {row_id} "
-                                    f"(stamp={old_kid!r}): "
-                                    f"{type(exc).__name__}: {exc}"
-                                ) from exc
-                            new_ct = encrypt_credential(plaintext)
-                            new_value = _wrap_ciphertext_for_column(label, new_ct)
+                                if not old_kids:
+                                    continue
+                                audit_old_kid = _audit_kid_label(old_kids, known_kids)
+                            else:
+                                ct = _extract_ciphertext(label, raw)
+                                if ct is None:
+                                    continue
+                                audit_old_kid = _audit_kid_label(_stamp_kid(ct), known_kids)
+                                try:
+                                    plaintext = decrypt_credential(ct)
+                                # enterprise-gate: broad-except-ok reason=rewrap-decrypt-failure-rolls-back-scoped-batch
+                                except Exception as exc:
+                                    logger.exception(
+                                        "rewrap_decrypt_failed",
+                                        column=label,
+                                        row_id=str(row_id),
+                                        old_kid=audit_old_kid,
+                                        tenant_id=str(scope.tenant_id),
+                                        company_id=(str(scope.company_id) if scope.company_id is not None else None),
+                                    )
+                                    raise _RewrapRowError(
+                                        f"decrypt failed on {label} row {row_id} "
+                                        f"(stamp={audit_old_kid!r}): "
+                                        f"{type(exc).__name__}: {exc}"
+                                    ) from exc
+                                new_ct = encrypt_credential(plaintext)
+                                new_value = _wrap_ciphertext_for_column(label, new_ct)
                             await _update_row(
                                 session,
                                 label,
@@ -513,7 +657,7 @@ async def run(
                                         "row_id": str(row_id),
                                         "tenant_id": str(scope.tenant_id),
                                         "company_id": (str(scope.company_id) if scope.company_id is not None else None),
-                                        "old_kid": old_kid,
+                                        "old_kid": audit_old_kid,
                                         "new_kid": active_kid,
                                     }
                                 )

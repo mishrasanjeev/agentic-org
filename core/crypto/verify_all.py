@@ -220,6 +220,57 @@ _SCANNERS: list[tuple[str, str]] = [
     ("speech_live_sessions.turns_encrypted", "core.models.speech_live_session:SpeechLiveSession:turns_encrypted"),
     ("personalisation_profiles.attributes", "core.models.personalisation:PersonalisationProfile:attributes"),
     ("lineage_sync_sources.token", "core.models.lineage_sync:LineageSyncSource:token"),
+    # MFA secrets, webhook HMAC signing keys, governed case excerpts, channel
+    # ciphertexts, onboarding desk ciphertexts, SSO client secrets, and UCP
+    # merchant signing keys.
+    ("users.mfa_totp_secret", "core.models.user:User:mfa_totp_secret"),
+    ("users.mfa_pending_secret", "core.models.user:User:mfa_pending_secret"),
+    ("case_push_endpoints.signing_keys_encrypted", "core.models.case_push:CasePushEndpoint:signing_keys_encrypted"),
+    (
+        "commerce_order_webhook_subscriptions.signing_keys_encrypted",
+        "core.models.commerce_ucp:CommerceOrderWebhookSubscriptionRow:signing_keys_encrypted",
+    ),
+    ("channel_bindings.credentials_ciphertext", "core.models.channel:ChannelBinding:credentials_ciphertext"),
+    ("channel_deliveries.message_ciphertext", "core.models.channel:ChannelDelivery:message_ciphertext"),
+    ("channel_deliveries.result_ciphertext", "core.models.channel:ChannelDelivery:result_ciphertext"),
+    (
+        "onboarding_desk_applications.answers_ciphertext",
+        "core.models.onboarding_desk:OnboardingApplication:answers_ciphertext",
+    ),
+    (
+        "onboarding_desk_applications.transcript_ciphertext",
+        "core.models.onboarding_desk:OnboardingApplication:transcript_ciphertext",
+    ),
+    (
+        "onboarding_desk_consents.subject_ciphertext",
+        "core.models.onboarding_desk:OnboardingConsent:subject_ciphertext",
+    ),
+    (
+        "onboarding_desk_documents.content_ciphertext",
+        "core.models.onboarding_desk:OnboardingDocument:content_ciphertext",
+    ),
+    (
+        "onboarding_desk_documents.suggestions_ciphertext",
+        "core.models.onboarding_desk:OnboardingDocument:suggestions_ciphertext",
+    ),
+    (
+        "onboarding_desk_handoffs.message_ciphertext",
+        "core.models.onboarding_desk:OnboardingHandoff:message_ciphertext",
+    ),
+    (
+        "onboarding_desk_lead_sources.secret_ciphertext",
+        "core.models.onboarding_desk:OnboardingLeadSource:secret_ciphertext",
+    ),
+    (
+        "onboarding_desk_leads.contact_ciphertext",
+        "core.models.onboarding_desk:OnboardingLead:contact_ciphertext",
+    ),
+    ("sso_configs.config", "core.models.sso_config:SSOConfig:config"),
+    ("governed_cases.excerpts_encrypted", "core.models.governed_case:GovernedCase:excerpts_encrypted"),
+    (
+        "commerce_c6z_merchant_configs.public_publishing",
+        "core.models.commerce_c6z_runtime:C6ZMerchantCommerceConfigRow:public_publishing",
+    ),
 ]
 
 
@@ -346,15 +397,69 @@ def scopes_for_scanner(
     return selected, exact_company_scope
 
 
+def iter_encrypted_values(label: str, raw: Any) -> list[Any]:
+    """Extract ciphertext payload(s) for a registered scanner column."""
+    if raw is None:
+        return []
+    if label == "sso_configs.config":
+        parsed = raw
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except json.JSONDecodeError:
+                return []
+        if isinstance(parsed, dict):
+            secret = parsed.get("client_secret_enc")
+            if isinstance(secret, str) and secret.strip():
+                return [secret]
+        return []
+    if label == "governed_cases.excerpts_encrypted":
+        parsed = raw
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except json.JSONDecodeError:
+                return []
+        if isinstance(parsed, list):
+            return [
+                entry["text_encrypted"]
+                for entry in parsed
+                if isinstance(entry, dict)
+                and isinstance(entry.get("text_encrypted"), str)
+                and entry["text_encrypted"].strip()
+            ]
+        return []
+    if label == "commerce_c6z_merchant_configs.public_publishing":
+        parsed = raw
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except json.JSONDecodeError:
+                return []
+        if isinstance(parsed, dict):
+            ucp = parsed.get("ucp")
+            if isinstance(ucp, dict) and isinstance(ucp.get("signing_keys"), list):
+                return [
+                    rec["private_key_ciphertext"]
+                    for rec in ucp["signing_keys"]
+                    if isinstance(rec, dict)
+                    and isinstance(rec.get("private_key_ciphertext"), str)
+                    and rec["private_key_ciphertext"].strip()
+                ]
+        return []
+    return [raw]
+
+
 def _collect_key_refs(
     refs: dict[str, set[KeyRef]],
     label: str,
     values: Iterable,
 ) -> None:
     for raw in values:
-        kr = parse_encrypted_container(raw)
-        if kr is not None:
-            refs.setdefault(label, set()).add(kr)
+        for candidate in iter_encrypted_values(label, raw):
+            kr = parse_encrypted_container(candidate)
+            if kr is not None:
+                refs.setdefault(label, set()).add(kr)
 
 
 async def scan_encrypted_columns(session) -> dict[str, set[KeyRef]]:
