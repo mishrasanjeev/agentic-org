@@ -15,6 +15,7 @@ Fallback behavior:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -42,6 +43,26 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _redis: aioredis.Redis | None = None
+_redis_lock_loop: asyncio.AbstractEventLoop | None = None
+_redis_lock: asyncio.Lock | None = None
+
+_INCR_WITH_EXPIRE_LUA = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return current
+"""
+
+
+def _get_redis_lock() -> asyncio.Lock:
+    """Return an asyncio.Lock bound to the currently running event loop."""
+    global _redis_lock, _redis_lock_loop
+    loop = asyncio.get_running_loop()
+    if _redis_lock is None or _redis_lock_loop is not loop:
+        _redis_lock = asyncio.Lock()
+        _redis_lock_loop = loop
+    return _redis_lock
 
 
 def _strict() -> bool:
@@ -56,33 +77,46 @@ async def _get_redis() -> aioredis.Redis | None:
     global _redis
     if _redis is not None:
         return _redis
-    try:
-        url = redis_url_from_env(default_db=0)
-        _redis = aioredis.from_url(
-            url,
-            decode_responses=True,
-            **redis_socket_timeout_kwargs(),
-            **redis_connection_resilience_kwargs(),
-        )
-        await _redis.ping()
-        return _redis
-    # enterprise-gate: broad-except-ok reason=auth-state-strict-runtime-refuses-memory-fallback
-    except Exception as exc:
-        if _strict():
-            logger.error(
-                "auth_state: Redis unavailable in strict mode — refusing to "
-                "degrade to in-memory fallback (%s)",
+    async with _get_redis_lock():
+        if _redis is not None:
+            return _redis
+        client: aioredis.Redis | None = None
+        try:
+            url = redis_url_from_env(default_db=0)
+            client = aioredis.from_url(
+                url,
+                decode_responses=True,
+                **redis_socket_timeout_kwargs(),
+                **redis_connection_resilience_kwargs(),
+            )
+            await client.ping()
+            _redis = client
+            return _redis
+        # enterprise-gate: broad-except-ok reason=auth-state-strict-runtime-refuses-memory-fallback
+        except Exception as exc:
+            if client is not None:
+                aclose = getattr(client, "aclose", None)
+                if callable(aclose):
+                    try:
+                        await aclose()
+                    # enterprise-gate: broad-except-ok reason=failed-redis-client-close-is-best-effort
+                    except Exception:  # noqa: S110
+                        pass
+            _redis = None
+            if _strict():
+                logger.error(
+                    "auth_state: Redis unavailable in strict mode — refusing to "
+                    "degrade to in-memory fallback (%s)",
+                    exc,
+                )
+                raise
+            logger.warning(
+                "auth_state: Redis unavailable, using in-memory fallback "
+                "(single-replica only; set AGENTICORG_AUTH_STATE_STRICT=1 "
+                "for multi-replica enforcement): %s",
                 exc,
             )
-            raise
-        logger.warning(
-            "auth_state: Redis unavailable, using in-memory fallback "
-            "(single-replica only; set AGENTICORG_AUTH_STATE_STRICT=1 "
-            "for multi-replica enforcement): %s",
-            exc,
-        )
-        _redis = None
-        return None
+            return None
 
 
 def _raise_if_strict(op: str, exc: Exception | None = None) -> None:
@@ -92,6 +126,20 @@ def _raise_if_strict(op: str, exc: Exception | None = None) -> None:
         if exc is not None:
             raise RuntimeError(f"{msg}: {exc}") from exc
         raise RuntimeError(msg)
+
+
+async def _atomic_incr_with_expire(r: aioredis.Redis, key: str, ttl_seconds: int) -> int:
+    """Atomically increment ``key`` and apply ``EXPIRE`` on first increment."""
+    eval_fn = getattr(r, "eval", None)
+    if callable(eval_fn):
+        try:
+            return int(await eval_fn(_INCR_WITH_EXPIRE_LUA, 1, key, ttl_seconds))
+        except (AttributeError, NotImplementedError, TypeError):
+            pass
+    count = int(await r.incr(key))
+    if count == 1:
+        await r.expire(key, ttl_seconds)
+    return count
 
 
 # ---------------------------------------------------------------------------
@@ -104,6 +152,7 @@ AUTH_BLOCK_DURATION = 900  # 15 minutes
 SIGNUP_MAX_PER_HOUR = 5
 SIGNUP_WINDOW = 3600
 TOKEN_BLACKLIST_TTL = 3700  # floor: slightly > the default 60 min token TTL
+_MEM_MAX_ENTRIES = 10_000
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +166,30 @@ _mem_signup: dict[str, list[float]] = defaultdict(list)
 _mem_user_state: dict[str, tuple[float, UserSessionState]] = {}  # key -> (expiry, state)
 
 
+def _store_bounded_blacklist(token_hash: str, expires_at: float) -> None:
+    now = time.time()
+    if token_hash not in _mem_blacklist and len(_mem_blacklist) >= _MEM_MAX_ENTRIES:
+        expired = [k for k, exp in _mem_blacklist.items() if exp <= now]
+        for k in expired:
+            _mem_blacklist.pop(k, None)
+        while len(_mem_blacklist) >= _MEM_MAX_ENTRIES:
+            oldest = min(_mem_blacklist, key=_mem_blacklist.__getitem__)
+            _mem_blacklist.pop(oldest, None)
+    _mem_blacklist[token_hash] = expires_at
+
+
+def _store_bounded_user_state(key: str, expires_at: float, state: UserSessionState) -> None:
+    now = time.time()
+    if key not in _mem_user_state and len(_mem_user_state) >= _MEM_MAX_ENTRIES:
+        expired = [k for k, (exp, _) in _mem_user_state.items() if exp <= now]
+        for k in expired:
+            _mem_user_state.pop(k, None)
+        while len(_mem_user_state) >= _MEM_MAX_ENTRIES:
+            oldest = min(_mem_user_state, key=lambda item: _mem_user_state[item][0])
+            _mem_user_state.pop(oldest, None)
+    _mem_user_state[key] = (expires_at, state)
+
+
 # ---------------------------------------------------------------------------
 # IP-based auth failure tracking
 # ---------------------------------------------------------------------------
@@ -128,9 +201,7 @@ async def record_auth_failure(ip: str) -> bool:
     if r:
         try:
             key = f"auth:failures:{ip}"
-            count = await r.incr(key)
-            if count == 1:
-                await r.expire(key, AUTH_FAILURE_WINDOW)
+            count = await _atomic_incr_with_expire(r, key, AUTH_FAILURE_WINDOW)
             if count >= AUTH_MAX_FAILURES:
                 await r.setex(f"auth:blocked:{ip}", AUTH_BLOCK_DURATION, "1")
                 return True
@@ -236,7 +307,7 @@ async def blacklist_token(token: str) -> None:
     """Add a token to the blacklist for the rest of its lifetime."""
     h = _hash_token(token)
     ttl = _blacklist_ttl_for(token)
-    _mem_blacklist[h] = time.time() + ttl
+    _store_bounded_blacklist(h, time.time() + ttl)
     r = await _get_redis()
     if r:
         try:
@@ -253,7 +324,7 @@ async def blacklist_token(token: str) -> None:
 async def is_token_blacklisted(token: str) -> bool:
     """Check if a token is blacklisted."""
     h = _hash_token(token)
-    # Memory check first (L1 cache)
+    # Memory check first (L1 cache — token blacklisting is monotonic/append-only).
     if h in _mem_blacklist:
         if time.time() <= _mem_blacklist[h]:
             return True
@@ -264,7 +335,7 @@ async def is_token_blacklisted(token: str) -> bool:
         try:
             val = await r.get(f"auth:blacklist:{h}")
             if val:
-                _mem_blacklist[h] = time.time() + TOKEN_BLACKLIST_TTL
+                _store_bounded_blacklist(h, time.time() + TOKEN_BLACKLIST_TTL)
                 return True
             return False
         # enterprise-gate: broad-except-ok reason=token-blacklist-read-fails-closed-in-strict-runtime
@@ -287,9 +358,7 @@ async def check_signup_rate(ip: str) -> bool:
     if r:
         try:
             key = f"auth:signup:{ip}"
-            count = await r.incr(key)
-            if count == 1:
-                await r.expire(key, SIGNUP_WINDOW)
+            count = await _atomic_incr_with_expire(r, key, SIGNUP_WINDOW)
             return count > SIGNUP_MAX_PER_HOUR
         # enterprise-gate: broad-except-ok reason=signup-rate-limit-fails-closed-in-strict-runtime
         except Exception as exc:
@@ -324,9 +393,7 @@ async def check_window_rate(namespace: str, key: str, limit: int, window: int) -
     if r:
         try:
             redis_key = f"auth:{namespace}:{key}"
-            count = await r.incr(redis_key)
-            if count == 1:
-                await r.expire(redis_key, window)
+            count = await _atomic_incr_with_expire(r, redis_key, window)
             return count > limit
         # enterprise-gate: broad-except-ok reason=window-rate-limit-fails-closed-in-strict-runtime
         except Exception as exc:
@@ -438,16 +505,19 @@ async def _load_user_state_from_db(tenant_id: str, email: str) -> UserSessionSta
 async def get_user_session_state(tenant_id: str, email: str) -> UserSessionState:
     """Return the user's status + revocation watermark, cached for a short TTL.
 
-    Redis is consulted first (cross-replica, ``USER_SESSION_STATE_TTL``), then
-    the ``users`` row. In strict runtime env a combined cache + DB failure
-    raises ``RuntimeError`` so the middleware fails closed; relaxed runtimes
-    degrade to an in-memory cache with the same TTL.
+    In strict multi-replica runtimes, process-local ``_mem_user_state`` is
+    bypassed completely so a revocation on replica A (which deletes the Redis
+    key) takes effect immediately on replica B with zero in-process lag.
+    In relaxed/single-replica runtimes, ``_mem_user_state`` caches reads for
+    ``USER_SESSION_STATE_TTL``.
     """
     key = _user_state_key(tenant_id, email)
+    strict = _strict()
     now = time.time()
-    cached = _mem_user_state.get(key)
-    if cached is not None and cached[0] > now:
-        return cached[1]
+    if not strict:
+        cached = _mem_user_state.get(key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
 
     # The users row is authoritative; Redis is only a cross-replica cache.
     # A Redis outage therefore falls through to the DB even in strict mode
@@ -459,7 +529,8 @@ async def get_user_session_state(tenant_id: str, email: str) -> UserSessionState
             raw = await r.get(key)
             if raw:
                 state = _decode_user_state(raw)
-                _mem_user_state[key] = (now + USER_SESSION_STATE_TTL, state)
+                if not strict:
+                    _store_bounded_user_state(key, now + USER_SESSION_STATE_TTL, state)
                 return state
     # enterprise-gate: broad-except-ok reason=user-state-cache-read-falls-through-to-authoritative-db-read
     except Exception as exc:
@@ -473,7 +544,8 @@ async def get_user_session_state(tenant_id: str, email: str) -> UserSessionState
         logger.warning("auth_state: users lookup failed, treating as unknown user (%s)", exc)
         return UserSessionState(found=False, lookup_failed=True)
 
-    _mem_user_state[key] = (now + USER_SESSION_STATE_TTL, state)
+    if not strict:
+        _store_bounded_user_state(key, now + USER_SESSION_STATE_TTL, state)
     if r:
         try:
             await r.setex(key, USER_SESSION_STATE_TTL, _encode_user_state(state))

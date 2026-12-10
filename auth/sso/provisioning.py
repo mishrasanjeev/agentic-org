@@ -32,6 +32,8 @@ async def jit_provision_user(
     email = claims.get("email", "").lower().strip()
     if not email:
         raise ValueError("OIDC claims missing email")
+    if "email_verified" in claims and claims.get("email_verified") is not True:
+        raise ValueError("OIDC account email is not verified")
 
     name = claims.get("name") or claims.get("preferred_username") or email.split("@")[0]
 
@@ -59,10 +61,14 @@ async def jit_provision_user(
             logger.info(
                 "sso_existing_user",
                 tenant_id=str(tenant_id),
-                email=email,
+                user_id=str(existing.id),
                 provider=provider_key,
             )
             return existing
+
+        # JIT account creation must only trust IdP-verified addresses.
+        if claims.get("email_verified") is not True:
+            raise ValueError("OIDC account email must be verified for JIT provisioning")
 
         # Pull the SSO config for provisioning policy
         result = await session.execute(
@@ -77,12 +83,17 @@ async def jit_provision_user(
 
         if not config.jit_provisioning:
             raise ValueError(
-                f"User {email} does not exist and JIT provisioning is disabled"
+                "User does not exist and JIT provisioning is disabled"
             )
 
         if config.allowed_domains:
+            allowed_domains = {
+                str(d).strip().lower()
+                for d in config.allowed_domains
+                if isinstance(d, str) and d.strip()
+            }
             domain = email.split("@", 1)[-1]
-            if domain not in config.allowed_domains:
+            if domain not in allowed_domains:
                 raise ValueError(
                     f"Email domain {domain!r} not allowed for provider {provider_key!r}"
                 )
@@ -105,7 +116,6 @@ async def jit_provision_user(
             "sso_jit_provisioned",
             tenant_id=str(tenant_id),
             user_id=str(user.id),
-            email=email,
             provider=provider_key,
             role=user.role,
         )

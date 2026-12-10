@@ -425,18 +425,37 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
         client_ip: str,
         detail: str = "Invalid or expired token",
     ) -> JSONResponse:
-        if await is_ip_blocked(client_ip):
+        try:
+            if await is_ip_blocked(client_ip):
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many failed attempts"},
+                )
+            blocked = await record_auth_failure(client_ip)
+        except (RuntimeError, ConnectionError, OSError):
+            logger.warning("auth_state_unavailable_on_failure_tracking")
             return JSONResponse(
-                status_code=429,
-                content={"detail": "Too many failed attempts"},
+                status_code=503,
+                content={"detail": "Authentication state temporarily unavailable"},
             )
-        blocked = await record_auth_failure(client_ip)
         if blocked:
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Too many failed attempts"},
             )
         return JSONResponse(status_code=401, content={"detail": detail})
+
+    @staticmethod
+    async def _clear_failures_or_503(client_ip: str) -> JSONResponse | None:
+        try:
+            await clear_auth_failures(client_ip)
+            return None
+        except (RuntimeError, ConnectionError, OSError):
+            logger.warning("auth_state_unavailable_on_clear_failures")
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Authentication state temporarily unavailable"},
+            )
 
     @staticmethod
     async def _continue(request: Request, call_next) -> Response:
@@ -540,7 +559,9 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
         request.state.buyer_merchant_id = identity.merchant_id
         request.state.buyer_seller_agent_id = identity.seller_agent_id
         request.state.auth_mode = "commerce_buyer"
-        await clear_auth_failures(client_ip)
+        unavailable = await self._clear_failures_or_503(client_ip)
+        if unavailable is not None:
+            return unavailable
         return await self._continue(request, call_next)
 
     async def _handle_api_key(
@@ -617,7 +638,9 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
 
             count_security_event(matched_key.tenant_id, "api_key_used")
 
-            await clear_auth_failures(client_ip)
+            unavailable = await self._clear_failures_or_503(client_ip)
+            if unavailable is not None:
+                return unavailable
             return await self._continue(request, call_next)
 
         # enterprise-gate: broad-except-ok reason=api-key-validation-boundary-records-failure-and-returns-401
@@ -656,7 +679,9 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
         request.state.grant_token = token
         request.state.auth_mode = "grantex"
 
-        await clear_auth_failures(client_ip)
+        unavailable = await self._clear_failures_or_503(client_ip)
+        if unavailable is not None:
+            return unavailable
         return await self._continue(request, call_next)
 
     async def _handle_legacy_token(
@@ -667,6 +692,12 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
             claims = await validate_token(token)
         except ValueError:
             return await self._credential_failure_response(client_ip)
+        except (RuntimeError, ConnectionError, OSError):
+            logger.warning("auth_state_unavailable_during_token_validation")
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Authentication state temporarily unavailable"},
+            )
 
         tenant_id = extract_tenant_id(claims)
 
@@ -697,7 +728,9 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
         # mismatch" check here can never fire. Tenant binding is enforced
         # per-route via ``api.deps.get_current_tenant`` / tenant sessions.
 
-        await clear_auth_failures(client_ip)
+        unavailable = await self._clear_failures_or_503(client_ip)
+        if unavailable is not None:
+            return unavailable
         return await self._continue(request, call_next)
 
     # Auth failure tracking is now in core.auth_state (Redis-backed)

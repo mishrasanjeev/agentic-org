@@ -53,19 +53,59 @@ class WebSocketAuthError(Exception):
 
 
 def _extract_token(websocket: WebSocket) -> str:
-    cookie_token = websocket.cookies.get("agenticorg_session") or ""
-    if cookie_token:
-        return cookie_token
+    token, _source = _extract_token_with_source(websocket)
+    return token
 
+
+def _extract_token_with_source(websocket: WebSocket) -> tuple[str, str]:
+    """Align credential precedence with HTTP middleware: explicit Bearer beats ambient cookie."""
     authorization = websocket.headers.get("authorization", "")
     if authorization.startswith("Bearer "):
-        return authorization[7:]
+        bearer = authorization[7:].strip()
+        if bearer:
+            return bearer, "authorization"
+
+    cookie_token = websocket.cookies.get("agenticorg_session") or ""
+    if cookie_token:
+        return cookie_token, "cookie"
 
     # Query-string credentials (``?token=`` / ``?access_token=`` /
     # ``?ws_ticket=``) are not honoured: they put session JWTs into proxy
     # and access logs. The UI (ui/src/lib/websocket.ts) connects same-origin
     # and relies on the HttpOnly cookie; no short-lived ticket issuer exists.
-    return ""
+    return "", ""
+
+
+def _validate_cookie_websocket_origin(websocket: WebSocket) -> None:
+    """Prevent cross-site WebSocket hijacking (CSWSH) on cookie-authenticated handshakes."""
+    origin = (websocket.headers.get("origin") or "").strip()
+    if not origin:
+        return
+    from urllib.parse import urlparse
+
+    from core.config import settings
+
+    parsed_origin = urlparse(origin)
+    origin_host = (parsed_origin.netloc or "").lower()
+    request_host = (
+        websocket.headers.get("x-forwarded-host") or websocket.headers.get("host") or ""
+        if getattr(settings, "trust_proxy_headers", False)
+        else websocket.headers.get("host") or ""
+    ).split(",")[0].strip().lower()
+    if origin_host and request_host and origin_host == request_host:
+        return
+
+    if getattr(settings, "env", "development") == "development":
+        return
+
+    raw_allowed = getattr(settings, "cors_allowed_origins", "") or ""
+    allowed_origins = (
+        {o.strip().rstrip("/").lower() for o in raw_allowed.split(",") if o.strip()}
+        if raw_allowed
+        else {"https://agenticorg.ai", "https://app.agenticorg.ai", "https://www.agenticorg.ai"}
+    )
+    if origin.rstrip("/").lower() not in allowed_origins:
+        raise WebSocketAuthError("invalid_origin", "Cross-origin WebSocket connection rejected")
 
 
 async def _claims_from_api_key(token: str) -> dict[str, Any]:
@@ -124,9 +164,11 @@ async def _claims_from_grantex_token(token: str) -> dict[str, Any]:
 
 
 async def authenticate_websocket(websocket: WebSocket, path_tenant_id: str) -> dict[str, Any]:
-    token = _extract_token(websocket)
+    token, source = _extract_token_with_source(websocket)
     if not token:
         raise WebSocketAuthError("missing_auth", "Missing session cookie or bearer token")
+    if source == "cookie":
+        _validate_cookie_websocket_origin(websocket)
 
     if token.startswith("ao_sk_"):
         credential_kind = "api_key"

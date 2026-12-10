@@ -671,6 +671,12 @@ async def google_login(body: GoogleLoginRequest, response: Response):
             await session.commit()
             await session.refresh(user)
             new_google_tenant_id = tenant.id
+            tenant_settings: dict[str, Any] = dict(tenant.settings or {})
+        else:
+            tenant_row = (
+                await session.execute(select(Tenant).where(Tenant.id == user.tenant_id))
+            ).scalar_one_or_none()
+            tenant_settings = dict(tenant_row.settings or {}) if tenant_row is not None else {}
 
     if new_google_tenant_id is not None:
         await _seed_tenant_defaults_isolated(new_google_tenant_id, only_if_empty=False, trigger="google_signup")
@@ -687,6 +693,7 @@ async def google_login(body: GoogleLoginRequest, response: Response):
             "role": user.role,
             "domain": user.domain,
             "tenant_id": str(user.tenant_id),
+            "onboarding_complete": tenant_settings.get("onboarding_complete", False),
         },
     )
 
@@ -845,13 +852,14 @@ async def logout(request: Request, response: Response):
     token = getattr(request.state, "auth_token", "")
     if not isinstance(token, str) or not token:
         raise HTTPException(status_code=401, detail="Missing session cookie or Authorization header")
-    # API keys (ao_sk_...) are long-lived credentials, not sessions: the JWT
-    # blacklist never consults them, so reporting "logged_out" would be a lie.
-    # Revoke via DELETE /api-keys/{id} instead.
-    if token.startswith("ao_sk_") or getattr(request.state, "auth_mode", "") == "api_key":
+    # Non-session credentials (API keys, Grantex grant tokens, buyer tokens)
+    # are not honoured through the local session JWT blacklist, so reporting
+    # "logged_out" would be false.
+    auth_mode = getattr(request.state, "auth_mode", "")
+    if token.startswith(("ao_sk_", "ao_buyer_")) or auth_mode in {"api_key", "grantex", "commerce_buyer"}:
         raise HTTPException(
             status_code=400,
-            detail="Logout applies to session tokens only; revoke API keys via the API key management endpoint",
+            detail="Logout applies to session tokens only; revoke API keys or grants via their management endpoints",
         )
     try:
         await blacklist_token(token)

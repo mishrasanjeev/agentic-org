@@ -19,6 +19,7 @@ who has lost access asks another admin to reset it (``DELETE
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -240,7 +241,7 @@ async def mfa_enable(body: MfaCodeRequest, request: Request):
         user.mfa_enabled = True
         user.mfa_enabled_at = datetime.now(UTC)
         invalidate_mfa_challenges(user)
-        codes = _issue_recovery_codes(user)
+        codes = await asyncio.to_thread(_issue_recovery_codes, user)
         await _accept_factor(user)
         session.add(user)
         await session.commit()
@@ -263,7 +264,7 @@ async def mfa_disable(body: MfaCodeRequest, request: Request):
         if not mfa_enrolled(user):
             raise HTTPException(409, "Two-factor sign-in is not on")
         await _reserve_factor_attempt(user)
-        if check_second_factor(user, body.code) is None:
+        if await asyncio.to_thread(check_second_factor, user, body.code) is None:
             raise HTTPException(400, "That code is not right")
         clear_mfa(user)
         await _accept_factor(user)
@@ -289,9 +290,9 @@ async def mfa_regenerate_recovery_codes(body: MfaCodeRequest, request: Request):
         if not mfa_enrolled(user):
             raise HTTPException(409, "Two-factor sign-in is not on")
         await _reserve_factor_attempt(user)
-        if check_second_factor(user, body.code) is None:
+        if await asyncio.to_thread(check_second_factor, user, body.code) is None:
             raise HTTPException(400, "That code is not right")
-        codes = _issue_recovery_codes(user)
+        codes = await asyncio.to_thread(_issue_recovery_codes, user)
         invalidate_mfa_challenges(user)
         await _accept_factor(user)
         session.add(user)
@@ -334,7 +335,7 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request, response: Respons
         if not mfa_enrolled(user) or claims.generation != mfa_generation(user):
             raise HTTPException(401, expired)
         await _reserve_factor_attempt(user)
-        method = check_second_factor(user, body.code)
+        method = await asyncio.to_thread(check_second_factor, user, body.code)
         if method is None:
             raise HTTPException(401, "That code is not right")
         # Spend the challenge before committing, so two racing requests with

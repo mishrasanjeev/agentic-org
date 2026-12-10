@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 
 import bcrypt as _bcrypt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jwt import PyJWTError
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
@@ -314,7 +314,7 @@ async def get_invite_info(token: str | None = None, code: str | None = None):
     audit_event="org.invite.accepted",
     public_reason="one-time-invite-code-validated",
 )
-async def accept_invite(body: AcceptInviteRequest):
+async def accept_invite(body: AcceptInviteRequest, response: Response):
     """Validate invite (code or legacy JWT), set password, activate the user."""
     token_value = body.token
     if body.code and not token_value:
@@ -353,11 +353,14 @@ async def accept_invite(body: AcceptInviteRequest):
         await session.commit()
         await session.refresh(user)
 
+    from api.v1.auth import _set_session_cookie
     from core.rbac import get_allowed_domains, get_scopes_for_role
 
+    ttl_minutes = getattr(settings, "token_ttl_minutes", 60)
     token = create_access_token(
         data={
             "sub": user.email,
+            "agenticorg:user_id": str(user.id),
             "agenticorg:tenant_id": str(user.tenant_id),
             "grantex:scopes": get_scopes_for_role(user.role),
             "name": user.name,
@@ -365,13 +368,15 @@ async def accept_invite(body: AcceptInviteRequest):
             "domain": user.domain,
             "agenticorg:domains": get_allowed_domains(user.role, user.domain),
         },
-        expires_minutes=getattr(settings, "token_ttl_minutes", 60),
+        expires_minutes=ttl_minutes,
     )
+    _set_session_cookie(response, token, ttl_minutes * 60)
 
     return {
         "access_token": token,
         "token_type": "bearer",
         "user": {
+            "user_id": str(user.id),
             "email": user.email,
             "name": user.name,
             "role": user.role,
