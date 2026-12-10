@@ -55,8 +55,10 @@ def test_tc_cc_001_get_user_domains_returns_jwt_claim() -> None:
     ``agenticorg:domains`` — no client-supplied query params,
     no DB lookup. If this changes shape, every domain-scoped
     endpoint silently breaks."""
-    src = (REPO / "api" / "deps.py").read_text(encoding="utf-8")
-    assert 'claims.get("agenticorg:domains")' in src
+    deps_src = (REPO / "api" / "deps.py").read_text(encoding="utf-8")
+    core_src = (REPO / "core" / "auth_domains.py").read_text(encoding="utf-8")
+    assert "get_user_domains" in deps_src
+    assert 'claims.get("agenticorg:domains")' in core_src
 
 
 def test_tc_cc_002_admin_scope_bypass_is_pinned() -> None:

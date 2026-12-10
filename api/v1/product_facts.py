@@ -14,7 +14,6 @@ same endpoint). No other source is authoritative.
 from __future__ import annotations
 
 from functools import lru_cache
-from pathlib import Path
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -22,6 +21,7 @@ from pydantic import BaseModel
 from api.route_metadata import route_meta
 from connectors.registry import ConnectorRegistry
 from core.agents.registry import AgentRegistry
+from core.version import version_from_pyproject as _version_from_pyproject
 
 router = APIRouter()
 
@@ -31,23 +31,6 @@ class ProductFacts(BaseModel):
     connector_count: int
     agent_count: int
     tool_count: int
-
-
-@lru_cache(maxsize=1)
-def _version_from_pyproject() -> str:
-    """Read the version from pyproject.toml so no file drifts out of sync.
-
-    pyproject.toml is the canonical source shipped by packaging. api/main.py
-    and api/v1/health.py previously hardcoded a mirror; this function is the
-    one place that translates.
-    """
-    try:
-        import tomllib
-    except ImportError:  # Python <3.11 fallback
-        import tomli as tomllib  # type: ignore[no-redef]
-    root = Path(__file__).resolve().parents[2]
-    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    return str(data["project"]["version"])
 
 
 @lru_cache(maxsize=1)

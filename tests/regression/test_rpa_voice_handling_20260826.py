@@ -25,11 +25,11 @@ def test_scheduled_browser_result_preserves_script_chunks() -> None:
 
 
 def test_failed_schedule_advances_next_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    from api.v1 import rpa_schedules
+    from core.rpa import schedules as rpa_schedules
     from core.tasks.rpa_tasks import _advance_next_run
 
     sentinel = object()
-    monkeypatch.setattr(rpa_schedules, "_compute_next_run", lambda _cron: sentinel)
+    monkeypatch.setattr(rpa_schedules, "compute_next_run", lambda _cron: sentinel)
     row = SimpleNamespace(
         id="schedule-1",
         enabled=True,

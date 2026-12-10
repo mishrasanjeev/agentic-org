@@ -140,25 +140,7 @@ def _is_valid_cron(expr: str) -> bool:
     return all(_CRON_FIELD_RE.match(p) for p in parts)
 
 
-def _compute_next_run(cron_expression: str) -> datetime:
-    now = datetime.now(UTC)
-    presets = {
-        "every_5_minutes": timedelta(minutes=5),
-        "every_15_minutes": timedelta(minutes=15),
-        "hourly": timedelta(hours=1),
-        "daily": timedelta(days=1),
-        "weekly": timedelta(weeks=1),
-        "monthly": timedelta(days=30),
-    }
-    if cron_expression in presets:
-        return now + presets[cron_expression]
-    try:
-        from croniter import croniter  # type: ignore[import-untyped]
-
-        return croniter(cron_expression, now).get_next(datetime)
-    except (ImportError, ValueError, KeyError):
-        return now + timedelta(days=1)
-
+from core.rpa.schedules import compute_next_run as _compute_next_run  # noqa: E402
 
 # ── Schemas ──────────────────────────────────────────────────────────
 

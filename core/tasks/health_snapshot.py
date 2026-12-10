@@ -79,7 +79,7 @@ async def _record_snapshot_async() -> dict:
 
     # Lazy version pull — same source the /health endpoint uses.
     try:
-        from api.v1.health import APP_VERSION  # noqa: PLC0415
+        from core.version import APP_VERSION  # noqa: PLC0415
         version = APP_VERSION
     # enterprise-gate: broad-except-ok reason=health-snapshot-version-metadata-best-effort
     except Exception:  # noqa: BLE001 — version is best-effort metadata

@@ -24,12 +24,10 @@ logger = structlog.get_logger()
 
 router = APIRouter()
 
-# Version is derived from pyproject.toml via product_facts — the one source
+# Version is derived from pyproject.toml via core.version — the one source
 # of truth. Keeping a hardcoded constant here previously led to README,
 # Landing, health, and pyproject all drifting apart.
-from api.v1.product_facts import _version_from_pyproject as _pv  # noqa: E402
-
-APP_VERSION = _pv()
+from core.version import APP_VERSION  # noqa: E402
 
 
 def _deployed_commit() -> str:
