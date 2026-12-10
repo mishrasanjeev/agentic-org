@@ -1626,8 +1626,9 @@ async def update_connector(
                 updates["base_url"],
             )
             await _assert_public_base_url(updates["base_url"] or "")
+        old_name = connector.name
         new_name = updates.get("name")
-        if new_name and new_name != connector.name:
+        if new_name and new_name != old_name:
             # (tenant_id, name) is unique; without this pre-check a rename
             # onto an existing connector surfaced as an unhandled
             # IntegrityError (HTTP 500) instead of the same 409 create uses.
@@ -1645,6 +1646,25 @@ async def update_connector(
             if field in _blocked_fields:
                 continue
             setattr(connector, field, value)
+
+        if new_name and new_name != old_name:
+            from core.models.connector_config import ConnectorConfig
+
+            rename_cc_result = await session.execute(
+                select(ConnectorConfig).where(
+                    ConnectorConfig.tenant_id == tid,
+                    (
+                        ConnectorConfig.company_id == company_uuid
+                        if company_uuid is not None
+                        else ConnectorConfig.company_id.is_(None)
+                    ),
+                    ConnectorConfig.connector_name == old_name,
+                )
+            )
+            for old_cc in rename_cc_result.scalars().all():
+                old_cc.connector_name = new_name
+                if old_cc.display_name == old_name:
+                    old_cc.display_name = new_name
 
         # If auth_config was provided in the update, MERGE it into the
         # existing encrypted credentials (PR #305 P0 fix 2026-04-24).
@@ -1848,6 +1868,12 @@ async def update_connector(
         await session.commit()
         await session.refresh(connector)
 
+    from core.langgraph.tool_adapter import invalidate_connector_cache
+
+    invalidate_connector_cache(str(tid), old_name)
+    if connector.name != old_name:
+        invalidate_connector_cache(str(tid), connector.name)
+
     return _connector_to_dict(connector)
 
 
@@ -1887,7 +1913,12 @@ async def delete_connector(
         connector = result.scalar_one_or_none()
         # Bug sheet 2026-09-14 rows 17/18: owner or tenant admin only.
         require_connector_mutable(connector, caller)
+        deleted_name = connector.name
         connector.status = "deleted"
+
+    from core.langgraph.tool_adapter import invalidate_connector_cache
+
+    invalidate_connector_cache(str(tid), deleted_name)
 
     return {
         "connector_id": str(conn_id),
@@ -2136,16 +2167,21 @@ async def test_connector(
         }
     try:
         instance = connector_cls(config)
-        await asyncio.wait_for(instance.connect(), timeout=10)
-        health = await asyncio.wait_for(instance.health_check(), timeout=10)
-        await instance.disconnect()
+        try:
+            await asyncio.wait_for(instance.connect(), timeout=10)
+            health = await asyncio.wait_for(instance.health_check(), timeout=10)
+        finally:
+            await instance.disconnect()
 
         # Update last health check time
         from datetime import UTC, datetime
 
         async with get_tenant_session(tid, company_uuid) as session:
             result = await session.execute(
-                select(Connector).where(Connector.id == conn_id)
+                select(Connector).where(
+                    Connector.id == conn_id,
+                    Connector.tenant_id == tid,
+                )
             )
             db_conn = result.scalar_one_or_none()
             if db_conn:

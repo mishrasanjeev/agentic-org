@@ -1443,7 +1443,14 @@ async def _resolve_connector_configs(
             if company_result.scalar_one_or_none() is None:
                 raise RuntimeError("Company scope does not belong to tenant")
 
-    merged: dict[str, Any] = {}
+    from core.langgraph.tool_adapter import CONNECTOR_CONFIGS_BY_NAME_KEY
+
+    safe_agent_cfg: dict[str, Any] = {
+        k: v
+        for k, v in (agent_level_config or {}).items()
+        if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}
+    }
+    per_connector: dict[str, dict[str, Any]] = {}
     resolved_names: list[str] = []
     native_connector_ids: set[str] = set()
     failed_connectors: list[str] = []
@@ -1527,9 +1534,10 @@ async def _resolve_connector_configs(
                     resolved_names.append(cc.connector_name)
                     continue
                 native_connector_ids.add(raw_id)
+                conn_cfg: dict[str, Any] = {}
                 # Non-secret config (URLs, options).
                 if cc.config:
-                    merged.update(cc.config)
+                    conn_cfg.update(cc.config)
                 # Encrypted credentials — same shape as gateway.py:241+.
                 if cc.credentials_encrypted:
                     creds = cc.credentials_encrypted
@@ -1538,10 +1546,16 @@ async def _resolve_connector_configs(
                     if isinstance(creds, dict) and "_encrypted" in creds:
                         from core.crypto import decrypt_for_tenant
 
-                        raw = decrypt_for_tenant(creds["_encrypted"])
+                        raw = await asyncio.to_thread(decrypt_for_tenant, creds["_encrypted"])
                         creds = _json.loads(raw)
                     if isinstance(creds, dict):
-                        merged.update(creds)
+                        conn_cfg.update(creds)
+                conn_cfg.pop(CATALOG_KEY, None)
+                conn_cfg.pop(CONNECTOR_CONFIGS_BY_NAME_KEY, None)
+                if safe_agent_cfg:
+                    conn_cfg.update(safe_agent_cfg)
+                canonical = cc.connector_name or connector_name
+                per_connector[canonical] = conn_cfg
                 # Record the connector name that actually resolved so the
                 # caller can use it as the BUG-08 fail-closed allow-list.
                 if cc.connector_name and cc.connector_name not in resolved_names:
@@ -1558,8 +1572,17 @@ async def _resolve_connector_configs(
     if failed_connectors:
         raise RuntimeError("Failed to load connector configuration for " + ", ".join(sorted(set(failed_connectors))))
 
-    if agent_level_config:
-        merged.update(agent_level_config)
+    # Single-connector agents keep a flat config dict for backward compatibility;
+    # multi-connector agents isolate each connector's credentials under its own
+    # key so overlapping keys (api_key, access_token, client_secret, base_url)
+    # never overwrite or leak across connectors.
+    if len(per_connector) == 0:
+        merged: dict[str, Any] = dict(safe_agent_cfg)
+    elif len(per_connector) == 1:
+        merged = dict(next(iter(per_connector.values())))
+    else:
+        merged = {**safe_agent_cfg, CONNECTOR_CONFIGS_BY_NAME_KEY: per_connector}
+
     # Never accept an agent-supplied catalog or credentials as remote authority.
     merged.pop(CATALOG_KEY, None)
     remote = await catalog(str(tid), [value for value in connector_ids if value not in native_connector_ids])

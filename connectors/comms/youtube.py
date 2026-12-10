@@ -111,7 +111,7 @@ class YouTubeConnector(BaseConnector):
                 }
         # enterprise-gate: broad-except-ok reason=connector-health-boundary-reports-unhealthy
         except Exception as e:
-            return {"status": "unhealthy", "error": str(e)}
+            return {"status": "unhealthy", "error": self._sanitize_health_error(e)}
 
     # -- list_videos --------------------------------------------------------
 

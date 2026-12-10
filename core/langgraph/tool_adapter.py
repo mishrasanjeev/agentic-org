@@ -10,6 +10,7 @@ Each connector tool becomes a LangChain @tool function that:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import re
@@ -246,11 +247,114 @@ def _actual_tool_name(tool_ref: str) -> str:
     return raw
 
 
+CONNECTOR_CONFIGS_BY_NAME_KEY = "__connector_configs__"
+
+
+def extract_connector_config(
+    connector_name: str,
+    config: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return the config dict scoped strictly to ``connector_name``.
+
+    Multi-connector agents receive configs namespaced under
+    ``CONNECTOR_CONFIGS_BY_NAME_KEY`` so overlapping credential keys
+    (``api_key``, ``access_token``, ``client_secret``, ``base_url``) never
+    overwrite or cross-leak across connectors. When the namespaced map is
+    present, missing connectors fail closed to ``{}`` rather than inheriting
+    another connector's credentials. Single-connector and legacy flat dicts
+    remain backward-compatible.
+    """
+    if not isinstance(config, dict) or not config:
+        return {}
+    from core.remote_mcp import CATALOG_KEY
+
+    by_name = config.get(CONNECTOR_CONFIGS_BY_NAME_KEY)
+    if isinstance(by_name, dict):
+        canonical = _canonical_connector_name(connector_name)
+        entry = by_name.get(connector_name)
+        if not isinstance(entry, dict):
+            entry = by_name.get(canonical)
+        if not isinstance(entry, dict):
+            for key, value in by_name.items():
+                if isinstance(key, str) and _canonical_connector_name(key) == canonical and isinstance(value, dict):
+                    entry = value
+                    break
+        if not isinstance(entry, dict):
+            return {}
+        return {
+            k: v
+            for k, v in entry.items()
+            if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}
+        }
+    return {
+        k: v
+        for k, v in config.items()
+        if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}
+    }
+
+
+def _schedule_disconnect(instance: BaseConnector | None) -> None:
+    """Best-effort close of an evicted connector's HTTP client without blocking."""
+    if instance is None:
+        return
+    disconnect = getattr(instance, "disconnect", None)
+    if not callable(disconnect):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _close() -> None:
+        try:
+            await disconnect()
+        # enterprise-gate: broad-except-ok reason=connector-cache-eviction-disconnect-is-best-effort
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("connector_evict_disconnect_failed", error=str(exc))
+
+    loop.create_task(_close())
+
+
+def _connector_cache_key(
+    tenant_id: str | None,
+    company_id: str | None,
+    connector_name: str,
+    effective_config: dict[str, Any] | None,
+) -> str:
+    """Build a connector cache key without embedding plaintext secrets."""
+    config_fingerprint = (
+        hashlib.sha256(json.dumps(effective_config, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        if effective_config
+        else "{}"
+    )
+    return f"{tenant_id or '_global'}:{company_id or '_global'}:{connector_name}:{config_fingerprint}"
+
+
 def _store_connector_cache(cache_key: str, instance: BaseConnector) -> None:
     if cache_key not in _connector_cache and len(_connector_cache) >= _CONNECTOR_CACHE_MAX_SIZE:
         oldest_key = next(iter(_connector_cache))
-        _connector_cache.pop(oldest_key, None)
+        evicted = _connector_cache.pop(oldest_key, None)
+        _schedule_disconnect(evicted)
     _connector_cache[cache_key] = instance
+
+
+def invalidate_connector_cache(tenant_id: str, connector_name: str | None = None) -> int:
+    """Evict cached connector instances for a tenant (optionally restricted to one connector)."""
+    prefix = f"{tenant_id}:"
+    target = _canonical_connector_name(connector_name) if connector_name else None
+    keys_to_drop: list[str] = []
+    for key in list(_connector_cache):
+        if not key.startswith(prefix):
+            continue
+        if target is not None:
+            parts = key.split(":", 3)
+            if len(parts) < 3 or _canonical_connector_name(parts[2]) != target:
+                continue
+        keys_to_drop.append(key)
+    for key in keys_to_drop:
+        evicted = _connector_cache.pop(key, None)
+        _schedule_disconnect(evicted)
+    return len(keys_to_drop)
 
 
 def _flatten_structured_tool_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -503,10 +607,15 @@ async def _dispatch_checked_tool(
             logger.warning("connector_call_refused_residency", connector=connector_name, reason=residency.reason)
             return residency.to_error()
 
-    config_fingerprint = json.dumps(config or {}, sort_keys=True)
-    cache_key = f"{tenant_id or '_global'}:{company_id or '_global'}:{connector_name}:{config_fingerprint}"
+    effective_config = extract_connector_config(connector_name, config)
+    if connector_name == "composio" and tenant_id and not (
+        effective_config.get("entity_id") or effective_config.get("tenant_id")
+    ):
+        effective_config = {**effective_config, "tenant_id": tenant_id}
+
+    cache_key = _connector_cache_key(tenant_id, company_id, connector_name, effective_config)
     if cache_key not in _connector_cache:
-        instance = await _build_connector(connector_cls, config, connector_name)
+        instance = await _build_connector(connector_cls, effective_config, connector_name)
         if instance is None:
             return {"error": f"Failed to connect to {connector_name}"}
         _store_connector_cache(cache_key, instance)
@@ -552,9 +661,10 @@ async def _dispatch_checked_tool(
             error=str(transport_exc),
             error_type=type(transport_exc).__name__,
         )
-        _connector_cache.pop(cache_key, None)
+        stale_instance = _connector_cache.pop(cache_key, None)
+        _schedule_disconnect(stale_instance)
 
-        fresh = await _build_connector(connector_cls, config, connector_name)
+        fresh = await _build_connector(connector_cls, effective_config, connector_name)
         if fresh is None:
             return {
                 "error": (
@@ -677,7 +787,7 @@ def _connector_tool_handlers(
     if not connector_cls:
         return {}
     instance = connector_cls.__new__(connector_cls)
-    instance.config = connector_config or {}
+    instance.config = extract_connector_config(connector_name, connector_config)
     instance._tool_registry = {}
     try:
         instance._register_tools()
@@ -1424,7 +1534,7 @@ def _build_tool_index(
 
         # Instantiate just to read the tool registry
         instance = connector_cls.__new__(connector_cls)
-        instance.config = connector_config or {}
+        instance.config = extract_connector_config(connector_name, connector_config)
         instance._tool_registry = {}
         try:
             instance._register_tools()

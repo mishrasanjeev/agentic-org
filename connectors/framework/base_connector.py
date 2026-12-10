@@ -40,6 +40,15 @@ _GCP_SECRET_RE = re.compile(
     r"^gcp://projects/(?P<project>[^/]+)/secrets/(?P<secret>[^/]+)/versions/(?P<version>[^/]+)$"
 )
 
+# Redact query-string credentials (e.g. ?key=AIza... or &access_token=...) and bearer headers
+# that httpx exception messages can include verbatim.
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|client[_-]?secret|secret|password|sig|signature)=)([^&#\s'\"]+)"
+)
+_HEADER_SECRET_RE = re.compile(
+    r"(?i)\b(authorization|bearer|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token)\b\s*[:=]\s*['\"]?([A-Za-z0-9._\-]{8,})"
+)
+
 
 class _GuardedAsyncClient(httpx.AsyncClient):
     """httpx client that validates the final request URL before network egress."""
@@ -201,7 +210,15 @@ class BaseConnector(abc.ABC):
             return {"status": "not_connected"}
         # enterprise-gate: broad-except-ok reason=connector-health-boundary-reports-unhealthy
         except Exception as e:
-            return {"status": "unhealthy", "error": str(e)}
+            return {"status": "unhealthy", "error": self._sanitize_health_error(e)}
+
+    @staticmethod
+    def _sanitize_health_error(exc: BaseException) -> str:
+        """Strip query-string credentials and bearer tokens from exception text."""
+        text = str(exc)
+        text = _QUERY_SECRET_RE.sub(r"\1[redacted]", text)
+        text = _HEADER_SECRET_RE.sub(r"\1=[redacted]", text)
+        return text
 
     async def execute_tool(self, tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
         """Execute a registered tool function."""
@@ -296,6 +313,11 @@ class BaseConnector(abc.ABC):
         """Perform authentication. Must set self._auth_headers.
         Use self._get_secret(key) to retrieve credentials — never hardcode tokens."""
 
+    def _requires_dns_validation(self) -> bool:
+        from core.test_doubles import fake_connectors  # noqa: PLC0415 - lazy keeps prod cold-path lean
+
+        return not fake_connectors.is_active()
+
     def _connector_transport_and_dns(self) -> tuple[Any, bool]:
         # Foundation #7 PR-D: hermetic-CI seam. When the env flag
         # is set, route every connector HTTP call through the
@@ -347,7 +369,7 @@ class BaseConnector(abc.ABC):
     async def _get(self, path: str, params: dict | None = None) -> dict[str, Any]:
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("GET", path)
+        await self._validate_request_url_async("GET", path)
         resp = await self._client.get(path, params=params)
         resp.raise_for_status()
         return self._response_json(resp)
@@ -355,7 +377,7 @@ class BaseConnector(abc.ABC):
     async def _post(self, path: str, data: dict | None = None) -> dict[str, Any]:
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("POST", path)
+        await self._validate_request_url_async("POST", path)
         resp = await self._client.post(path, json=data)
         resp.raise_for_status()
         return self._response_json(resp)
@@ -367,7 +389,7 @@ class BaseConnector(abc.ABC):
         """
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("POST", path)
+        await self._validate_request_url_async("POST", path)
         resp = await self._client.post(path, data=data)
         resp.raise_for_status()
         return self._response_json(resp)
@@ -381,7 +403,7 @@ class BaseConnector(abc.ABC):
             raise RuntimeError("Connector not connected")
         params = params or {}
         params.setdefault("$format", "json")
-        self._validate_request_url("GET", path)
+        await self._validate_request_url_async("GET", path)
         resp = await self._client.get(path, params=params)
         resp.raise_for_status()
         body = resp.json()
@@ -400,7 +422,7 @@ class BaseConnector(abc.ABC):
         """
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("POST", "")
+        await self._validate_request_url_async("POST", "")
         resp = await self._client.post(
             "",
             content=xml_body.encode("utf-8"),
@@ -412,7 +434,7 @@ class BaseConnector(abc.ABC):
     async def _put(self, path: str, data: dict | None = None) -> dict[str, Any]:
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("PUT", path)
+        await self._validate_request_url_async("PUT", path)
         resp = await self._client.put(path, json=data)
         resp.raise_for_status()
         return self._response_json(resp)
@@ -420,7 +442,7 @@ class BaseConnector(abc.ABC):
     async def _patch(self, path: str, data: dict | None = None) -> dict[str, Any]:
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("PATCH", path)
+        await self._validate_request_url_async("PATCH", path)
         resp = await self._client.patch(path, json=data)
         resp.raise_for_status()
         return self._response_json(resp)
@@ -428,19 +450,45 @@ class BaseConnector(abc.ABC):
     async def _delete(self, path: str) -> dict[str, Any]:
         if not self._client:
             raise RuntimeError("Connector not connected")
-        self._validate_request_url("DELETE", path)
+        await self._validate_request_url_async("DELETE", path)
         resp = await self._client.delete(path)
         resp.raise_for_status()
         return self._response_json(resp)
+
+    async def _validate_request_url_async(self, method: str, path: str) -> None:
+        if not self._client:
+            raise RuntimeError("Connector not connected")
+        if not isinstance(self._client, httpx.AsyncClient):
+            return
+        # When the standard _GuardedAsyncClient is installed, its send() method
+        # enforces async egress validation (loop.getaddrinfo) on every request.
+        # Skipping pre-validation here avoids a redundant sync DNS lookup and a
+        # discarded transport allocation on every hot-path call.
+        if isinstance(self._client, _GuardedAsyncClient):
+            return
+        # Preserve test/subclass overrides of _validate_request_url when a plain
+        # httpx.AsyncClient was injected directly.
+        if (
+            "_validate_request_url" in self.__dict__
+            or type(self)._validate_request_url is not BaseConnector._validate_request_url
+        ):
+            self._validate_request_url(method, path)
+            return
+        request = self._client.build_request(method, path)
+        await self._validate_connector_egress_url_async(
+            str(request.url),
+            require_dns=self._requires_dns_validation(),
+        )
 
     def _validate_request_url(self, method: str, path: str) -> None:
         if not self._client:
             raise RuntimeError("Connector not connected")
         if not isinstance(self._client, httpx.AsyncClient):
             return
+        if isinstance(self._client, _GuardedAsyncClient):
+            return
         request = self._client.build_request(method, path)
-        _, require_dns = self._connector_transport_and_dns()
-        self._validate_connector_egress_url(str(request.url), require_dns=require_dns)
+        self._validate_connector_egress_url(str(request.url), require_dns=self._requires_dns_validation())
 
     def _validate_connector_egress_url(self, url: str, *, require_dns: bool = True) -> None:
         _validate_connector_egress_url(url, connector_name=self.name, require_dns=require_dns)

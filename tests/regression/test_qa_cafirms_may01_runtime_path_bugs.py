@@ -76,7 +76,7 @@ async def test_bug_01_local_protocol_error_evicts_cache_and_retries() -> None:
 
     # Pre-populate the cache with a stale instance.
     stale = _StaleConnector({})
-    cache_key = '_global:_global:fake_connector:{"foo": "bar"}'
+    cache_key = tool_adapter._connector_cache_key(None, None, "fake_connector", {"foo": "bar"})
     tool_adapter._connector_cache[cache_key] = stale
 
     with patch.object(

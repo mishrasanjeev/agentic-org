@@ -572,6 +572,7 @@ class ToolGateway:
 
                 from core.database import get_tenant_session
                 from core.models.company import Company
+                from core.models.connector import Connector
                 from core.models.connector_config import ConnectorConfig
 
                 tid = _uuid.UUID(tenant_id) if isinstance(tenant_id, str) else tenant_id
@@ -593,6 +594,20 @@ class ToolGateway:
                             )
                             return None
                 async with get_tenant_session(tid, company_uuid) as session:
+                    conn_status_result = await session.execute(
+                        select(Connector.status).where(
+                            Connector.tenant_id == tid,
+                            Connector.name == connector_name,
+                        )
+                    )
+                    conn_status = conn_status_result.scalar_one_or_none()
+                    if isinstance(conn_status, str) and conn_status.lower() == "deleted":
+                        logger.warning(
+                            "connector_deleted_refused",
+                            tenant_id=str(tid),
+                            connector=connector_name,
+                        )
+                        return None
                     # Preferred: encrypted connector config
                     cc_result = await session.execute(
                         select(ConnectorConfig).where(
@@ -645,3 +660,38 @@ class ToolGateway:
                     error=str(e),
                 )
                 return None
+
+    async def invalidate_connector(
+        self,
+        tenant_id: str,
+        connector_name: str,
+        company_id: str | None = None,
+    ) -> int:
+        """Evict cached connector instance(s) for a tenant and disconnect their HTTP clients."""
+        matching_keys = [
+            key
+            for key in list(self._connectors)
+            if isinstance(key, tuple)
+            and len(key) == 3
+            and key[0] == tenant_id
+            and key[2] == connector_name
+            and (company_id is None or key[1] == company_id)
+        ]
+        evicted = 0
+        for key in matching_keys:
+            instance = self._connectors.pop(key, None)
+            if instance is None:
+                continue
+            evicted += 1
+            disconnect = getattr(instance, "disconnect", None)
+            if callable(disconnect):
+                try:
+                    await disconnect()
+                # enterprise-gate: broad-except-ok reason=connector-cache-eviction-disconnect-is-best-effort
+                except Exception as exc:
+                    logger.warning(
+                        "connector_disconnect_failed_on_evict",
+                        connector=connector_name,
+                        error=str(exc),
+                    )
+        return evicted
