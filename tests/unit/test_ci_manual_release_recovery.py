@@ -31,7 +31,7 @@ def _release_condition(job: dict) -> None:
 
 def test_manual_release_recovery_and_production_e2e_are_separate_opt_ins() -> None:
     inputs = _workflow()["on"]["workflow_dispatch"]["inputs"]
-    for name in ("validate_release_artifacts", "run_post_deploy_e2e"):
+    for name in ("validate_release_artifacts", "run_post_deploy_e2e", "deploy_production"):
         assert inputs[name]["type"] == "boolean"
         assert inputs[name]["default"] is False
         assert inputs[name]["required"] is False
@@ -52,9 +52,26 @@ def test_recovery_requires_explicit_opt_in_main_or_tag_and_normal_dependencies(n
 
 def test_recovery_does_not_enable_production_deployment_or_e2e() -> None:
     jobs = _workflow()["jobs"]
-    assert jobs["deploy-production"]["if"].strip() == (
-        "${{ false && needs.classify-changes.outputs.docs_only != 'true' }}"
+    deploy_job = jobs["deploy-production"]
+    deploy_if = " ".join(deploy_job["if"].split())
+    assert "validate_release_artifacts" not in deploy_if
+    assert "needs.classify-changes.outputs.docs_only != 'true'" in deploy_if
+    assert "inputs.deploy_production == true" in deploy_if
+    assert "github.event_name == 'push'" in deploy_if
+    assert deploy_job["concurrency"] == {
+        "group": "production-deploy",
+        "cancel-in-progress": False,
+    }
+    assert deploy_job["permissions"] == {"id-token": "write", "contents": "read"}
+    rollout_step = next(
+        s for s in deploy_job["steps"] if s.get("name") == "Roll out Cloud Run production release"
     )
+    assert rollout_step["env"]["CLOUD_RUN_REGION"] == "asia-southeast1"
+    assert "GAR_REGION" in rollout_step["env"]
+    assert "scripts/deploy_cloud_run.sh" in rollout_step["run"]
+    assert "--skip-build" in rollout_step["run"]
+    assert "--with-migrations" in rollout_step["run"]
+    assert "${{" not in rollout_step["run"]
     assert "inputs.run_post_deploy_e2e == true" in jobs["e2e-tests"]["if"]
     assert "validate_release_artifacts" not in jobs["e2e-tests"]["if"]
     assert jobs["build"]["permissions"] == {"id-token": "write", "contents": "read"}
@@ -72,3 +89,15 @@ def test_release_condition_contract_rejects_missing_guards(change: str) -> None:
     job["if"] = job["if"].replace(old, new)
     with pytest.raises(AssertionError):
         _release_condition(job)
+
+
+def test_container_hygiene_contracts() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "--start-period=60s" in dockerfile
+
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "**/__pycache__/" in dockerignore
+    assert "**/*.py[cod]" in dockerignore
+
+    trivy = yaml.safe_load((ROOT / ".trivyignore.yaml").read_text(encoding="utf-8"))
+    assert trivy.get("vulnerabilities") == []
