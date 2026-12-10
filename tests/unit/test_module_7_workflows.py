@@ -153,7 +153,9 @@ def test_tc_wf_003_run_returns_immediate_running_status() -> None:
         "@router.", 1
     )[0]
     assert 'status="running"' in run_block
-    assert "background_tasks.add_task(" in run_block
+    assert "background_tasks.add_task(" in run_block or (
+        "dispatch_durable_or_fallback(" in run_block and "background_tasks=" in run_block
+    )
     assert "_execute_workflow_bg" in run_block
     # Response has the documented shape.
     assert '"run_id": str(run.id)' in run_block
