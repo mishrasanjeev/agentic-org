@@ -182,3 +182,56 @@ class TestPluralClientCacheAndSharedKpiRedis:
         assert res["safe"] is True
         assert len(observed_threads) == 2
         assert all(tid != main_thread_id for tid in observed_threads)
+
+    def test_get_kms_and_toxicity_classifier_initialize_once_under_lock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sys
+        import types
+
+        # Exercise core/crypto/envelope.py:_get_kms() under concurrency
+        monkeypatch.setattr(envelope_mod, "_kms_client", None)
+        kms_calls = 0
+
+        class _FakeKMSClient:
+            def __init__(self) -> None:
+                nonlocal kms_calls
+                time.sleep(0.01)
+                kms_calls += 1
+
+        fake_kms_mod = types.ModuleType("google.cloud.kms")
+        fake_kms_mod.KeyManagementServiceClient = _FakeKMSClient  # type: ignore[attr-defined]
+        fake_cloud_mod = types.ModuleType("google.cloud")
+        fake_cloud_mod.kms = fake_kms_mod  # type: ignore[attr-defined]
+        fake_google_mod = types.ModuleType("google")
+        fake_google_mod.cloud = fake_cloud_mod  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "google", fake_google_mod)
+        monkeypatch.setitem(sys.modules, "google.cloud", fake_cloud_mod)
+        monkeypatch.setitem(sys.modules, "google.cloud.kms", fake_kms_mod)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            kms_clients = [f.result() for f in [pool.submit(envelope_mod._get_kms) for _ in range(4)]]
+        assert kms_calls == 1
+        assert len({id(c) for c in kms_clients}) == 1
+        # Fast path returns cached singleton
+        assert envelope_mod._get_kms() is kms_clients[0]
+
+        # Exercise core/content_safety/checker.py:_get_toxicity_classifier() under concurrency
+        monkeypatch.setattr(checker_mod, "_toxicity_classifier", None)
+        monkeypatch.setattr(checker_mod, "_TRANSFORMERS_AVAILABLE", True)
+        tox_calls = 0
+
+        def _fake_pipeline(*_args, **_kwargs):
+            nonlocal tox_calls
+            time.sleep(0.01)
+            tox_calls += 1
+            return object()
+
+        monkeypatch.setattr(checker_mod, "hf_pipeline", _fake_pipeline, raising=False)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            classifiers = [
+                f.result() for f in [pool.submit(checker_mod._get_toxicity_classifier) for _ in range(4)]
+            ]
+        assert tox_calls == 1
+        assert len({id(c) for c in classifiers}) == 1
+        assert checker_mod._get_toxicity_classifier() is classifiers[0]
