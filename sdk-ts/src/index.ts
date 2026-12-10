@@ -171,7 +171,11 @@ class HttpClient {
   private timeout: number;
 
   constructor(baseUrl: string, headers: Record<string, string>, timeout: number) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    let trimmed = baseUrl;
+    while (trimmed.endsWith("/")) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    this.baseUrl = trimmed;
     this.headers = headers;
     this.timeout = timeout;
   }
