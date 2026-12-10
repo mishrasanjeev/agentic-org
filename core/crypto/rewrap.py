@@ -96,6 +96,22 @@ def _active_kid() -> str:
     return keyring[0][0]
 
 
+def _known_kids() -> tuple[str, ...]:
+    """Return the non-secret key IDs present in the configured keyring plus 'legacy'."""
+    return tuple(dict.fromkeys([*(kid for kid, _ in _load_keyring()), "legacy"]))
+
+
+def _audit_kid_label(raw_kids: list[str] | str | None, known_kids: tuple[str, ...]) -> str:
+    """Map stamped key IDs strictly onto configured keyring IDs for audit output.
+
+    Prevents any byte sliced from an encrypted column or secret-named JSON key
+    from flowing directly into stdout logs.
+    """
+    candidates = [raw_kids] if isinstance(raw_kids, str) else list(raw_kids or [])
+    matched = [known for known in known_kids if known in candidates]
+    return ",".join(sorted(matched)) if matched else "unknown"
+
+
 def _stamp_kid(ciphertext: str | None) -> str | None:
     """Return the key id stamped in the ciphertext, or 'legacy' if unstamped.
 
@@ -509,6 +525,7 @@ async def run(
 ) -> int:
     """Main rewrap loop. Returns process exit code."""
     active_kid = _active_kid()
+    known_kids = _known_kids()
     print(f"active key id: {active_kid}")
     columns = [(label, dotted) for label, dotted in _SCANNERS if only_column is None or label == only_column]
     if only_column is not None and not columns:
@@ -598,12 +615,12 @@ async def run(
                                 )
                                 if not old_kids:
                                     continue
-                                old_kid: str | None = ",".join(sorted(set(old_kids)))
+                                audit_old_kid = _audit_kid_label(old_kids, known_kids)
                             else:
                                 ct = _extract_ciphertext(label, raw)
                                 if ct is None:
                                     continue
-                                old_kid = _stamp_kid(ct)
+                                audit_old_kid = _audit_kid_label(_stamp_kid(ct), known_kids)
                                 try:
                                     plaintext = decrypt_credential(ct)
                                 # enterprise-gate: broad-except-ok reason=rewrap-decrypt-failure-rolls-back-scoped-batch
@@ -612,13 +629,13 @@ async def run(
                                         "rewrap_decrypt_failed",
                                         column=label,
                                         row_id=str(row_id),
-                                        old_kid=old_kid,
+                                        old_kid=audit_old_kid,
                                         tenant_id=str(scope.tenant_id),
                                         company_id=(str(scope.company_id) if scope.company_id is not None else None),
                                     )
                                     raise _RewrapRowError(
                                         f"decrypt failed on {label} row {row_id} "
-                                        f"(stamp={old_kid!r}): "
+                                        f"(stamp={audit_old_kid!r}): "
                                         f"{type(exc).__name__}: {exc}"
                                     ) from exc
                                 new_ct = encrypt_credential(plaintext)
@@ -640,7 +657,7 @@ async def run(
                                         "row_id": str(row_id),
                                         "tenant_id": str(scope.tenant_id),
                                         "company_id": (str(scope.company_id) if scope.company_id is not None else None),
-                                        "old_kid": old_kid,
+                                        "old_kid": audit_old_kid,
                                         "new_kid": active_kid,
                                     }
                                 )
