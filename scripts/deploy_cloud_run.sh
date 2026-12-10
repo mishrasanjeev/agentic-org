@@ -864,7 +864,7 @@ if [[ $CREATE_MIGRATE_JOB -eq 1 ]]; then
       --image="$API_IMAGE" \
       --command="python" \
       --args="scripts/alembic_migrate.py" \
-      --set-env-vars="AGENTICORG_ENABLE_LEGACY_STARTUP_DDL=0"
+      --update-env-vars="AGENTICORG_ENABLE_LEGACY_STARTUP_DDL=0"
   else
     run gcloud run jobs create "$MIGRATE_JOB" \
       --project="$GCP_PROJECT_ID" \

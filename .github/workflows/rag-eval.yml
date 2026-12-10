@@ -69,25 +69,34 @@ jobs:
           python -m pip check
       - name: Resolve tenant UUID
         id: tenant
+        env:
+          INPUT_TENANT: ${{ inputs.tenant }}
+          PROD_TENANT_UUID: ${{ secrets.RAG_EVAL_PROD_TENANT_UUID }}
         run: |
-          TID="${{ inputs.tenant }}"
+          set -euo pipefail
+          TID="${INPUT_TENANT}"
           if [ -z "$TID" ]; then
-            TID="${{ secrets.RAG_EVAL_PROD_TENANT_UUID }}"
+            TID="${PROD_TENANT_UUID}"
           fi
           if [ -z "$TID" ]; then
             echo "::notice::RAG_EVAL_PROD_TENANT_UUID not set — skipping live gate"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
+            if [[ ! "$TID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+              echo "::error::Invalid tenant UUID format" >&2
+              exit 1
+            fi
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "tenant=$TID" >> "$GITHUB_OUTPUT"
           fi
       - name: Run live gate
         if: steps.tenant.outputs.skip == 'false'
         env:
-          AGENTICORG_DATABASE_URL: ${{ secrets.AGENTICORG_DATABASE_URL }}
+          AGENTICORG_DB_URL: ${{ secrets.AGENTICORG_DB_URL || secrets.AGENTICORG_DATABASE_URL }}
           AGENTICORG_REDIS_URL: ${{ secrets.AGENTICORG_REDIS_URL }}
+          TENANT_UUID: ${{ steps.tenant.outputs.tenant }}
         run: |
-          python scripts/rag_eval.py --tenant "${{ steps.tenant.outputs.tenant }}" --format json --output /tmp/rag_eval.json
+          python scripts/rag_eval.py --tenant "$TENANT_UUID" --format json --output /tmp/rag_eval.json
       - name: Upload report
         if: steps.tenant.outputs.skip == 'false'
         uses: actions/upload-artifact@v7
