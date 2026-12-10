@@ -43,6 +43,22 @@ const GRANTEX_TOKEN = process.env.AGENTICORG_GRANTEX_TOKEN ?? "";
 const COMMERCE_ONLY = /^(1|true|yes)$/i.test(process.env.AGENTICORG_MCP_COMMERCE_ONLY ?? "");
 const UCP_PROFILE_URL = process.env.AGENTICORG_UCP_PROFILE_URL ?? "";
 const UCP_AGENT_PROFILE = process.env.AGENTICORG_UCP_AGENT_PROFILE ?? "";
+const _parsedTimeoutMs = Number(process.env.AGENTICORG_MCP_TIMEOUT_MS ?? "30000");
+const REQUEST_TIMEOUT_MS =
+  Number.isFinite(_parsedTimeoutMs) && _parsedTimeoutMs > 0 ? Math.floor(_parsedTimeoutMs) : 30_000;
+
+function encodePathSegment(value: string, label: string): string {
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    /[/\\?#\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    throw new Error(`Invalid ${label}: must be a single non-empty path segment`);
+  }
+  return encodeURIComponent(trimmed);
+}
 
 function authHeaders(): Record<string, string> {
   const token = GRANTEX_TOKEN || API_KEY;
@@ -56,7 +72,10 @@ function authHeaders(): Record<string, string> {
 }
 
 async function apiGet(path: string): Promise<unknown> {
-  const resp = await fetch(`${BASE_URL}${path}`, { headers: authHeaders() });
+  const resp = await fetch(`${BASE_URL}${path}`, {
+    headers: authHeaders(),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   return resp.json();
 }
@@ -66,6 +85,7 @@ async function apiPost(path: string, body: unknown): Promise<unknown> {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   return resp.json();
@@ -99,7 +119,7 @@ server.tool(
   "List agent records returned by the configured endpoint. Optionally filter by domain.",
   { domain: z.string().optional().describe("Filter by domain: finance, hr, marketing, ops") },
   async ({ domain }) => {
-    const params = domain ? `?domain=${domain}` : "";
+    const params = domain ? `?${new URLSearchParams({ domain }).toString()}` : "";
     const data = (await apiGet(`/api/v1/agents${params}`)) as any;
     const agents = data.items ?? data;
     const summary = agents.map((a: any) => ({
@@ -145,7 +165,8 @@ server.tool(
     agent_id: z.string().describe("UUID of the agent"),
   },
   async ({ agent_id }) => {
-    const data = await apiGet(`/api/v1/agents/${agent_id}`);
+    const safeId = encodePathSegment(agent_id, "agent_id");
+    const data = await apiGet(`/api/v1/agents/${safeId}`);
     return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
   },
 );

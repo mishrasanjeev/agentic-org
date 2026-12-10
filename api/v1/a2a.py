@@ -54,6 +54,7 @@ async def agent_card():
     This is the discovery endpoint -- external systems fetch this to learn
     what agents are available and how to authenticate.
     """
+    from api.v1.product_facts import _version_from_pyproject
     from core.config import grantex_base_url_for_env
 
     # Same per-environment origin the auth middleware validates against
@@ -66,7 +67,7 @@ async def agent_card():
         "description": "Enterprise AI agents for Finance, HR, Marketing, and Operations. "
         "50+ agents, 1000+ integrations, 54 native connectors. HITL governance on every critical decision.",
         "url": f"{base_url}/api/v1/a2a",
-        "version": "4.0.0",
+        "version": _version_from_pyproject(),
         "protocol": "agenticorg-legacy-task-api",
         "capabilities": {
             "tasks": True,

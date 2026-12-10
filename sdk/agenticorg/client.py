@@ -11,6 +11,13 @@ from urllib.parse import quote
 import httpx
 
 _CASE_REF_RE = re.compile(r"^case_[0-9a-f]{24}$")
+_FORBIDDEN_SEGMENT_CHARS = re.compile(r"[/\\?#\x00-\x1f\x7f]")
+
+
+def _encode_segment(value: str, label: str) -> str:
+    if not value or value in {".", ".."} or _FORBIDDEN_SEGMENT_CHARS.search(value):
+        raise ValueError(f"Invalid {label}: must be a single non-empty path segment")
+    return quote(value, safe="")
 
 
 @dataclass
@@ -170,7 +177,7 @@ class _AgentsResource:
 
     def get(self, agent_id: str) -> dict[str, Any]:
         """Get agent details."""
-        resp = self._http.get(f"/api/v1/agents/{agent_id}")
+        resp = self._http.get(f"/api/v1/agents/{_encode_segment(agent_id, 'agent_id')}")
         resp.raise_for_status()
         return resp.json()
 
@@ -214,7 +221,8 @@ class _AgentsResource:
 
         # If it looks like a UUID, use the direct agent run endpoint
         if "-" in agent_id_or_type and len(agent_id_or_type) > 30:
-            resp = self._http.post(f"/api/v1/agents/{agent_id_or_type}/run", json=payload)
+            safe_id = _encode_segment(agent_id_or_type, "agent_id")
+            resp = self._http.post(f"/api/v1/agents/{safe_id}/run", json=payload)
         else:
             # Use A2A task endpoint for agent type. The server requires
             # company_id here (400 otherwise); fail fast client-side.
@@ -274,19 +282,25 @@ class _ConnectorsResource:
         return data.get("items", data) if isinstance(data, dict) else data
 
     def get(self, connector_id: str) -> dict[str, Any]:
-        resp = self._http.get(f"/api/v1/connectors/{connector_id}")
+        resp = self._http.get(
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
     def health(self, connector_id: str) -> dict[str, Any]:
         """Read the connector's tenant-scoped health state."""
-        resp = self._http.get(f"/api/v1/connectors/{connector_id}/health")
+        resp = self._http.get(
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/health"
+        )
         resp.raise_for_status()
         return resp.json()
 
     def test(self, connector_id: str) -> dict[str, Any]:
         """Run the backend's explicit connector connection test."""
-        resp = self._http.post(f"/api/v1/connectors/{connector_id}/test")
+        resp = self._http.post(
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/test"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -402,7 +416,9 @@ class _A2AResource:
         return resp.json()
 
     def revoke_buyer_access(self, access_id: str) -> dict[str, Any]:
-        resp = self._http.delete(f"/api/v1/a2a/commerce/buyer-access/{access_id}")
+        resp = self._http.delete(
+            f"/api/v1/a2a/commerce/buyer-access/{_encode_segment(access_id, 'access_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -541,7 +557,9 @@ class _WorkflowsResource:
 
     def get(self, workflow_id: str) -> dict[str, Any]:
         """Get a workflow definition."""
-        resp = self._http.get(f"/api/v1/workflows/{workflow_id}")
+        resp = self._http.get(
+            f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -553,7 +571,7 @@ class _WorkflowsResource:
     ) -> dict[str, Any]:
         """Start a workflow run."""
         resp = self._http.post(
-            f"/api/v1/workflows/{workflow_id}/run",
+            f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}/run",
             json={"payload": payload or {}},
         )
         resp.raise_for_status()
@@ -561,13 +579,17 @@ class _WorkflowsResource:
 
     def get_run(self, run_id: str) -> dict[str, Any]:
         """Get workflow run status and step outputs."""
-        resp = self._http.get(f"/api/v1/workflows/runs/{run_id}")
+        resp = self._http.get(
+            f"/api/v1/workflows/runs/{_encode_segment(run_id, 'run_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
     def cancel_run(self, run_id: str) -> dict[str, Any]:
         """Request cancellation of a workflow run."""
-        resp = self._http.post(f"/api/v1/workflows/runs/{run_id}/cancel")
+        resp = self._http.post(
+            f"/api/v1/workflows/runs/{_encode_segment(run_id, 'run_id')}/cancel"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -620,7 +642,9 @@ class _KnowledgeResource:
 
     def delete(self, document_id: str) -> dict[str, Any]:
         """Delete one tenant knowledge document."""
-        resp = self._http.delete(f"/api/v1/knowledge/documents/{document_id}")
+        resp = self._http.delete(
+            f"/api/v1/knowledge/documents/{_encode_segment(document_id, 'document_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -702,7 +726,7 @@ class _RPAResource:
     def run(self, script_id: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Run an RPA script. The selected script may perform external actions."""
         resp = self._http.post(
-            f"/api/v1/rpa/scripts/{script_id}/run",
+            f"/api/v1/rpa/scripts/{_encode_segment(script_id, 'script_id')}/run",
             json={"params": params or {}},
         )
         resp.raise_for_status()
@@ -724,18 +748,25 @@ class _BridgesResource:
         return resp.json()
 
     def status(self, bridge_id: str) -> dict[str, Any]:
-        resp = self._http.get(f"/api/v1/bridge/{bridge_id}/status")
+        resp = self._http.get(
+            f"/api/v1/bridge/{_encode_segment(bridge_id, 'bridge_id')}/status"
+        )
         resp.raise_for_status()
         return resp.json()
 
     def deregister(self, bridge_id: str) -> dict[str, Any]:
-        resp = self._http.delete(f"/api/v1/bridge/{bridge_id}")
+        resp = self._http.delete(
+            f"/api/v1/bridge/{_encode_segment(bridge_id, 'bridge_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
     def route(self, connector_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Route an explicit request to a registered local bridge."""
-        resp = self._http.post(f"/api/v1/bridge/route/{connector_type}", json=payload)
+        resp = self._http.post(
+            f"/api/v1/bridge/route/{_encode_segment(connector_type, 'connector_type')}",
+            json=payload,
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -752,7 +783,9 @@ class _CommerceResource:
         return resp.json()
 
     def onboarding_packet(self, packet_id: str) -> dict[str, Any]:
-        resp = self._http.get(f"{self._PREFIX}/seller-agents/onboarding-packets/{packet_id}")
+        resp = self._http.get(
+            f"{self._PREFIX}/seller-agents/onboarding-packets/{_encode_segment(packet_id, 'packet_id')}"
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -831,7 +864,10 @@ class _CommerceResource:
         params = {"merchant_id": merchant_id, "seller_agent_id": seller_agent_id}
         if buyer_agent_id:
             params["buyer_agent_id"] = buyer_agent_id
-        resp = self._http.get(f"{self._PREFIX}/protocol-adapters/{surface}", params=params)
+        resp = self._http.get(
+            f"{self._PREFIX}/protocol-adapters/{_encode_segment(surface, 'surface')}",
+            params=params,
+        )
         resp.raise_for_status()
         return resp.json()
 

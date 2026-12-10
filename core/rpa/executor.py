@@ -14,6 +14,9 @@ import asyncio
 import base64
 import contextlib
 import importlib
+import inspect
+import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,7 @@ import structlog
 
 from core.config import settings
 from core.runtime_capacity import AsyncCapacityGate, CapacityLimitError
+from rpa.egress_guard import apply_playwright_route_guard
 
 logger = structlog.get_logger()
 
@@ -40,6 +44,7 @@ except ImportError:
 # Script discovery root
 # ---------------------------------------------------------------------------
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent.parent / "rpa" / "scripts"
+_SCRIPT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 # Default execution timeout (seconds)
 DEFAULT_TIMEOUT_S = 60
@@ -122,8 +127,31 @@ async def _execute_rpa_script(
             "error": "playwright is not installed. Install with: pip install playwright && playwright install chromium",
         }
 
-    # Dynamically import the script module
+    # Validate script_name before dynamic import to prevent path/module traversal
+    # or importing private helpers such as _registry / __init__.
+    if not isinstance(script_name, str) or not _SCRIPT_NAME_RE.fullmatch(script_name):
+        return {
+            "success": False,
+            "data": None,
+            "screenshots": [],
+            "elapsed_ms": 0,
+            "error": f"Invalid RPA script name: {script_name!r}",
+        }
+
     module_path = f"rpa.scripts.{script_name}"
+    script_file = (_SCRIPTS_DIR / f"{script_name}.py").resolve()
+    scripts_root = _SCRIPTS_DIR.resolve()
+    if module_path not in sys.modules and (
+        script_file.parent != scripts_root or not script_file.is_file()
+    ):
+        return {
+            "success": False,
+            "data": None,
+            "screenshots": [],
+            "elapsed_ms": 0,
+            "error": f"RPA script '{script_name}' not found in {_SCRIPTS_DIR}",
+        }
+
     try:
         script_module = importlib.import_module(module_path)
     except ModuleNotFoundError as exc:
@@ -171,6 +199,12 @@ async def _execute_rpa_script(
             )
             context.set_default_timeout(timeout_s * 1000)
             page = await context.new_page()
+
+            # Enforce SSRF / DNS-rebinding egress protection centrally for every RPA script.
+            if hasattr(page, "route"):
+                guard_res = apply_playwright_route_guard(page)
+                if inspect.isawaitable(guard_res):
+                    await guard_res
 
             def _on_navigation(frame: Any) -> None:
                 if getattr(frame, "parent_frame", None) is not None:

@@ -337,4 +337,43 @@ for (const expected of [
   assert.ok(calls.some((call) => call.path === expected), `missing call to ${expected}`);
 }
 
+// Path-segment injection rejection
+for (const bad of ["../admin", "foo/bar", "id?x=1", "id#frag", "..", ".", ""]) {
+  await assert.rejects(client.agents.get(bad), /Invalid agentId/);
+  await assert.rejects(client.connectors.health(bad), /Invalid connectorId/);
+  await assert.rejects(client.workflows.get(bad), /Invalid workflowId/);
+  await assert.rejects(client.knowledge.delete(bad), /Invalid documentId/);
+  await assert.rejects(client.rpa.run(bad), /Invalid scriptId/);
+  await assert.rejects(client.bridges.status(bad), /Invalid bridgeId/);
+  await assert.rejects(client.commerce.onboardingPacket(bad), /Invalid packetId/);
+}
+
+// Prefixed baseUrl preservation + 204 No Content tolerance
+const origFetch = globalThis.fetch;
+try {
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), method: init.method || "GET" });
+    if (init.method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ items: [{ id: "agent-1" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const prefixedClient = new AgenticOrg({
+    apiKey: "sdk-ts-test-key",
+    baseUrl: "https://proxy.example/agenticorg/",
+  });
+  const list = await prefixedClient.agents.list("finance");
+  assert.equal(list[0].id, "agent-1");
+  assert.equal(seen[0].url, "https://proxy.example/agenticorg/api/v1/agents?domain=finance");
+  const deleted = await prefixedClient.knowledge.delete("doc 1+2");
+  assert.deepEqual(deleted, {});
+  assert.equal(seen[1].url, "https://proxy.example/agenticorg/api/v1/knowledge/documents/doc%201%2B2");
+} finally {
+  globalThis.fetch = origFetch;
+}
+
 console.log(`sdk contract smoke passed (${calls.length} calls)`);
