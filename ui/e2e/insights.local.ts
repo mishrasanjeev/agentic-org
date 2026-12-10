@@ -108,10 +108,7 @@ for (const width of [1440, 390]) {
           expect(state.exports[0].searchParams.get(key)).toBe(value);
         }
         await page.getByRole("button", { name: "Acme Example", exact: true }).click();
-        await Promise.all([
-          page.waitForEvent("load"),
-          page.getByRole("button", { name: "Second Example", exact: true }).click(),
-        ]);
+        await page.getByRole("button", { name: "Second Example", exact: true }).click();
         await expect(page.getByRole("button", { name: "Second Example", exact: true })).toBeVisible({ timeout: 60_000 });
         await expect.poll(() => state.views.at(-1)?.searchParams.get("company_id")).toBe(SECOND_COMPANY);
         const otherTab = await page.context().newPage();

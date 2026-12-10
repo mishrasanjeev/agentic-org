@@ -26,6 +26,7 @@ import {
 import { formatCell } from "@/lib/insights/explorerCells";
 import { MISSING, formatDuration } from "@/lib/insights/format";
 import { STATE_CHIP_CLASSES } from "@/lib/insights/tokens";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 type State =
   | { kind: "loading" }
@@ -41,19 +42,12 @@ function col(
   return { key, title, type, sortable: false, filter: null };
 }
 
-function readCompanyId(): string {
-  try {
-    return localStorage.getItem("company_id") || "";
-  } catch {
-    return "";
-  }
-}
-
 export default function InsightsRun() {
   const { t } = useTranslation();
   const { runId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const at = searchParams.get("at") || "";
+  const companyId = useSelectedCompanyId();
   const [state, setState] = useState<State>({ kind: "loading" });
   // The run debugger (its API is for administrators) steps through the run's LangGraph checkpoints.
   const isAdmin = useOptionalRole() === "admin";
@@ -65,7 +59,7 @@ export default function InsightsRun() {
   async function downloadBundle() {
     setBundle({ kind: "busy" });
     try {
-      const { blob, sha256 } = await exploreApi.runBundle(runId, at, readCompanyId() || undefined);
+      const { blob, sha256 } = await exploreApi.runBundle(runId, at, companyId || undefined);
       saveBlob(blob, `run-${runId}.json`);
       setBundle({ kind: "done", sha256 });
     } catch (e) {
@@ -77,7 +71,7 @@ export default function InsightsRun() {
     let live = true;
     setState({ kind: "loading" });
     exploreApi
-      .run(runId, at, readCompanyId() || undefined)
+      .run(runId, at, companyId || undefined)
       .then((data) => {
         if (live) setState({ kind: "ready", data });
       })
@@ -92,7 +86,7 @@ export default function InsightsRun() {
     return () => {
       live = false;
     };
-  }, [runId, at]);
+  }, [runId, at, companyId]);
 
   const yesNo = { yes: t("insightsExplore.yes"), no: t("insightsExplore.no") };
   const cell = (column: ExplorerColumn, value: unknown) =>

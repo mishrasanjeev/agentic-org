@@ -1,4 +1,5 @@
 import axios from "axios";
+import { setSelectedCompanyId } from "./companyScope";
 const API_BASE = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api/v1`
   : "/api/v1";
@@ -66,20 +67,22 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401 && !isRedirectingTo401) {
-      isRedirectingTo401 = true;
       // SEC-002 (PR-F): cookie is HttpOnly so we can't clear it from
       // JS. The redirect to /login itself is the user-visible signal;
       // the backend will clear/expire the cookie on the next /logout
-      // call (or it expires server-side via JWT TTL). We still purge
-      // legacy localStorage entries in case an older client wrote
-      // them before the PR-F upgrade.
+      // call (or it expires server-side via JWT TTL). We also clear
+      // tenant-scoped company_id and legacy localStorage entries.
       try {
         localStorage.removeItem("token");
         localStorage.removeItem("user");
       } catch {
         // ignore - private browsing or storage disabled
       }
-      window.location.href = "/login";
+      setSelectedCompanyId("");
+      if (window.location.pathname !== "/login") {
+        isRedirectingTo401 = true;
+        window.location.href = "/login";
+      }
     }
     return Promise.reject(error);
   }

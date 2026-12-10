@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import AgentCard from "@/components/AgentCard";
 import KillSwitch from "@/components/KillSwitch";
 import { agentsApi, companiesApi } from "@/lib/api";
+import { setSelectedCompanyId, useSelectedCompanyId } from "@/lib/companyScope";
 import { useAuth } from "@/contexts/AuthContext";
 import { AGENT_CREATOR_ROLES, canManageAgent, isAdminUser } from "@/lib/roles";
 import type { Agent } from "@/types";
@@ -32,21 +33,16 @@ export default function Agents() {
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<any>(null);
   const [totalCount, setTotalCount] = useState(0);
-  const [selectedCompanyId, setSelectedCompanyId] = useState(
-    () => localStorage.getItem("company_id") || "",
-  );
-  const [companyScopeReady, setCompanyScopeReady] = useState(false);
+  const selectedCompanyId = useSelectedCompanyId();
+  const [companyScopeReady, setCompanyScopeReady] = useState(() => Boolean(selectedCompanyId));
 
   useEffect(() => {
+    if (selectedCompanyId) {
+      setCompanyScopeReady(true);
+      return;
+    }
     let cancelled = false;
     (async () => {
-      const stored = localStorage.getItem("company_id") || "";
-      if (stored) {
-        setSelectedCompanyId(stored);
-        setCompanyScopeReady(true);
-        return;
-      }
-
       try {
         const { data } = await companiesApi.list();
         if (cancelled) return;
@@ -57,7 +53,6 @@ export default function Agents() {
             : [];
         const first = list[0]?.id ? String(list[0].id) : "";
         if (first) {
-          localStorage.setItem("company_id", first);
           setSelectedCompanyId(first);
         }
       } catch {
@@ -69,7 +64,7 @@ export default function Agents() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [selectedCompanyId]);
 
   useEffect(() => {
     if (companyScopeReady) {

@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import api, { extractApiError, promptTemplatesApi, agentsApi } from "@/lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentDomainsForUser, isAdminUser, isDomainLocked } from "@/lib/roles";
 import {
@@ -169,9 +170,7 @@ export default function AgentCreate() {
   }
   const [availableConnectors, setAvailableConnectors] = useState<ConnectorOption[]>([]);
   const [connectorIds, setConnectorIds] = useState<string[]>([]);
-  const [selectedCompanyId] = useState(
-    () => localStorage.getItem("company_id") || "",
-  );
+  const selectedCompanyId = useSelectedCompanyId();
 
   // Keep a locked domain inside the user's allowed set (e.g. the session
   // hydrated after first render).

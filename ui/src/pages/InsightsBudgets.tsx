@@ -9,11 +9,12 @@
  * are emailed to the organisation's own recipient and shown in Insights; a
  * tenant-wide monthly budget is also checked against the month's forecast.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import EmptyState from "@/components/insights/EmptyState";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 import { errorStatus, readErrorDetail } from "@/lib/insights/api";
 import { errorCode } from "@/lib/insights/biAccess";
 import {
@@ -45,14 +46,6 @@ const STATE_CLASS: Record<Budget["state"], string> = {
   breached: "bg-destructive/10 text-destructive",
 };
 
-function selectedCompany(): string {
-  try {
-    return localStorage.getItem("company_id") || "";
-  } catch {
-    return "";
-  }
-}
-
 function usd(value: string): string {
   const amount = Number(value);
   return Number.isFinite(amount)
@@ -74,7 +67,7 @@ export default function InsightsBudgets() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const company = useMemo(selectedCompany, []);
+  const company = useSelectedCompanyId();
 
   useEffect(() => {
     let live = true;

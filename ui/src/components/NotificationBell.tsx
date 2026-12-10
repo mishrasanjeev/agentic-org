@@ -1,5 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import api from "../lib/api";
+import { useState, useEffect, useRef } from "react";
+import { Link } from "react-router";
+import { useOptionalRole } from "../contexts/AuthContext";
+import { usePendingApprovals } from "../lib/pendingApprovals";
+import { APPROVAL_ROLES } from "../lib/roles";
 import {
   isPushSupported,
   registerPushSubscription,
@@ -7,53 +10,20 @@ import {
   unregisterPush,
 } from "../lib/push";
 
-interface Approval {
-  id: string;
-  title: string;
-  priority: string;
-  created_at: string;
-}
-
 export default function NotificationBell() {
+  const role = useOptionalRole();
+  const canApprove = APPROVAL_ROLES.includes(role);
+  const { count, items: approvals } = usePendingApprovals(canApprove);
   const [open, setOpen] = useState(false);
-  const [count, setCount] = useState(0);
-  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushSupported] = useState(() => isPushSupported());
   const [toggling, setToggling] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Fetch pending approvals count and recent items
-  const fetchApprovals = useCallback(async () => {
-    try {
-      const { data } = await api.get("/approvals", {
-        params: { status: "pending", per_page: 5 },
-      });
-      setCount(data.total ?? data.items?.length ?? 0);
-      setApprovals(
-        (data.items || []).slice(0, 5).map((item: any) => ({
-          id: item.id,
-          title: item.title || "Pending Approval",
-          priority: item.priority || "normal",
-          created_at: item.created_at || "",
-        }))
-      );
-    } catch {
-      // Silently ignore — user may not have access
-    }
-  }, []);
-
   // Check push registration status on mount
   useEffect(() => {
     isPushRegistered().then(setPushEnabled);
   }, []);
-
-  // Fetch approvals on mount and every 30 seconds
-  useEffect(() => {
-    fetchApprovals();
-    const interval = setInterval(fetchApprovals, 30_000);
-    return () => clearInterval(interval);
-  }, [fetchApprovals]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -190,8 +160,9 @@ export default function NotificationBell() {
               <ul>
                 {approvals.map((item) => (
                   <li key={item.id}>
-                    <a
-                      href="/dashboard/approvals"
+                    <Link
+                      to="/dashboard/approvals"
+                      onClick={() => setOpen(false)}
                       className="flex items-start gap-3 px-4 py-3 hover:bg-muted transition-colors"
                     >
                       <span className="mt-0.5 flex h-2 w-2 shrink-0 rounded-full bg-amber-400" />
@@ -214,7 +185,7 @@ export default function NotificationBell() {
                           )}
                         </p>
                       </div>
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -222,14 +193,17 @@ export default function NotificationBell() {
           </div>
 
           {/* Footer */}
-          <div className="border-t px-4 py-2">
-            <a
-              href="/dashboard/approvals"
-              className="block text-center text-sm font-medium text-primary hover:underline"
-            >
-              View all
-            </a>
-          </div>
+          {canApprove && (
+            <div className="border-t px-4 py-2">
+              <Link
+                to="/dashboard/approvals"
+                onClick={() => setOpen(false)}
+                className="block text-center text-sm font-medium text-primary hover:underline"
+              >
+                View all
+              </Link>
+            </div>
+          )}
         </div>
       )}
     </div>

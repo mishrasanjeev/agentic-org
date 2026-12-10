@@ -7,6 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import api from "@/lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 
 type BadgeVariant = "default" | "success" | "warning" | "destructive" | "secondary" | "outline";
 type ConnectorHealthStatus = "healthy" | "missing" | "expired_auth" | "insufficient_scope" | "stale" | "degraded" | "unknown";
@@ -791,13 +792,14 @@ const PANEL_ALIASES: Record<string, string> = { reconciliation: "kpi-lineage", k
 export default function MarketingOperations() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
+  const companyId = useSelectedCompanyId();
   const [data, setData] = useState<CMOKPIData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [companyId]);
 
   // Open the panel a deep link names, once the data is drawn.
   const panelParam = searchParams.get("panel") || (searchParams.get("kpi") ? "kpis" : null);
@@ -811,10 +813,6 @@ export default function MarketingOperations() {
     setLoading(true);
     setError(null);
     try {
-      // Codex 2026-04-22 multi-company isolation fix — same reason as
-      // the CFO dashboard: the marketing board ignored the company
-      // switcher because it didn't thread company_id through.
-      const companyId = localStorage.getItem("company_id") || "";
       const params = companyId ? { company_id: companyId } : {};
       const resp = await api.get("/kpis/cmo", { params });
       setData(resp.data);

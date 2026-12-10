@@ -16,6 +16,7 @@ import SavedViews from "@/components/insights/SavedViews";
 import SearchPalette from "@/components/insights/SearchPalette";
 import { useTranslation } from "react-i18next";
 import api from "@/lib/api";
+import { useSelectedCompanyId } from "@/lib/companyScope";
 import DataQualityBadge from "@/components/insights/DataQualityBadge";
 import EmptyState from "@/components/insights/EmptyState";
 import ExportMenu from "@/components/insights/ExportMenu";
@@ -70,14 +71,6 @@ type PageState =
   | { kind: "error"; message: string | null };
 
 const PAGE_SIZE = 50;
-
-function readCompanyId(): string {
-  try {
-    return localStorage.getItem("company_id") || "";
-  } catch {
-    return "";
-  }
-}
 
 export default function InsightsExplorer() {
   const { t } = useTranslation();
@@ -160,7 +153,7 @@ export default function InsightsExplorer() {
     1,
     Number.parseInt(searchParams.get("page") || "1", 10) || 1,
   );
-  const companyId = readCompanyId();
+  const companyId = useSelectedCompanyId();
   const filterKey = JSON.stringify(tableFilters);
 
   const query: ExplorerQuery = useMemo(

@@ -1,27 +1,15 @@
-import { useState, useEffect } from "react";
 import { useNavigate } from "react-router";
-import api from "../lib/api";
+import { useOptionalRole } from "../contexts/AuthContext";
+import { usePendingApprovals } from "../lib/pendingApprovals";
+import { APPROVAL_ROLES } from "../lib/roles";
 
 export default function HITLBadge() {
   const navigate = useNavigate();
-  const [count, setCount] = useState(0);
+  const role = useOptionalRole();
+  const canApprove = APPROVAL_ROLES.includes(role);
+  const { count } = usePendingApprovals(canApprove);
 
-  useEffect(() => {
-    const fetchCount = async () => {
-      try {
-        const { data } = await api.get("/approvals", { params: { status: "pending", per_page: 1 } });
-        const total = data?.total ?? (Array.isArray(data) ? data.length : 0);
-        setCount(total);
-      } catch {
-        // Silently fail — badge just won't show
-      }
-    };
-    fetchCount();
-    const interval = setInterval(fetchCount, 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (count === 0) return null;
+  if (!canApprove || count === 0) return null;
   return (
     <button onClick={() => navigate("/dashboard/approvals")}
       className="relative inline-flex items-center px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-sm font-semibold animate-pulse"
