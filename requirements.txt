@@ -80,7 +80,7 @@ langchain==1.5.2
 langchain-core==1.9.2
 langchain-google-genai==4.5.4
 langchain-anthropic==1.9.0
-langchain-openai==1.8.7
+langchain-openai==1.8.8
 # Exact pins, kept in step with pyproject: the sealed checkpoint saver
 # (core/langgraph/checkpoint_postgres.py) is verified against these versions.
 langgraph-checkpoint-postgres==3.2.1
