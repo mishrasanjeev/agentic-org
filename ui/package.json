@@ -32,7 +32,7 @@
     "@radix-ui/react-select": "^2.4.3",
     "@radix-ui/react-switch": "^1.4.3",
     "@radix-ui/react-tabs": "^1.2.3",
-    "@radix-ui/react-tooltip": "^1.4.3",
+    "@radix-ui/react-tooltip": "^1.4.4",
     "@react-oauth/google": "^0.13.5",
     "@tanstack/react-query": "^5.108.6",
     "axios": "^1.22.0",
