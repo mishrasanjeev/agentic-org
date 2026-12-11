@@ -20,8 +20,8 @@ on:
         type: boolean
       deploy_production:
         description: >-
-          Roll out the already-built images for this ref to production Cloud Run
-          (migrations, API, worker, beat, and UI). Requires main branch.
+          Roll out validated images to production Cloud Run (migrations, API,
+          worker and UI; Beat unchanged). Requires main and release validation.
         required: false
         default: false
         type: boolean
@@ -502,19 +502,14 @@ jobs:
           docker push ${{ env.GAR_REGISTRY }}/agenticorg-ui-cloudrun:latest
 
   e2e-tests:
-    needs: [classify-changes, deploy-production]
-    # deploy-production is currently disabled (production is rolled out
-    # manually with scripts/deploy_cloud_run.sh), which used to make this
-    # job unreachable and the "blocking" post-deploy suite dead code. It now
-    # also runs on demand: Actions -> "AgenticOrg CI/CD" -> Run workflow
-    # with run_post_deploy_e2e=true after a manual production release.
+    needs: [classify-changes]
+    # This suite uses a dedicated account and revokes its sessions. A rollout
+    # must not implicitly opt into those production mutations.
     if: |
-      always() &&
       needs.classify-changes.outputs.docs_only != 'true' &&
-      (
-        (github.ref == 'refs/heads/main' && needs.deploy-production.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.run_post_deploy_e2e == true)
-      )
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.run_post_deploy_e2e == true
     # One production run at a time: the last step revokes every session of
     # the E2E account, which would break a second run in progress.
     concurrency:
@@ -777,7 +772,9 @@ jobs:
   approval-gate:
     needs: [classify-changes, build]
     if: |
-      startsWith(github.ref, 'refs/tags/v') &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.deploy_production == true && inputs.validate_release_artifacts == true)) &&
       needs.classify-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -791,23 +788,15 @@ jobs:
   deploy-production:
     needs: [classify-changes, build, integration-tests, security-scan, approval-gate]
     if: |
-      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.deploy_production == true &&
+      inputs.validate_release_artifacts == true &&
       needs.classify-changes.outputs.docs_only != 'true' &&
-      (
-        (
-          github.event_name == 'push' &&
-          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
-          needs.build.result == 'success' &&
-          needs.integration-tests.result == 'success' &&
-          needs.security-scan.result == 'success' &&
-          (needs.approval-gate.result == 'success' || needs.approval-gate.result == 'skipped')
-        ) ||
-        (
-          github.event_name == 'workflow_dispatch' &&
-          inputs.deploy_production == true &&
-          github.ref == 'refs/heads/main'
-        )
-      )
+      needs.build.result == 'success' &&
+      needs.integration-tests.result == 'success' &&
+      needs.security-scan.result == 'success' &&
+      needs.approval-gate.result == 'success'
     concurrency:
       group: production-deploy
       cancel-in-progress: false
@@ -858,7 +847,7 @@ jobs:
       - name: Roll out Cloud Run production release
         # scripts/deploy_cloud_run.sh --with-migrations executes the Cloud Run
         # migrate job running `python scripts/alembic_migrate.py`, then stages
-        # and health-probes API before rolling worker, beat, and UI.
+        # and health-probes API before rolling worker and UI. Beat is excluded.
         env:
           DEPLOY_SHA: ${{ github.sha }}
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -866,8 +855,11 @@ jobs:
           GAR_REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
           GAR_REGISTRY: ${{ env.GAR_REGISTRY }}
           PROD_API_URL: ${{ secrets.PROD_API_URL }}
+          BEAT_SERVICE: ""
+          PRESERVE_CUSTOMER_FLAGS: "1"
         run: |
           set -euo pipefail
+          gcloud auth configure-docker "${GAR_REGION}-docker.pkg.dev" --quiet
           if [[ -n "$PROD_API_URL" ]]; then
             export HEALTH_URL="${PROD_API_URL%/}/api/v1/health"
           fi
@@ -910,7 +902,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
-        with: { node-version: "22.22.0" }
+        with:
+          node-version: "22.22.0"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install locked frontend dependencies
+        run: npm --prefix ui ci --no-audit --no-fund
 
       # Google consumes the deployed sitemap through robots.txt/Search Console.
       # Its Indexing API is not valid for ordinary marketing or documentation pages.

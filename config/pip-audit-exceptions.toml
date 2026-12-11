@@ -29,3 +29,32 @@ package = "grantex-agent-httpsig"
 reason = "Not published to PyPI; installed from a pinned commit of the Grantex repository. Its only dependency (cryptography) is audited here."
 owner = "@mishrasanjeev"
 expires = 2027-01-15
+
+[[exception]]
+id = "GHSA-8w9h-qcf8-jg86"
+package = "orjson"
+reason = "No upstream fix yet in orjson 3.13.0 (PYSEC-2026-4403 / CVE-2026-111182). Not imported directly; FastAPI uses stdlib json on HTTP boundaries. Transitive dependency of langsmith, langgraph-sdk, and langgraph-checkpoint-postgres only."
+owner = "@mishrasanjeev"
+expires = 2027-01-15
+
+[[exception]]
+id = "GHSA-gxwc-9pfr-x84p"
+package = "orjson"
+reason = "No upstream fix yet in orjson 3.13.0 (PYSEC-2026-4404 / CVE-2026-111186). Not imported directly; FastAPI uses stdlib json on HTTP boundaries. Transitive dependency of langsmith, langgraph-sdk, and langgraph-checkpoint-postgres only."
+owner = "@mishrasanjeev"
+expires = 2027-01-15
+
+[[exception]]
+id = "GHSA-xx49-6mph-j9xm"
+package = "orjson"
+reason = "No upstream fix yet in orjson 3.13.0 (PYSEC-2026-4405 / CVE-2026-111189). Requires passing a released C-contiguous memoryview to orjson.loads(); not imported directly and not reachable from untrusted HTTP input."
+owner = "@mishrasanjeev"
+expires = 2027-01-15
+
+[[exception]]
+id = "GHSA-x24x-6cph-g679"
+package = "orjson"
+reason = "No upstream fix yet in orjson 3.13.0 (PYSEC-2026-4406 / CVE-2026-120506). Not imported directly; FastAPI uses stdlib json on HTTP boundaries. Transitive dependency of langsmith, langgraph-sdk, and langgraph-checkpoint-postgres only."
+owner = "@mishrasanjeev"
+expires = 2027-01-15
+
