@@ -267,9 +267,21 @@ PY
 }
 
 image_digest() {
-  gcloud artifacts docker images describe "$1" \
+  local image="$1"
+  local digest
+  digest="$(gcloud artifacts docker images describe "$image" \
     --project="$GCP_PROJECT_ID" \
-    --format="value(image_summary.digest)" 2>/dev/null || true
+    --format="value(image_summary.digest)" 2>/dev/null || true)"
+  if [[ -z "$digest" && "$image" == *:* ]]; then
+    local pkg="${image%:*}"
+    local tag="${image##*:}"
+    digest="$(gcloud artifacts docker images list "$pkg" \
+      --project="$GCP_PROJECT_ID" \
+      --include-tags \
+      --filter="tags:${tag}" \
+      --format="value(version)" 2>/dev/null | head -n 1 || true)"
+  fi
+  echo "$digest"
 }
 
 image_acceptable_digests() {
