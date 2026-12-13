@@ -33,8 +33,8 @@ asyncpg==0.32.0
 # psycopg 3 is the driver langgraph-checkpoint-postgres uses for the agent
 # checkpoint store (core/langgraph/checkpoint_postgres.py). The binary extra
 # bundles libpq so images need no system package.
-psycopg[binary]==3.3.9
-psycopg-pool==3.3.3
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
 alembic==1.20.1
 pgvector==0.5.1
 
@@ -69,7 +69,7 @@ twilio==9.14.0
 stripe==15.6.2
 
 # ─── LLM Providers ──────────────────────────────────────────────────────────
-google-genai==3.7.0
+google-genai==3.8.0
 anthropic==0.125.0
 openai==2.54.0
 
@@ -80,16 +80,16 @@ langchain==1.5.2
 langchain-core==1.9.2
 langchain-google-genai==4.5.4
 langchain-anthropic==1.9.0
-langchain-openai==1.8.7
+langchain-openai==1.8.8
 # Exact pins, kept in step with pyproject: the sealed checkpoint saver
 # (core/langgraph/checkpoint_postgres.py) is verified against these versions.
 langgraph-checkpoint-postgres==3.2.1
 langgraph-checkpoint==4.3.2
-langsmith==0.16.9
+langsmith==0.16.10
 
 # ─── Google Cloud Platform ───────────────────────────────────────────────────
 google-cloud-storage==2.19.0
-google-cloud-secret-manager==2.33.0
+google-cloud-secret-manager==2.34.0
 google-api-python-client==2.203.0
 google-auth==2.63.3
 

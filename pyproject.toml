@@ -75,8 +75,8 @@ dependencies = [
     "psycopg2-binary>=2.9.13",
     # Agent checkpoint store driver (langgraph-checkpoint-postgres); the binary
     # extra bundles libpq.
-    "psycopg[binary]>=3.3.9",
-    "psycopg-pool>=3.3.3",
+    "psycopg[binary]>=3.3.10",
+    "psycopg-pool>=3.3.4",
     "alembic>=1.20.1",
     "redis[hiredis]>=5.2.0",
     "pydantic>=2.14.4",
@@ -96,11 +96,11 @@ dependencies = [
     # Sessions when STRIPE_SECRET_KEY and price IDs are configured.
     "stripe>=15.6.2,<16",
     # Keep the SDK floor aligned with langchain-google-genai 4.5.x.
-    "google-genai>=3.7.0",
+    "google-genai>=3.8.0",
     "anthropic>=0.125.0",
     "openai>=2.54.0",
     "google-cloud-storage>=2.18.0",
-    "google-cloud-secret-manager>=2.33.0",
+    "google-cloud-secret-manager>=2.34.0",
     "google-api-python-client>=2.203.0",
     "google-auth>=2.63.3",
     "dnspython>=2.9.2",
@@ -118,14 +118,14 @@ dependencies = [
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.4",
     "langchain-anthropic>=1.9.0",
-    "langchain-openai>=1.8.7",
+    "langchain-openai>=1.8.8",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
     "langgraph-checkpoint-postgres==3.2.1",
     "langgraph-checkpoint==4.3.2",
     "grantex>=0.8.0",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@f006cc82bf2261e3b2e9601c93587395956fb685#subdirectory=packages/agent-httpsig-py",
-    "langsmith>=0.16.9",
+    "langsmith>=0.16.10",
     "pypdf>=6.21.4",
     # Canonical document extraction. The production image below ships the
     # matching Tesseract, Poppler, and LibreOffice system dependencies.
