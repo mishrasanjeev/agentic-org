@@ -113,8 +113,8 @@ describe("CompanySwitcher", () => {
 
     await waitFor(() => {
       expect(screen.getByText("No Company")).toBeInTheDocument();
+      expect(localStorage.getItem("company_id")).toBeNull();
     });
-    expect(localStorage.getItem("company_id")).toBeNull();
   });
 
   // ── Multiple Companies: Dropdown ───────────────────────────────────────
