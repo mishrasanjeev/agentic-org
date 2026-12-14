@@ -91,7 +91,7 @@ langsmith==0.16.10
 google-cloud-storage==2.19.0
 google-cloud-secret-manager==2.34.0
 google-api-python-client==2.203.0
-google-auth==2.63.3
+google-auth==2.63.5
 
 # ─── Observability & Monitoring ──────────────────────────────────────────────
 structlog==25.5.0
