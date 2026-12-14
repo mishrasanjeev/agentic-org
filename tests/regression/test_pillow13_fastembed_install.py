@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
-"""Fastembed 0.9.1 resolves normally with patched Pillow, with no conflict waiver."""
+"""Fastembed 0.10.0 resolves normally with patched Pillow and huggingface-hub 2.x, with no conflict waiver."""
 
 from __future__ import annotations
 
@@ -30,9 +30,9 @@ def _installed(name: str) -> Version:
 
 def test_fastembed_is_resolved_from_project_with_patched_pillow() -> None:
     requirements = {r.name.lower(): r for r in map(Requirement, _project()["dependencies"])}
-    assert str(requirements["fastembed"].specifier) == "==0.9.1"
+    assert str(requirements["fastembed"].specifier) == "==0.10.0"
     assert str(requirements["pillow"].specifier) == ">=13.0.0"
-    assert _installed("fastembed") == Version("0.9.1")
+    assert _installed("fastembed") == Version("0.10.0")
     assert _installed("pillow") >= Version("13.0.0")
 
 
