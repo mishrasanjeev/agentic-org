@@ -7,12 +7,49 @@ report scheduling, and agent tool verification.
 
 from __future__ import annotations
 
+import time
 import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+
+_LIVE_GET_TIMEOUT_SECONDS = 30.0
+_LIVE_TRANSIENT_ERRORS = (
+    httpx.ReadTimeout,
+    httpx.ConnectTimeout,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+    httpx.ConnectError,
+    httpx.RemoteProtocolError,
+)
+_LIVE_TRANSIENT_STATUSES = frozenset({502, 503, 504})
+
+
+def _live_get_with_retry(
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: float = _LIVE_GET_TIMEOUT_SECONDS,
+    attempts: int = 3,
+    backoff_seconds: float = 2.0,
+) -> httpx.Response:
+    """Issue a live GET request with explicit timeout and bounded transient retry."""
+    for attempt in range(attempts):
+        try:
+            resp = httpx.get(url, headers=headers, timeout=timeout)
+        except _LIVE_TRANSIENT_ERRORS:
+            if attempt < attempts - 1:
+                time.sleep(backoff_seconds * (attempt + 1))
+                continue
+            raise
+        if resp.status_code in _LIVE_TRANSIENT_STATUSES and attempt < attempts - 1:
+            time.sleep(backoff_seconds * (attempt + 1))
+            continue
+        return resp
+    raise AssertionError("unreachable")  # pragma: no cover
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -289,17 +326,14 @@ class TestCFOJourney:
         """
         import os
 
-        import httpx
-
         base = os.getenv("AGENTICORG_E2E_BASE_URL", "")
         token = os.getenv("AGENTICORG_E2E_TOKEN", "")
         if not base or not token:
             pytest.skip("requires AGENTICORG_E2E_BASE_URL + AGENTICORG_E2E_TOKEN")
         fake_cid = str(uuid.uuid4())
-        resp = httpx.get(
+        resp = _live_get_with_retry(
             f"{base}/api/v1/kpis/cfo?company_id={fake_cid}",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=15,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -343,16 +377,13 @@ class TestCMOJourney:
         """
         import os
 
-        import httpx
-
         base = os.getenv("AGENTICORG_E2E_BASE_URL", "")
         token = os.getenv("AGENTICORG_E2E_TOKEN", "")
         if not base or not token:
             pytest.skip("requires AGENTICORG_E2E_BASE_URL + AGENTICORG_E2E_TOKEN")
-        resp = httpx.get(
+        resp = _live_get_with_retry(
             f"{base}/api/v1/kpis/cmo",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=15,
         )
         assert resp.status_code == 200
         data = resp.json()

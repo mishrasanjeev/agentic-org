@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -37,6 +38,60 @@ CEO_EMAIL = os.getenv("AGENTICORG_E2E_EMAIL", "")
 CEO_PASS = os.getenv("AGENTICORG_E2E_PASSWORD", "")
 STATIC_TOKEN = os.getenv("AGENTICORG_E2E_TOKEN", "")
 
+_API_TIMEOUT_SECONDS = 30.0
+_TRANSIENT_HTTP_ERRORS = (
+    httpx.ReadTimeout,
+    httpx.ConnectTimeout,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+    httpx.ConnectError,
+    httpx.RemoteProtocolError,
+)
+_TRANSIENT_STATUS_CODES = frozenset({502, 503, 504})
+
+
+def _request_with_retry(
+    request_fn,
+    url: str,
+    *,
+    timeout: float = _API_TIMEOUT_SECONDS,
+    attempts: int = 3,
+    backoff_seconds: float = 2.0,
+    **kwargs,
+) -> httpx.Response:
+    """Execute an httpx request with an explicit timeout and bounded transient retry.
+
+    Retries only transport timeouts/resets and transient gateway 502/503/504
+    responses so a brief Cloud Run cold start or latency spike does not abort
+    the live synthetic suite. Non-transient HTTP errors and exhausted retries
+    fail closed by raising.
+    """
+    for attempt in range(attempts):
+        try:
+            response = request_fn(url, timeout=timeout, **kwargs)
+        except _TRANSIENT_HTTP_ERRORS:
+            if attempt < attempts - 1:
+                time.sleep(backoff_seconds * (attempt + 1))
+                continue
+            raise
+        if response.status_code in _TRANSIENT_STATUS_CODES and attempt < attempts - 1:
+            time.sleep(backoff_seconds * (attempt + 1))
+            continue
+        response.raise_for_status()
+        return response
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _fetch_auth_token(base_url: str, email: str, password: str) -> str:
+    """Authenticate against the live environment with explicit timeout and retry."""
+    r = _request_with_retry(
+        httpx.post,
+        f"{base_url}/auth/login",
+        json={"email": email, "password": password},
+    )
+    return r.json()["access_token"]
+
+
 @pytest.fixture(scope="module")
 def token():
     """Get auth token for the live environment."""
@@ -44,9 +99,7 @@ def token():
         return STATIC_TOKEN
     if not CEO_EMAIL or not CEO_PASS:
         pytest.skip("set AGENTICORG_E2E_TOKEN or AGENTICORG_E2E_EMAIL/AGENTICORG_E2E_PASSWORD")
-    r = httpx.post(f"{BASE}/auth/login", json={"email": CEO_EMAIL, "password": CEO_PASS})
-    r.raise_for_status()
-    return r.json()["access_token"]
+    return _fetch_auth_token(BASE, CEO_EMAIL, CEO_PASS)
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +135,12 @@ def _get_agent_id(headers: dict, agent_type: str) -> str:
     # seeded ones past page 1), and prefer the seeded "E2E ..." agent of this type.
     candidates: list[dict] = []
     for page in range(1, 51):
-        r = httpx.get(f"{BASE}/agents", params={"page": page, "per_page": 100}, headers=headers)
+        r = _request_with_retry(
+            httpx.get,
+            f"{BASE}/agents",
+            params={"page": page, "per_page": 100},
+            headers=headers,
+        )
         items = r.json().get("items", [])
         candidates += [a for a in items if a.get("agent_type") == agent_type and a.get("status") != "retired"]
         if len(items) < 100:
@@ -108,8 +166,6 @@ def _run_agent(headers: dict, agent_id: str, action: str, inputs: dict) -> dict:
          regressions: repeated empties still bubble up as a failing
          assertion downstream.
     """
-    import time as _time
-
     last: dict = {}
     for attempt in range(3):
         try:
@@ -119,18 +175,18 @@ def _run_agent(headers: dict, agent_id: str, action: str, inputs: dict) -> dict:
                 json={"action": action, "inputs": inputs},
                 timeout=60,  # bumped 45→60 for LLM latency ceiling
             )
-        except (httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError):
+        except _TRANSIENT_HTTP_ERRORS:
             if attempt < 2:
                 # Back off 5s / 10s — upstream LLM or worker needs
                 # breathing room, not just a fast retry.
-                _time.sleep(5 * (attempt + 1))
+                time.sleep(5 * (attempt + 1))
                 continue
             raise
         try:
             result = r.json()
         except Exception:
             if attempt < 2:
-                _time.sleep(2 * (attempt + 1))
+                time.sleep(2 * (attempt + 1))
                 continue
             raise
         # LLM empty-response flake: status=completed but raw_output is
@@ -147,7 +203,7 @@ def _run_agent(headers: dict, agent_id: str, action: str, inputs: dict) -> dict:
             and attempt < 2
         ):
             last = result
-            _time.sleep(2 * (attempt + 1))
+            time.sleep(2 * (attempt + 1))
             continue
         return result
     return last
