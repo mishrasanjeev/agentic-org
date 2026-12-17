@@ -10,8 +10,76 @@ import api from "@/lib/api";
 /* ------------------------------------------------------------------ */
 
 type SipProvider = "twilio" | "vonage" | "custom" | "";
-type SttEngine = "provider_managed" | "whisper_local" | "deepgram";
-type TtsEngine = "provider_managed" | "piper_local" | "azure";
+type SttEngine =
+  | "provider_managed"
+  | "whisper_local"
+  | "sarvam"
+  | "deepgram"
+  | "azure"
+  | "google";
+type TtsEngine =
+  | "provider_managed"
+  | "piper_local"
+  | "sarvam"
+  | "cartesia"
+  | "elevenlabs"
+  | "azure"
+  | "openai";
+
+const CLOUD_STT_ENGINES: ReadonlySet<SttEngine> = new Set(["sarvam", "deepgram", "azure", "google"]);
+const CLOUD_TTS_ENGINES: ReadonlySet<TtsEngine> = new Set([
+  "sarvam",
+  "cartesia",
+  "elevenlabs",
+  "azure",
+  "openai",
+]);
+
+const VOICE_LOCALES = [
+  { code: "auto_detect", label: "Auto-detect (Multilingual / Hinglish Code-Switching)", group: "Dynamic" },
+  { code: "en-IN", label: "English (India)", group: "India & Regional" },
+  { code: "hi-IN", label: "Hindi (India)", group: "India & Regional" },
+  { code: "hi-Latn", label: "Hinglish (Hindi-English)", group: "India & Regional" },
+  { code: "ta-IN", label: "Tamil (India)", group: "India & Regional" },
+  { code: "te-IN", label: "Telugu (India)", group: "India & Regional" },
+  { code: "kn-IN", label: "Kannada (India)", group: "India & Regional" },
+  { code: "ml-IN", label: "Malayalam (India)", group: "India & Regional" },
+  { code: "mr-IN", label: "Marathi (India)", group: "India & Regional" },
+  { code: "bn-IN", label: "Bengali (India)", group: "India & Regional" },
+  { code: "gu-IN", label: "Gujarati (India)", group: "India & Regional" },
+  { code: "pa-IN", label: "Punjabi (India)", group: "India & Regional" },
+  { code: "or-IN", label: "Odia (India)", group: "India & Regional" },
+  { code: "as-IN", label: "Assamese (India)", group: "India & Regional" },
+  { code: "ur-IN", label: "Urdu (India)", group: "India & Regional" },
+  { code: "en-US", label: "English (United States)", group: "Global" },
+  { code: "en-GB", label: "English (United Kingdom)", group: "Global" },
+  { code: "es-ES", label: "Spanish", group: "Global" },
+  { code: "fr-FR", label: "French", group: "Global" },
+  { code: "de-DE", label: "German", group: "Global" },
+  { code: "ar-SA", label: "Arabic", group: "Global" },
+  { code: "ja-JP", label: "Japanese", group: "Global" },
+  { code: "pt-BR", label: "Portuguese (Brazil)", group: "Global" },
+  { code: "zh-CN", label: "Mandarin Chinese", group: "Global" },
+] as const;
+
+const STT_OPTIONS: ReadonlyArray<{ id: SttEngine; label: string; keyLabel?: string }> = [
+  { id: "provider_managed", label: "Provider speech recognition (production)" },
+  { id: "sarvam", label: "Sarvam Saaras v2 (Indic & Hinglish)", keyLabel: "Sarvam API Key" },
+  { id: "deepgram", label: "Deepgram Nova-3 (keyterm boosted)", keyLabel: "Deepgram API Key" },
+  { id: "azure", label: "Azure Speech STT (cloud)", keyLabel: "Azure Speech API Key" },
+  { id: "google", label: "Google Cloud Speech STT", keyLabel: "Google Speech API Key" },
+  { id: "whisper_local", label: "Whisper Local (self-hosted worker)" },
+];
+
+const TTS_OPTIONS: ReadonlyArray<{ id: TtsEngine; label: string; keyLabel?: string }> = [
+  { id: "provider_managed", label: "Provider text-to-speech (production)" },
+  { id: "sarvam", label: "Sarvam Bulbul v2 (Indic & Indian English)", keyLabel: "Sarvam API Key" },
+  { id: "cartesia", label: "Cartesia Sonic (ultra-low latency)", keyLabel: "Cartesia API Key" },
+  { id: "elevenlabs", label: "ElevenLabs Flash v2.5", keyLabel: "ElevenLabs API Key" },
+  { id: "azure", label: "Azure Neural Speech TTS", keyLabel: "Azure Speech API Key" },
+  { id: "openai", label: "OpenAI Audio Speech", keyLabel: "OpenAI API Key" },
+  { id: "piper_local", label: "Piper Local (self-hosted worker)" },
+];
 
 interface VoiceConfig {
   sip_provider: SipProvider;
@@ -113,11 +181,13 @@ export default function VoiceSetup() {
         errs.phone_number = "Invalid phone number — use E.164 (digits only, optional leading +)";
     }
     if (s === 3) {
-      if (config.tts_engine === "azure" && !config.tts_api_key.trim()) {
-        errs.tts_api_key = "Azure Speech TTS requires an API key";
+      if (CLOUD_TTS_ENGINES.has(config.tts_engine) && !config.tts_api_key.trim()) {
+        const label = TTS_OPTIONS.find((o) => o.id === config.tts_engine)?.label || config.tts_engine;
+        errs.tts_api_key = `${label} requires an API key`;
       }
-      if (config.stt_engine === "deepgram" && !config.stt_api_key.trim()) {
-        errs.stt_api_key = "Deepgram STT requires an API key";
+      if (CLOUD_STT_ENGINES.has(config.stt_engine) && !config.stt_api_key.trim()) {
+        const label = STT_OPTIONS.find((o) => o.id === config.stt_engine)?.label || config.stt_engine;
+        errs.stt_api_key = `${label} requires an API key`;
       }
     }
     return errs;
@@ -363,41 +433,42 @@ export default function VoiceSetup() {
                 <select
                   value={config.language}
                   onChange={(event) => setConfig((current) => ({ ...current, language: event.target.value }))}
-                  className="w-full border rounded px-3 py-2 text-sm"
+                  className="w-full border rounded px-3 py-2 text-sm bg-background"
                 >
-                  <option value="en-IN">English (India)</option>
-                  <option value="hi-IN">Hindi (India)</option>
-                  <option value="en-US">English (United States)</option>
-                  <option value="en-GB">English (United Kingdom)</option>
+                  {(["Dynamic", "India & Regional", "Global"] as const).map((grp) => (
+                    <optgroup key={grp} label={grp}>
+                      {VOICE_LOCALES.filter((loc) => loc.group === grp).map((loc) => (
+                        <option key={loc.code} value={loc.code}>
+                          {loc.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                 <label className="block text-sm font-medium mb-2">Speech-to-Text (STT)</label>
-                {(["provider_managed", "whisper_local", "deepgram"] as const).map((engine) => (
-                  <label key={engine} className="flex items-center gap-2 mb-2 cursor-pointer">
+                {STT_OPTIONS.map((opt) => (
+                  <label key={opt.id} className="flex items-center gap-2 mb-2 cursor-pointer">
                     <input
                       type="radio"
                       name="stt"
-                      checked={config.stt_engine === engine}
-                      onChange={() => setConfig((c) => ({ ...c, stt_engine: engine }))}
+                      checked={config.stt_engine === opt.id}
+                      onChange={() => setConfig((c) => ({ ...c, stt_engine: opt.id }))}
                     />
-                    <span className="text-sm">
-                      {engine === "provider_managed"
-                        ? "Provider speech recognition (production)"
-                        : engine === "whisper_local"
-                          ? "Whisper Local (requires worker image)"
-                          : "Deepgram (cloud)"}
-                    </span>
-                    {engine === "provider_managed" && <Badge variant="success">Ready</Badge>}
+                    <span className="text-sm">{opt.label}</span>
+                    {opt.id === "provider_managed" && <Badge variant="success">Ready</Badge>}
                   </label>
                 ))}
-                {config.stt_engine === "deepgram" && (
+                {CLOUD_STT_ENGINES.has(config.stt_engine) && (
                   <div className="mt-3">
-                    <label className="block text-sm font-medium mb-1">Deepgram API Key</label>
+                    <label className="block text-sm font-medium mb-1">
+                      {STT_OPTIONS.find((o) => o.id === config.stt_engine)?.keyLabel || "STT API Key"}
+                    </label>
                     <input
                       type="password"
-                      placeholder="Enter Deepgram API key"
+                      placeholder="Enter STT provider API key"
                       value={config.stt_api_key}
                       onChange={(e) => setConfig((c) => ({ ...c, stt_api_key: e.target.value }))}
                       className={fieldClass("stt_api_key")}
@@ -410,30 +481,26 @@ export default function VoiceSetup() {
               </div>
               <div>
                 <label className="block text-sm font-medium mb-2">Text-to-Speech (TTS)</label>
-                {(["provider_managed", "piper_local", "azure"] as const).map((engine) => (
-                  <label key={engine} className="flex items-center gap-2 mb-2 cursor-pointer">
+                {TTS_OPTIONS.map((opt) => (
+                  <label key={opt.id} className="flex items-center gap-2 mb-2 cursor-pointer">
                     <input
                       type="radio"
                       name="tts"
-                      checked={config.tts_engine === engine}
-                      onChange={() => setConfig((c) => ({ ...c, tts_engine: engine }))}
+                      checked={config.tts_engine === opt.id}
+                      onChange={() => setConfig((c) => ({ ...c, tts_engine: opt.id }))}
                     />
-                    <span className="text-sm">
-                      {engine === "provider_managed"
-                        ? "Provider text-to-speech (production)"
-                        : engine === "piper_local"
-                          ? "Piper Local (requires worker image)"
-                          : "Azure Speech TTS (cloud)"}
-                    </span>
-                    {engine === "provider_managed" && <Badge variant="success">Ready</Badge>}
+                    <span className="text-sm">{opt.label}</span>
+                    {opt.id === "provider_managed" && <Badge variant="success">Ready</Badge>}
                   </label>
                 ))}
-                {config.tts_engine === "azure" && (
+                {CLOUD_TTS_ENGINES.has(config.tts_engine) && (
                   <div className="mt-3">
-                    <label className="block text-sm font-medium mb-1">Azure Speech API Key</label>
+                    <label className="block text-sm font-medium mb-1">
+                      {TTS_OPTIONS.find((o) => o.id === config.tts_engine)?.keyLabel || "TTS API Key"}
+                    </label>
                     <input
                       type="password"
-                      placeholder="Enter Azure Speech API key"
+                      placeholder="Enter TTS provider API key"
                       value={config.tts_api_key}
                       onChange={(e) => setConfig((c) => ({ ...c, tts_api_key: e.target.value }))}
                       className={fieldClass("tts_api_key")}
@@ -462,18 +529,20 @@ export default function VoiceSetup() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Language</span>
-                  <span className="font-medium">{config.language}</span>
+                  <span className="font-medium">
+                    {VOICE_LOCALES.find((l) => l.code === config.language)?.label || config.language}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">STT Engine</span>
                   <span className="font-medium">
-                    {config.stt_engine === "provider_managed" ? "Provider speech recognition" : config.stt_engine === "whisper_local" ? "Whisper Local" : "Deepgram"}
+                    {STT_OPTIONS.find((o) => o.id === config.stt_engine)?.label || config.stt_engine}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">TTS Engine</span>
                   <span className="font-medium">
-                    {config.tts_engine === "provider_managed" ? "Provider text-to-speech" : config.tts_engine === "piper_local" ? "Piper Local" : "Azure Speech TTS"}
+                    {TTS_OPTIONS.find((o) => o.id === config.tts_engine)?.label || config.tts_engine}
                   </span>
                 </div>
                 <div className="flex justify-between">

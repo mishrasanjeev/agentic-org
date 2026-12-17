@@ -527,7 +527,7 @@ async def _validate_provider_config(provider: str, config: dict[str, Any] | None
             )
 
     base_url = str(sanitized.get("base_url") or "").strip()
-    if provider == "openai":
+    if provider in {"openai", "tts_openai", "realtime_openai"}:
         if base_url and base_url.rstrip("/") != "https://api.openai.com":
             raise HTTPException(
                 status_code=400,

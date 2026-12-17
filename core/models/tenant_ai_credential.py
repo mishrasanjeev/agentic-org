@@ -38,8 +38,15 @@ PROVIDER_ALLOWLIST = frozenset({
     "ragflow",
     "stt_deepgram",
     "stt_azure",
+    "stt_sarvam",
+    "stt_google",
     "tts_elevenlabs",
     "tts_azure",
+    "tts_sarvam",
+    "tts_cartesia",
+    "tts_openai",
+    "realtime_openai",
+    "realtime_gemini",
 })
 
 CREDENTIAL_KIND_ALLOWLIST = frozenset({
@@ -48,6 +55,7 @@ CREDENTIAL_KIND_ALLOWLIST = frozenset({
     "rag",
     "stt",
     "tts",
+    "realtime",
 })
 
 STATUS_ALLOWLIST = frozenset({

@@ -2,6 +2,15 @@
 
 ## Unreleased - Release integration fixes
 
+- Add pluggable async Speech-to-Text (`stt_sarvam`, `stt_deepgram` with keyterm vocabulary
+  boosting, `stt_azure`, `stt_google`, and `whisper_local`) and sentence-chunked streaming
+  Text-to-Speech (`tts_sarvam`, `tts_cartesia`, `tts_elevenlabs`, `tts_azure`, `tts_openai`, and
+  `piper_local`) with Markdown stripping, 24 multilingual/Indic/Hinglish locales plus
+  `auto_detect`, DNS-pinned provider health probes (`core/ai_providers/health.py`), inline chat
+  microphone dictation, encrypted `MediaVault` voice notes, `"Read aloud"` synthesis
+  (`/api/v1/voice/engines`, `/api/v1/voice/transcribe`, `/api/v1/voice/synthesize:stream`, and
+  `WS /api/v1/ws/voice/stt`), and opt-in WhatsApp/Telegram/Messenger inbound/outbound voice-note
+  processing behind `AGENTICORG_CHANNEL_MEDIA_ENABLED` (default `false`).
 - Add durable, owner-isolated multi-thread multimedia chat (`chat_threads` and `chat_messages`
   under forced row-level security with tenant-KEK encrypted `title_ciphertext` and
   `content_ciphertext` at `/api/v1/chat/threads*` and `/api/v1/chat/threads/{id}/messages:stream`),

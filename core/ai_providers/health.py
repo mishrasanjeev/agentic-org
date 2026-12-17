@@ -180,6 +180,156 @@ async def _probe_cohere(credential: str) -> dict[str, Any]:
     }
 
 
+async def _probe_deepgram(credential: str) -> dict[str, Any]:
+    """Deepgram STT: GET /v1/projects verifies Token authentication without billing audio minutes."""
+    url = "https://api.deepgram.com/v1/projects"
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.get(url, headers={"Authorization": f"Token {credential}"})
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code == 200:
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": 200}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
+async def _probe_sarvam(credential: str) -> dict[str, Any]:
+    """Sarvam STT/TTS: POST /text-to-speech with empty body returns 400/422 on valid key, 401/403 on bad key."""
+    url = "https://api.sarvam.ai/text-to-speech"
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.post(
+            url,
+            headers={
+                "api-subscription-key": credential,
+                "Content-Type": "application/json",
+            },
+            json={},
+        )
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code in (200, 400, 422):
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": resp.status_code}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
+_AZURE_REGION_RE = re.compile(r"^[a-z0-9-]{2,32}$")
+
+
+async def _probe_azure_speech(credential: str, region: str | None = None) -> dict[str, Any]:
+    """Azure Speech STT/TTS: exchange subscription key against the regional STS issueToken endpoint."""
+    clean_region = str(region or "centralindia").strip().lower()
+    if not _AZURE_REGION_RE.match(clean_region):
+        raise ValueError("Azure Speech provider_config.region is malformed")
+    validated = await validate_public_url_async(
+        f"https://{clean_region}.api.cognitive.microsoft.com/sts/v1.0/issueToken",
+        allowed_schemes=("https",),
+        require_dns=True,
+    )
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.post(
+            validated.url,
+            headers={"Ocp-Apim-Subscription-Key": credential, "Content-Length": "0"},
+        )
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code == 200:
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": 200}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
+async def _probe_google_speech(credential: str) -> dict[str, Any]:
+    """Google Cloud Speech-to-Text: POST /v1/speech:recognize with empty body checks API key auth."""
+    url = "https://speech.googleapis.com/v1/speech:recognize"
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.post(
+            url,
+            headers={"X-Goog-Api-Key": credential, "Content-Type": "application/json"},
+            json={},
+        )
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code in (200, 400):
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": resp.status_code}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
+async def _probe_elevenlabs(credential: str) -> dict[str, Any]:
+    """ElevenLabs TTS: GET /v1/user verifies xi-api-key."""
+    url = "https://api.elevenlabs.io/v1/user"
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.get(url, headers={"xi-api-key": credential})
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code == 200:
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": 200}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
+async def _probe_cartesia(credential: str) -> dict[str, Any]:
+    """Cartesia Sonic TTS: GET /voices verifies X-API-Key."""
+    url = "https://api.cartesia.ai/voices"
+    async with httpx.AsyncClient(
+        timeout=_PROBE_TIMEOUT_S,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        start = time.time()
+        resp = await client.get(
+            url,
+            headers={
+                "X-API-Key": credential,
+                "Cartesia-Version": "2024-11-13",
+            },
+        )
+        latency_ms = int((time.time() - start) * 1000)
+    if resp.status_code == 200:
+        return {"ok": True, "latency_ms": latency_ms, "raw_status": 200}
+    return {
+        "ok": False,
+        "latency_ms": latency_ms,
+        "raw_status": resp.status_code,
+        "error": _classify_http_error(resp.status_code),
+    }
+
+
 def _classify_http_error(status_code: int) -> str:
     """Map HTTP status to a specific, actionable operator message."""
     if status_code == 401 or status_code == 403:
@@ -219,7 +369,7 @@ async def _azure_openai_models_url(base_url: str, api_version: str | None) -> st
 
 async def _validate_openai_probe_base(provider: str, base_url: str | None) -> str | None:
     clean = str(base_url or "").strip().rstrip("/")
-    if provider == "openai":
+    if provider in {"openai", "tts_openai", "realtime_openai"}:
         if clean and clean != "https://api.openai.com":
             raise ValueError("OpenAI provider probes may only target api.openai.com")
         return "https://api.openai.com"
@@ -255,7 +405,7 @@ async def probe_provider(
     base_url = provider_config.get("base_url")
 
     try:
-        if provider == "openai":
+        if provider in {"openai", "tts_openai", "realtime_openai"}:
             return await _probe_openai(secret, await _validate_openai_probe_base(provider, base_url))
         if provider == "openai_compatible":
             return await _probe_openai(secret, await _validate_openai_probe_base(provider, base_url))
@@ -277,13 +427,24 @@ async def probe_provider(
             )
         if provider == "anthropic":
             return await _probe_anthropic(secret)
-        if provider == "gemini":
+        if provider in {"gemini", "realtime_gemini"}:
             return await _probe_gemini(secret)
         if provider == "voyage":
             return await _probe_voyage(secret)
         if provider == "cohere":
             return await _probe_cohere(secret)
-        # STT/TTS + RAGFlow probes can be added here as the feature lands.
+        if provider == "stt_deepgram":
+            return await _probe_deepgram(secret)
+        if provider in {"stt_sarvam", "tts_sarvam"}:
+            return await _probe_sarvam(secret)
+        if provider in {"stt_azure", "tts_azure"}:
+            return await _probe_azure_speech(secret, provider_config.get("region"))
+        if provider == "stt_google":
+            return await _probe_google_speech(secret)
+        if provider == "tts_elevenlabs":
+            return await _probe_elevenlabs(secret)
+        if provider == "tts_cartesia":
+            return await _probe_cartesia(secret)
         return {
             "ok": False,
             "error": (

@@ -25,6 +25,7 @@ import {
   SafeMarkdown,
   ToolCallsAccordion,
 } from "@/components/chat/ChatRichContent";
+import { ReadAloudButton, VoiceComposerControls } from "@/components/chat/VoiceControls";
 
 interface AgentOption {
   id: string;
@@ -708,17 +709,25 @@ export default function ChatWorkspace() {
             return (
               <div key={msg.id} className="flex justify-start">
                 <div className="w-full max-w-[92%] sm:max-w-[82%] rounded-2xl rounded-bl-sm border border-slate-800 bg-slate-900/85 px-4 py-3 shadow-sm">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2.5 py-0.5 text-[11px] font-medium text-teal-300">
-                      {displayAgent}
-                    </span>
-                    {msg.domain && (
-                      <span className="text-[11px] capitalize text-slate-400">{msg.domain}</span>
-                    )}
-                    {typeof msg.confidence === "number" && (
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {Math.round(msg.confidence * 100)}% confidence
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2.5 py-0.5 text-[11px] font-medium text-teal-300">
+                        {displayAgent}
                       </span>
+                      {msg.domain && (
+                        <span className="text-[11px] capitalize text-slate-400">{msg.domain}</span>
+                      )}
+                      {typeof msg.confidence === "number" && (
+                        <span className="font-mono text-[11px] text-slate-400">
+                          {Math.round(msg.confidence * 100)}% confidence
+                        </span>
+                      )}
+                    </div>
+                    {msg.text && !streaming && (
+                      <ReadAloudButton
+                        text={msg.text}
+                        onError={(errMsg) => setErrorBanner(errMsg)}
+                      />
                     )}
                   </div>
 
@@ -820,6 +829,24 @@ export default function ChatWorkspace() {
               Cam
             </button>
 
+            <VoiceComposerControls
+              disabled={uploadingFiles || streaming}
+              companyId={companyId || undefined}
+              threadId={activeThreadId}
+              onDictationTranscript={(transcript) => {
+                setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+                setTimeout(() => adjustTextareaHeight(), 0);
+              }}
+              onVoiceNoteCreated={(attachment, transcript) => {
+                setPendingAttachments((prev) => [...prev, attachment]);
+                if (transcript) {
+                  setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+                  setTimeout(() => adjustTextareaHeight(), 0);
+                }
+              }}
+              onError={(errMsg) => setErrorBanner(errMsg)}
+            />
+
             <textarea
               ref={textareaRef}
               rows={1}
@@ -833,7 +860,7 @@ export default function ChatWorkspace() {
               placeholder={
                 uploadingFiles
                   ? "Encrypting and uploading attachment…"
-                  : "Message an agent, paste a screenshot, or drop files (Enter to send, Shift+Enter for newline)…"
+                  : "Message an agent, dictate voice, paste a screenshot, or drop files…"
               }
               disabled={streaming}
               className="min-h-[44px] max-h-[180px] min-w-0 flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none disabled:opacity-60"

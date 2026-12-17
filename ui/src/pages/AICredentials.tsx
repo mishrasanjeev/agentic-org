@@ -39,10 +39,17 @@ const PROVIDERS = [
   { value: "voyage", label: "Voyage AI" },
   { value: "cohere", label: "Cohere" },
   { value: "ragflow", label: "RAGFlow" },
-  { value: "stt_deepgram", label: "Deepgram STT" },
+  { value: "stt_sarvam", label: "Sarvam Saaras STT (Indic & Hinglish)" },
+  { value: "stt_deepgram", label: "Deepgram Nova-3 STT" },
   { value: "stt_azure", label: "Azure Speech STT" },
-  { value: "tts_elevenlabs", label: "ElevenLabs TTS" },
-  { value: "tts_azure", label: "Azure Speech TTS" },
+  { value: "stt_google", label: "Google Cloud Speech STT" },
+  { value: "tts_sarvam", label: "Sarvam Bulbul TTS (Indic & Indian English)" },
+  { value: "tts_cartesia", label: "Cartesia Sonic TTS" },
+  { value: "tts_elevenlabs", label: "ElevenLabs Flash TTS" },
+  { value: "tts_azure", label: "Azure Neural Speech TTS" },
+  { value: "tts_openai", label: "OpenAI Audio TTS" },
+  { value: "realtime_openai", label: "OpenAI Realtime Voice (S2S)" },
+  { value: "realtime_gemini", label: "Google Gemini Live Voice (S2S)" },
 ];
 
 const KINDS = [
@@ -51,6 +58,7 @@ const KINDS = [
   { value: "rag", label: "RAG" },
   { value: "stt", label: "STT" },
   { value: "tts", label: "TTS" },
+  { value: "realtime", label: "Realtime Voice (S2S)" },
 ];
 
 function statusVariant(s: Credential["status"]): "success" | "warning" | "destructive" | "secondary" {
