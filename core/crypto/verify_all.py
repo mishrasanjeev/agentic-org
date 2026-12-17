@@ -282,6 +282,10 @@ _SCANNERS: list[tuple[str, str]] = [
         "voice_sessions.transcript_ciphertext",
         "core.models.voice_session:VoiceSessionRecord:transcript_ciphertext",
     ),
+    (
+        "tool_registrations.endpoint_config_ciphertext",
+        "core.models.tool_registration:ToolRegistration:endpoint_config_ciphertext",
+    ),
 ]
 
 

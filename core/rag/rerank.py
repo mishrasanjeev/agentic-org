@@ -101,3 +101,35 @@ def rerank(query: str, candidates: list[Candidate], top_k: int) -> list[tuple[Ca
 def explain(query: str, candidate: Candidate, *, max_fused: float) -> dict[str, Any]:
     """The parts of a candidate's score, for a debugging view; no content beyond the numbers."""
     return score(query, candidate, max_fused=max_fused)
+
+
+def rerank_with_cross_encoder(
+    query: str,
+    candidates: list[Candidate],
+    top_k: int,
+    *,
+    scorer_override: Any | None = None,
+) -> list[tuple[Candidate, float]]:
+    """Re-rank fused candidates with a neural cross-encoder when enabled, degrading to lexical ``rerank``."""
+    if not candidates:
+        return []
+    if not getattr(settings, "rag_cross_encoder_rerank_enabled", False) and scorer_override is None:
+        return rerank(query, candidates, top_k)
+
+    pool = candidates[:MAX_CANDIDATES]
+    if scorer_override is not None:
+        raw_scores = list(scorer_override(query, [f"{c.title}\n{c.text}" for c in pool]))
+    else:
+        try:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder  # type: ignore[import-not-found]
+
+            encoder = TextCrossEncoder(model_name="BAAI/bge-reranker-base")
+            raw_scores = [float(s) for s in encoder.rerank(query, [f"{c.title}\n{c.text}" for c in pool])]
+        except ImportError:
+            return rerank(query, candidates, top_k)
+
+    ranked = sorted(
+        ((cand, round(float(sc), 4), idx) for idx, (cand, sc) in enumerate(zip(pool, raw_scores, strict=False))),
+        key=lambda item: (-item[1], item[2]),
+    )
+    return [(cand, sc) for cand, sc, _ in ranked[:top_k]]

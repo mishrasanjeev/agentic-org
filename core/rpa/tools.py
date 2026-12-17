@@ -11,6 +11,14 @@ from typing import Any
 import structlog
 from langchain_core.tools import StructuredTool
 
+from core.rpa.agentic_browser import (
+    browser_act,
+    browser_download,
+    browser_extract,
+    browser_navigate,
+    browser_snapshot_dom,
+)
+
 logger = structlog.get_logger()
 
 
@@ -53,9 +61,13 @@ browser_rpa_execute = StructuredTool.from_function(
     ),
 )
 
-
 RPA_TOOL_HANDLERS: dict[str, Any] = {
     "browser_rpa_execute": _browser_rpa_execute,
+    "browser_navigate": browser_navigate,
+    "browser_snapshot_dom": browser_snapshot_dom,
+    "browser_act": browser_act,
+    "browser_extract": browser_extract,
+    "browser_download": browser_download,
 }
 
 

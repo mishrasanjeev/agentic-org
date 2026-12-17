@@ -2,6 +2,19 @@
 
 ## Unreleased - Release integration fixes
 
+- Add built-in Agent OS runtime capabilities behind opt-in flags: isolated out-of-process / remote
+  Python analytics sandbox and read-only tenant-RLS SQL analytics (`python_sandbox_run`,
+  `sql_readonly_query` behind `AGENTICORG_CODE_SANDBOX_ENABLED=false`), native `knowledge_search`
+  and `knowledge_get_excerpt` RAG agent tools with multimodal audio/video timed transcripts, VLM
+  chart captioning, cross-encoder reranking, and incremental connector sync (`core/rag/sync.py`),
+  interactive agentic browser tools (`browser_navigate`, `browser_snapshot_dom`, `browser_act`,
+  `browser_extract`, `browser_download` behind `AGENTICORG_AGENTIC_BROWSER_ENABLED=false`) with
+  SSRF egress guards, encrypted storage-state vaulting, and human co-browse challenge handoff,
+  semantic top-K authorized-tool discovery (`discover_authorized_tools` behind
+  `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED=false`), and tenant-KEK encrypted custom OpenAPI 3.1 /
+  HMAC-signed HTTPS webhook tool registrations (`/api/v1/tools/registry-http*`,
+  `/api/v1/tools/registry-openapi/import`, `/dashboard/tool-registry` behind
+  `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED=false`).
 - Add full-duplex real-time voice-to-voice sessions (`voice_sessions` under forced row-level
   security with tenant-KEK encrypted `transcript_ciphertext` at `/api/v1/voice/sessions*`,
   `WS /api/v1/ws/voice/session/{session_id}`, and opt-in Twilio Media Streams

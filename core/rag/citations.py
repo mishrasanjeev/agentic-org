@@ -43,12 +43,16 @@ class Citation(BaseModel):
     heading: str | None = None
     sheet: str | None = None
     cell_range: str | None = None
+    frame_timestamp_s: float | None = None
 
     def label(self) -> str:
         """A short human form: ``page 4 · paragraph 12 · Exposure limits``."""
         parts: list[str] = []
         if self.page is not None:
             parts.append(f"page {self.page}")
+        if self.frame_timestamp_s is not None:
+            total_s = max(0, int(round(self.frame_timestamp_s)))
+            parts.append(f"at {total_s // 60}:{total_s % 60:02d}")
         if self.sheet:
             parts.append(f"sheet {self.sheet}")
         if self.cell_range and not self.paragraph:
@@ -83,6 +87,7 @@ def citation_from_row(
     heading: str | None = None,
     sheet: str | None = None,
     cell_range: str | None = None,
+    frame_timestamp_s: float | None = None,
 ) -> Citation:
     return Citation(
         document_id=str(document_id),
@@ -93,6 +98,7 @@ def citation_from_row(
         heading=heading or None,
         sheet=sheet or None,
         cell_range=cell_range or None,
+        frame_timestamp_s=float(frame_timestamp_s) if frame_timestamp_s is not None else None,
     )
 
 

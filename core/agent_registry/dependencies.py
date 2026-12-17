@@ -34,7 +34,9 @@ from core.evals import runs as eval_runs
 from core.models.agent import AgentTeam, AgentTeamMember
 
 KINDS: tuple[str, ...] = ("agent", "model", "prompt", "tool", "connector", "knowledge", "policy", "dataset", "team")
-KNOWLEDGE_TOOLS: frozenset[str] = frozenset({"knowledge_base_search", "search_knowledge", "knowledge_search"})
+KNOWLEDGE_TOOLS: frozenset[str] = frozenset(
+    {"knowledge_base_search", "search_knowledge", "knowledge_search", "knowledge_get_excerpt"}
+)
 # The guardrail use cases an agent's execution binds (core/langgraph/runner.py: a run and a resume).
 # Execution names no risk tier, so a risk-tier-scoped rule is never selected for an agent run.
 RUNTIME_USE_CASES: tuple[str, ...] = ("agent_run", "agent_resume")
