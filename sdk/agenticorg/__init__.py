@@ -12,7 +12,8 @@ Quickstart:
     workflow = client.workflows.generate("Review vendor renewal risk")
 """
 
-from agenticorg.client import AgenticOrg, AgentRunResult
+from .async_client import AsyncAgenticOrg
+from .client import AgenticOrg, AgentRunResult
 
-__all__ = ["AgenticOrg", "AgentRunResult"]
+__all__ = ["AgenticOrg", "AgentRunResult", "AsyncAgenticOrg"]
 __version__ = "0.4.0"

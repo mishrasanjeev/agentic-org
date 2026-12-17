@@ -207,6 +207,17 @@ class InjectionDetector:
                 Finding(self.name, "custom", match.start(), match.end(), 1.0, f"matched {extra!r}")
                 for match in re.compile(extra, re.IGNORECASE).finditer(text)
             ]
+        from core.config import settings
+
+        if getattr(settings, "semantic_guardrails_enabled", False):
+            from core.governance.guardrails.semantic import detect_semantic_prompt_injection
+
+            sem = detect_semantic_prompt_injection(text)
+            if sem.detected and sem.confidence >= threshold:
+                cat = sem.category or "semantic_injection"
+                findings.append(
+                    Finding(self.name, cat, 0, len(text), float(sem.confidence), f"{cat}: {sem.matched_excerpt!r}")
+                )
         return _without_overlaps(findings)
 
 

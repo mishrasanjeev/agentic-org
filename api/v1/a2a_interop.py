@@ -89,32 +89,39 @@ def _card(*, merchant_name: str | None = None) -> dict[str, Any]:
         if skill["id"] != "commerce_sales_agent"
     ]
     if merchant_name is not None:
-        skills = [{
-            "id": "seller_commerce_query",
-            "name": f"{merchant_name} Seller Commerce Agent",
-            "description": "Non-binding product answers from scoped OACP cache with source and freshness labels.",
-            "tags": ["commerce", "catalog", "read-only"],
-        }]
+        skills = [
+            {
+                "id": "seller_commerce_query",
+                "name": f"{merchant_name} Seller Commerce Agent",
+                "description": "Non-binding product answers from scoped OACP cache with source and freshness labels.",
+                "tags": ["commerce", "catalog", "read-only"],
+            }
+        ]
     return {
         "name": "AgenticOrg Seller Commerce Agent" if merchant_name is not None else "AgenticOrg Agent Platform",
         "description": (
-            "Authenticated agent collaboration. Merchant-specific skills require "
-            "a seller-issued buyer credential."
+            "Authenticated agent collaboration. Merchant-specific skills require a seller-issued buyer credential."
         ),
-        "supportedInterfaces": [{
-            "url": f"{base}/api/v1/a2a",
-            "protocolBinding": "HTTP+JSON",
-            "protocolVersion": "1.0",
-        }],
+        "supportedInterfaces": [
+            {
+                "url": f"{base}/api/v1/a2a",
+                "protocolBinding": "HTTP+JSON",
+                "protocolVersion": "1.0",
+            }
+        ],
         "version": "1.0.0",
         "capabilities": _capabilities(),
-        "securitySchemes": {"bearer": {"httpAuthSecurityScheme": {
-            "scheme": "Bearer",
-            "description": (
-                "Seller-issued buyer credential for commerce; tenant-scoped agent grant "
-                "or API key for other agents."
-            ),
-        }}},
+        "securitySchemes": {
+            "bearer": {
+                "httpAuthSecurityScheme": {
+                    "scheme": "Bearer",
+                    "description": (
+                        "Seller-issued buyer credential for commerce; tenant-scoped agent grant "
+                        "or API key for other agents."
+                    ),
+                }
+            }
+        },
         "securityRequirements": [{"schemes": {"bearer": {"list": []}}}],
         "defaultInputModes": ["text/plain"],
         "defaultOutputModes": ["text/plain"],
@@ -123,36 +130,44 @@ def _card(*, merchant_name: str | None = None) -> dict[str, Any]:
 
 
 def _capabilities() -> dict[str, Any]:
-    capabilities: dict[str, Any] = {"streaming": False, "pushNotifications": False, "extendedAgentCard": True}
+    streaming_on = bool(getattr(settings, "a2a_streaming_enabled", False))
+    capabilities: dict[str, Any] = {"streaming": streaming_on, "pushNotifications": False, "extendedAgentCard": True}
     scheme_ids = _scheme_agent_ids()
     if scheme_ids:
         # A2A AgentExtension: the payment-network agent ids the Grantex registry attests for this
         # agent (registry lookup GET /v1/registry/agents?scheme=&scheme_agent_id=).
-        capabilities["extensions"] = [{
-            "uri": SCHEME_AGENT_IDS_EXTENSION,
-            "description": "Payment-network scheme agent ids of this agent, as attested in the Grantex registry.",
-            "required": False,
-            "params": {"scheme_agent_ids": scheme_ids},
-        }]
+        capabilities["extensions"] = [
+            {
+                "uri": SCHEME_AGENT_IDS_EXTENSION,
+                "description": "Payment-network scheme agent ids of this agent, as attested in the Grantex registry.",
+                "required": False,
+                "params": {"scheme_agent_ids": scheme_ids},
+            }
+        ]
     return capabilities
 
 
 @discovery_router.get("/.well-known/agent-card.json")
 @route_meta(
-    auth_required=False, tenant_required=False, scope="public:a2a.discovery",
-    rate_limit="a2a-discovery", idempotency="read-only",
-    audit_event="none-public-discovery", public_reason="generic-card-no-merchant-data",
+    auth_required=False,
+    tenant_required=False,
+    scope="public:a2a.discovery",
+    rate_limit="a2a-discovery",
+    idempotency="read-only",
+    audit_event="none-public-discovery",
+    public_reason="generic-card-no-merchant-data",
 )
 async def standard_agent_card() -> dict[str, Any]:
     return _card()
 
 
-@router.get(
-    "/extendedAgentCard", response_model=dict[str, Any], dependencies=[Depends(verify_agent_request_signature)]
-)
+@router.get("/extendedAgentCard", response_model=dict[str, Any], dependencies=[Depends(verify_agent_request_signature)])
 @route_meta(
-    auth_required=True, tenant_required=True, scope="a2a.extended_card.read",
-    rate_limit="a2a-task-read", idempotency="read-only",
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.extended_card.read",
+    rate_limit="a2a-task-read",
+    idempotency="read-only",
     audit_event="a2a.extended_card.read",
 )
 async def extended_agent_card(request: Request) -> dict[str, Any] | JSONResponse:
@@ -162,11 +177,13 @@ async def extended_agent_card(request: Request) -> dict[str, Any] | JSONResponse
         raise HTTPException(403, "Seller-specific card requires merchant-approved buyer access")
     state = request.state
     async with get_tenant_session(uuid.UUID(state.tenant_id)) as session:
-        packet = await session.scalar(select(C6ZSellerOnboardingPacketRow).where(
-            C6ZSellerOnboardingPacketRow.tenant_id == state.tenant_id,
-            C6ZSellerOnboardingPacketRow.merchant_id == state.buyer_merchant_id,
-            C6ZSellerOnboardingPacketRow.seller_agent_id == state.buyer_seller_agent_id,
-        ))
+        packet = await session.scalar(
+            select(C6ZSellerOnboardingPacketRow).where(
+                C6ZSellerOnboardingPacketRow.tenant_id == state.tenant_id,
+                C6ZSellerOnboardingPacketRow.merchant_id == state.buyer_merchant_id,
+                C6ZSellerOnboardingPacketRow.seller_agent_id == state.buyer_seller_agent_id,
+            )
+        )
         if packet is None or packet.status not in _QUERYABLE_SELLER_STATES:
             raise HTTPException(404, "Seller Commerce Agent not found")
         return _card(merchant_name=packet.merchant_display_name)
@@ -181,72 +198,117 @@ class BuyerAccessCreate(BaseModel):
 
 @router.post("/commerce/buyer-access", dependencies=[require_tenant_admin])
 @route_meta(
-    auth_required=True, tenant_required=True, scope="a2a.commerce_buyer_access.write",
-    rate_limit="commerce-runtime-write", idempotency="one-time-credential-issuance",
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.commerce_buyer_access.write",
+    rate_limit="commerce-runtime-write",
+    idempotency="one-time-credential-issuance",
     audit_event="a2a.commerce_buyer_access.create",
 )
 async def create_buyer_access(
-    body: BuyerAccessCreate, tenant_id: str = Depends(get_current_tenant),
+    body: BuyerAccessCreate,
+    tenant_id: str = Depends(get_current_tenant),
 ) -> dict[str, Any]:
     token, digest = mint_buyer_token(tenant_id)
     access_id = uuid.uuid4()
     expires_at = datetime.now(UTC) + timedelta(days=body.expires_days)
     async with get_tenant_session(uuid.UUID(tenant_id)) as session:
-        packet = await session.scalar(select(C6ZSellerOnboardingPacketRow).where(
-            C6ZSellerOnboardingPacketRow.tenant_id == tenant_id,
-            C6ZSellerOnboardingPacketRow.merchant_id == body.merchant_id,
-            C6ZSellerOnboardingPacketRow.seller_agent_id == body.seller_agent_id,
-        ))
+        packet = await session.scalar(
+            select(C6ZSellerOnboardingPacketRow).where(
+                C6ZSellerOnboardingPacketRow.tenant_id == tenant_id,
+                C6ZSellerOnboardingPacketRow.merchant_id == body.merchant_id,
+                C6ZSellerOnboardingPacketRow.seller_agent_id == body.seller_agent_id,
+            )
+        )
         if packet is None or packet.status not in _QUERYABLE_SELLER_STATES:
             raise HTTPException(404, "Seller Commerce Agent not found")
-        session.add(CommerceA2ABuyerAccess(
-            id=access_id, tenant_id=tenant_id, merchant_id=body.merchant_id,
-            seller_agent_id=body.seller_agent_id, buyer_agent_id=body.buyer_agent_id,
-            token_hash=digest, status="active", expires_at=expires_at,
-        ))
+        session.add(
+            CommerceA2ABuyerAccess(
+                id=access_id,
+                tenant_id=tenant_id,
+                merchant_id=body.merchant_id,
+                seller_agent_id=body.seller_agent_id,
+                buyer_agent_id=body.buyer_agent_id,
+                token_hash=digest,
+                status="active",
+                expires_at=expires_at,
+            )
+        )
         # The ledger keeps the token digest, never the token.
         await record_commerce_event(
-            session, tenant_id=tenant_id, event="a2a.commerce_buyer_access.create", outcome="success",
-            merchant_id=body.merchant_id, seller_agent_id=body.seller_agent_id, buyer_agent_id=body.buyer_agent_id,
+            session,
+            tenant_id=tenant_id,
+            event="a2a.commerce_buyer_access.create",
+            outcome="success",
+            merchant_id=body.merchant_id,
+            seller_agent_id=body.seller_agent_id,
+            buyer_agent_id=body.buyer_agent_id,
             payload={"access_id": str(access_id), "token_hash": digest, "expires_at": expires_at},
             resource_id=str(access_id),
         )
     return {
-        "id": str(access_id), "buyer_agent_id": body.buyer_agent_id,
-        "merchant_id": body.merchant_id, "seller_agent_id": body.seller_agent_id,
-        "expires_at": expires_at.isoformat(), "token": token,
+        "id": str(access_id),
+        "buyer_agent_id": body.buyer_agent_id,
+        "merchant_id": body.merchant_id,
+        "seller_agent_id": body.seller_agent_id,
+        "expires_at": expires_at.isoformat(),
+        "token": token,
         "allowed_capability": "non_binding_product_question_only",
     }
 
 
 @router.get("/commerce/buyer-access", dependencies=[require_tenant_admin])
 @route_meta(
-    auth_required=True, tenant_required=True, scope="a2a.commerce_buyer_access.read",
-    rate_limit="standard", idempotency="read-only", audit_event="a2a.commerce_buyer_access.list",
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.commerce_buyer_access.read",
+    rate_limit="standard",
+    idempotency="read-only",
+    audit_event="a2a.commerce_buyer_access.list",
 )
 async def list_buyer_access(
-    merchant_id: str, tenant_id: str = Depends(get_current_tenant),
+    merchant_id: str,
+    tenant_id: str = Depends(get_current_tenant),
 ) -> dict[str, Any]:
     async with get_tenant_session(uuid.UUID(tenant_id)) as session:
-        rows = (await session.scalars(select(CommerceA2ABuyerAccess).where(
-            CommerceA2ABuyerAccess.tenant_id == tenant_id,
-            CommerceA2ABuyerAccess.merchant_id == merchant_id,
-        ).order_by(CommerceA2ABuyerAccess.created_at.desc()).limit(100))).all()
-        return {"items": [{
-            "id": str(row.id), "buyer_agent_id": row.buyer_agent_id,
-            "merchant_id": row.merchant_id, "seller_agent_id": row.seller_agent_id,
-            "status": row.status, "expires_at": row.expires_at.isoformat(),
-        } for row in rows]}
+        rows = (
+            await session.scalars(
+                select(CommerceA2ABuyerAccess)
+                .where(
+                    CommerceA2ABuyerAccess.tenant_id == tenant_id,
+                    CommerceA2ABuyerAccess.merchant_id == merchant_id,
+                )
+                .order_by(CommerceA2ABuyerAccess.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+        return {
+            "items": [
+                {
+                    "id": str(row.id),
+                    "buyer_agent_id": row.buyer_agent_id,
+                    "merchant_id": row.merchant_id,
+                    "seller_agent_id": row.seller_agent_id,
+                    "status": row.status,
+                    "expires_at": row.expires_at.isoformat(),
+                }
+                for row in rows
+            ]
+        }
 
 
 @router.delete("/commerce/buyer-access/{access_id}", dependencies=[require_tenant_admin])
 @route_meta(
-    auth_required=True, tenant_required=True, scope="a2a.commerce_buyer_access.write",
-    rate_limit="commerce-runtime-write", idempotency="idempotent-revocation",
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.commerce_buyer_access.write",
+    rate_limit="commerce-runtime-write",
+    idempotency="idempotent-revocation",
     audit_event="a2a.commerce_buyer_access.revoke",
 )
 async def revoke_buyer_access(
-    access_id: uuid.UUID, tenant_id: str = Depends(get_current_tenant),
+    access_id: uuid.UUID,
+    tenant_id: str = Depends(get_current_tenant),
 ) -> dict[str, Any]:
     async with get_tenant_session(uuid.UUID(tenant_id)) as session:
         row = await session.get(CommerceA2ABuyerAccess, access_id)
@@ -255,8 +317,13 @@ async def revoke_buyer_access(
         row.status = "revoked"
         row.revoked_at = datetime.now(UTC)
         await record_commerce_event(
-            session, tenant_id=tenant_id, event="a2a.commerce_buyer_access.revoke", outcome="success",
-            merchant_id=row.merchant_id, seller_agent_id=row.seller_agent_id, buyer_agent_id=row.buyer_agent_id,
+            session,
+            tenant_id=tenant_id,
+            event="a2a.commerce_buyer_access.revoke",
+            outcome="success",
+            merchant_id=row.merchant_id,
+            seller_agent_id=row.seller_agent_id,
+            buyer_agent_id=row.buyer_agent_id,
             payload={"access_id": str(access_id), "status": "revoked", "revoked_at": row.revoked_at},
             resource_id=str(access_id),
         )
@@ -268,11 +335,37 @@ class A2ATextPart(BaseModel):
     text: str = Field(min_length=1, max_length=4096)
 
 
+class A2AFilePart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file: dict[str, Any]
+
+
+class A2ADataPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: dict[str, Any]
+
+
+A2APart = A2ATextPart | A2AFilePart | A2ADataPart
+
+
+def _extract_message_text(parts: list[A2APart]) -> str:
+    segments: list[str] = []
+    for part in parts:
+        if isinstance(part, A2ATextPart):
+            segments.append(part.text)
+        elif isinstance(part, A2ADataPart):
+            segments.append(json.dumps(part.data, ensure_ascii=True)[:2048])
+        elif isinstance(part, A2AFilePart):
+            fname = str(part.file.get("name") or part.file.get("uri") or "attachment")[:120]
+            segments.append(f"[FilePart: {fname}]")
+    return "\n".join(segments)
+
+
 class A2AMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: str = Field(alias="messageId", min_length=1, max_length=128)
     role: Literal["ROLE_USER"]
-    parts: list[A2ATextPart] = Field(min_length=1, max_length=4)
+    parts: list[A2APart] = Field(min_length=1, max_length=4)
     metadata: dict[str, Any] = Field(default_factory=dict)
     context_id: str | None = Field(default=None, alias="contextId", max_length=128)
     task_id: str | None = Field(default=None, alias="taskId", max_length=128)
@@ -289,23 +382,32 @@ class A2ASendRequest(BaseModel):
     grantex_consent_record: dict[str, Any] | None = Field(default=None, alias="grantexConsentRecord")
 
 
-@router.post(
-    "/message:send", response_model=dict[str, Any], dependencies=[Depends(verify_agent_request_signature)]
-)
+@router.post("/message:send", response_model=dict[str, Any], dependencies=[Depends(verify_agent_request_signature)])
 @route_meta(
-    auth_required=True, tenant_required=True, scope="a2a.message.send",
-    rate_limit="commerce-a2a-buyer", idempotency="read-only-synchronous-message",
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.message.send",
+    rate_limit="commerce-a2a-buyer",
+    idempotency="read-only-synchronous-message",
     audit_event="a2a.message.send",
 )
 async def send_message(
-    body: A2ASendRequest, request: Request, response: Response,
+    body: A2ASendRequest,
+    request: Request,
+    response: Response,
 ) -> dict[str, Any] | JSONResponse:
     if (version_error := _version_error(request)) is not None:
         await _record_send(request, outcome="refused", payload={"reason": "version_not_supported"})
         return version_error
     response.headers["Content-Type"] = "application/a2a+json"
-    if body.message.task_id or body.configuration.get("taskPushNotificationConfig"):
-        raise HTTPException(422, "Task continuation and push notifications are not supported")
+    streaming_on = bool(getattr(settings, "a2a_streaming_enabled", False))
+    if not streaming_on:
+        if any(not isinstance(p, A2ATextPart) for p in body.message.parts):
+            raise HTTPException(422, "FilePart and DataPart require AGENTICORG_A2A_STREAMING_ENABLED")
+        if body.message.task_id or body.configuration.get("taskPushNotificationConfig"):
+            raise HTTPException(422, "Task continuation and push notifications are not supported")
+    elif body.configuration.get("taskPushNotificationConfig"):
+        raise HTTPException(422, "Push notifications are not supported")
     if set(body.configuration) - {"acceptedOutputModes"}:
         raise HTTPException(422, "Unsupported A2A configuration")
     modes = body.configuration.get("acceptedOutputModes")
@@ -315,12 +417,66 @@ async def send_message(
         result = await _answer_seller_message(body, request)
     else:
         result = await _run_internal_agent_message(body, request)
-    return {"message": {
-        "messageId": str(uuid.uuid4()), "role": "ROLE_AGENT",
-        "parts": [{"text": result["text"]}],
-        "metadata": result["metadata"],
-        **({"contextId": body.message.context_id} if body.message.context_id else {}),
-    }}
+    return {
+        "message": {
+            "messageId": str(uuid.uuid4()),
+            "role": "ROLE_AGENT",
+            "parts": [{"text": result["text"]}],
+            "metadata": result["metadata"],
+            **({"contextId": body.message.context_id} if body.message.context_id else {}),
+            **({"taskId": body.message.task_id} if (streaming_on and body.message.task_id) else {}),
+        }
+    }
+
+
+@router.post("/message:stream", dependencies=[Depends(verify_agent_request_signature)])
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="a2a.message.stream",
+    rate_limit="commerce-a2a-buyer",
+    idempotency="read-only-streaming-message",
+    audit_event="a2a.message.stream",
+)
+async def stream_message(
+    body: A2ASendRequest,
+    request: Request,
+) -> Any:
+    """A2A v1 Server-Sent Events streaming endpoint behind ``AGENTICORG_A2A_STREAMING_ENABLED``."""
+    from fastapi.responses import StreamingResponse
+
+    if not getattr(settings, "a2a_streaming_enabled", False):
+        raise HTTPException(404, "A2A streaming is disabled (AGENTICORG_A2A_STREAMING_ENABLED=false)")
+    if (version_error := _version_error(request)) is not None:
+        await _record_send(request, outcome="refused", payload={"reason": "version_not_supported"})
+        return version_error
+    if getattr(request.state, "auth_mode", None) == "commerce_buyer":
+        result = await _answer_seller_message(body, request)
+    else:
+        result = await _run_internal_agent_message(body, request)
+
+    active_task_id = body.message.task_id or f"task_{uuid.uuid4().hex[:20]}"
+
+    async def _a2a_sse() -> Any:
+        working_frame = {"statusUpdate": {"taskId": active_task_id, "state": "TASK_STATE_WORKING"}}
+        final_frame = {
+            "message": {
+                "messageId": str(uuid.uuid4()),
+                "role": "ROLE_AGENT",
+                "taskId": active_task_id,
+                "parts": [{"text": result["text"]}],
+                "metadata": result["metadata"],
+            },
+            "statusUpdate": {"taskId": active_task_id, "state": "TASK_STATE_COMPLETED", "final": True},
+        }
+        yield f"data: {json.dumps(working_frame, separators=(',', ':'))}\n\n"
+        yield f"data: {json.dumps(final_frame, separators=(',', ':'))}\n\n"
+
+    return StreamingResponse(
+        _a2a_sse(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
@@ -337,7 +493,7 @@ async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict
             raise HTTPException(403, "A2A buyer scope mismatch")
     if metadata.get("actionIntent", "non_binding_preview") != "non_binding_preview":
         raise HTTPException(403, "Only non-binding product questions are permitted")
-    question = "\n".join(part.text for part in body.message.parts)
+    question = _extract_message_text(body.message.parts)
     answer, _, _ = await _answer_buyer_question_for_scope(
         tenant_id=state.tenant_id,
         merchant_id=state.buyer_merchant_id,
@@ -348,14 +504,17 @@ async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict
         grantex_available=False,
         ledger_event="a2a.message.send",
     )
-    return {"text": answer["answer"], "metadata": {
-        "status": answer["status"],
-        "sourceLabel": answer["source_label"],
-        "freshnessLabel": answer["freshness_label"],
-        "refusalReason": answer["refusal_reason"],
-        "allowedToExecute": False,
-        "nonAuthoritativeForTransaction": True,
-    }}
+    return {
+        "text": answer["answer"],
+        "metadata": {
+            "status": answer["status"],
+            "sourceLabel": answer["source_label"],
+            "freshnessLabel": answer["freshness_label"],
+            "refusalReason": answer["refusal_reason"],
+            "allowedToExecute": False,
+            "nonAuthoritativeForTransaction": True,
+        },
+    }
 
 
 async def _run_internal_agent_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
@@ -371,8 +530,9 @@ async def _run_internal_agent_message(body: A2ASendRequest, request: Request) ->
         raise HTTPException(403, "Seller Commerce Agent requires merchant-approved buyer access")
     result = await legacy_a2a.create_task(
         legacy_a2a.A2ATaskRequest(
-            agent_type=agent_type, company_id=company_id,
-            inputs={"message": "\n".join(part.text for part in body.message.parts)},
+            agent_type=agent_type,
+            company_id=company_id,
+            inputs={"message": _extract_message_text(body.message.parts)},
         ),
         request,
         request.state.tenant_id,

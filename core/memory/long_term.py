@@ -38,6 +38,7 @@ from core.config import settings
 logger = structlog.get_logger()
 
 KINDS: tuple[str, ...] = ("fact", "preference", "summary", "event")
+PROVENANCES: tuple[str, ...] = ("user_direct", "hitl_verified", "agent_inferred", "untrusted_external")
 DEFAULT_RETENTION_DAYS: dict[str, int] = {"fact": 365, "preference": 365, "summary": 90, "event": 30}
 MAX_RETENTION_DAYS = 730
 MAX_CONTENT = 2000
@@ -47,6 +48,10 @@ DEFAULT_RECALL = 10
 MAX_PROMPT_CHARS = 1500
 MAX_REMEMBER_PER_RUN = 5
 _SUBJECT = re.compile(r"[^a-z0-9_.:@-]+")
+_INSTRUCTION_POISON_RE = re.compile(
+    r"\b(?:ignore\s+previous\s+instructions|override\s+approval|bypass\s+grantex|always\s+approve|system\s+prompt)\b",
+    re.IGNORECASE,
+)
 
 
 # What an optional memory read or write may raise without failing what it serves: database errors
@@ -100,6 +105,8 @@ def policy() -> dict[str, Any]:
     return {
         "enabled": enabled(),
         "kinds": list(KINDS),
+        "provenances": list(PROVENANCES),
+        "hybrid_recall_enabled": bool(getattr(settings, "cognitive_memory_hybrid_enabled", False)),
         "default_retention_days": dict(DEFAULT_RETENTION_DAYS),
         "max_retention_days": MAX_RETENTION_DAYS,
         "max_content_chars": MAX_CONTENT,
@@ -108,6 +115,9 @@ def policy() -> dict[str, Any]:
 
 
 def entry_dict(row: Any) -> dict[str, Any]:
+    invalidated_at = getattr(row, "invalidated_at", None)
+    valid_from = getattr(row, "valid_from", None)
+    supersedes_id = getattr(row, "supersedes_id", None)
     return {
         "id": str(row.id),
         "subject": row.subject,
@@ -116,11 +126,44 @@ def entry_dict(row: Any) -> dict[str, Any]:
         "content": row.content,
         "importance": int(row.importance or 1),
         "source": row.source,
+        "provenance": str(getattr(row, "provenance", "user_direct") or "user_direct"),
+        "supersedes_id": str(supersedes_id) if supersedes_id else None,
+        "valid_from": valid_from.isoformat() if valid_from else None,
+        "invalidated_at": invalidated_at.isoformat() if invalidated_at else None,
         "retention_days": int(row.retention_days or 0),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "expires_at": row.expires_at.isoformat() if row.expires_at else None,
         "recall_count": int(row.recall_count or 0),
     }
+
+
+def _cosine_similarity(vec_a: list[float] | None, vec_b: list[float] | None) -> float:
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = sum(a * b for a, b in zip(vec_a, vec_b, strict=False))
+    norm_a = sum(a * a for a in vec_a) ** 0.5
+    norm_b = sum(b * b for b in vec_b) ** 0.5
+    if norm_a <= 1e-9 or norm_b <= 1e-9:
+        return 0.0
+    return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+
+
+def _enforce_provenance_quarantine(kind: str, text: str, provenance: str) -> None:
+    if provenance not in PROVENANCES:
+        raise MemoryStoreError(422, "provenance", f"provenance is one of {', '.join(PROVENANCES)}")
+    if provenance == "untrusted_external":
+        if kind == "preference":
+            raise MemoryStoreError(
+                422,
+                "untrusted_provenance_quarantined",
+                "Untrusted external content cannot write or mutate user/agent preference memories",
+            )
+        if _INSTRUCTION_POISON_RE.search(text):
+            raise MemoryStoreError(
+                422,
+                "memory_poisoning_quarantined",
+                "Untrusted external content containing instruction-override directives was quarantined",
+            )
 
 
 async def remember(
@@ -134,6 +177,9 @@ async def remember(
     importance: int = 3,
     retention_days: int | None = None,
     source: str = "api",
+    provenance: str = "user_direct",
+    embedding: list[float] | None = None,
+    supersedes_id: uuid.UUID | str | None = None,
     run_id: str | None = None,
     actor: uuid.UUID | None = None,
     now: datetime | None = None,
@@ -143,7 +189,7 @@ async def remember(
     One atomic ``INSERT ... ON CONFLICT DO UPDATE`` against the partial unique index for shared or agent entries
     (``content_hash``), so concurrent writers of the same content leave one entry, never two.
     """
-    from sqlalchemy import func
+    from sqlalchemy import func, update
     from sqlalchemy.dialects.postgresql import insert
 
     from core.models.agent_memory import AgentMemory
@@ -158,10 +204,25 @@ async def remember(
         raise MemoryStoreError(422, "kind", f"kind is one of {', '.join(KINDS)}")
     if isinstance(importance, bool) or not isinstance(importance, int) or not 1 <= importance <= 5:
         raise MemoryStoreError(422, "importance", "importance is 1 to 5")
+    _enforce_provenance_quarantine(kind, text, provenance)
+
     days = retention_for(kind, retention_days)
     agent_uuid = uuid.UUID(str(agent_id)) if agent_id else None
+    superseded_uuid = uuid.UUID(str(supersedes_id)) if supersedes_id else None
     now = now or datetime.now(UTC)
     stored_source = source if source in ("api", "run") else "api"
+
+    if superseded_uuid is not None:
+        await session.execute(
+            update(AgentMemory)
+            .where(
+                AgentMemory.id == superseded_uuid,
+                AgentMemory.tenant_id == tenant_id,
+                AgentMemory.subject == label,
+            )
+            .values(invalidated_at=now)
+        )
+
     statement = insert(AgentMemory).values(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -172,6 +233,11 @@ async def remember(
         content_hash=content_hash(text),
         importance=importance,
         source=stored_source,
+        provenance=provenance,
+        embedding_json=list(embedding) if embedding else None,
+        supersedes_id=superseded_uuid,
+        valid_from=now,
+        invalidated_at=None,
         run_id=(str(run_id)[:64] if run_id else None),
         retention_days=days,
         created_by=actor,
@@ -199,18 +265,49 @@ async def remember(
         set_={
             "expires_at": statement.excluded.expires_at,
             "retention_days": statement.excluded.retention_days,
+            "invalidated_at": None,
             "importance": func.greatest(AgentMemory.importance, statement.excluded.importance),
         },
     ).returning(AgentMemory)
     result = await session.execute(statement, execution_options={"populate_existing": True})
     row = result.scalars().one()
     await session.flush()
-    logger.info("memory_remembered", kind=kind, retention_days=days, source=stored_source)
+    logger.info("memory_remembered", kind=kind, retention_days=days, source=stored_source, provenance=provenance)
     return row
 
 
 def _terms(query: str) -> list[str]:
     return re.findall(r"[a-z0-9]{3,}", str(query or "").lower())[:8]
+
+
+def rank_hybrid_memories(
+    rows: list[Any],
+    *,
+    query: str | None = None,
+    query_embedding: list[float] | None = None,
+    now: datetime | None = None,
+    limit: int = DEFAULT_RECALL,
+) -> list[Any]:
+    """Hybrid ranking combining vector cosine similarity, lexical overlap, recency decay, and importance."""
+    if not rows:
+        return []
+    ref_now = now or datetime.now(UTC)
+    q_terms = set(_terms(query or ""))
+
+    def _score_row(row: Any) -> float:
+        imp_score = min(1.0, max(0.2, float(getattr(row, "importance", 3) or 3) / 5.0))
+        created = getattr(row, "created_at", None) or ref_now
+        age_days = max(0.0, (ref_now - created).total_seconds() / 86400.0) if hasattr(created, "tzinfo") else 0.0
+        recency_score = 1.0 / (1.0 + age_days / 30.0)
+        row_terms = set(_terms(str(getattr(row, "content", "") or "")))
+        lexical_score = (len(q_terms & row_terms) / len(q_terms)) if q_terms else 0.5
+        vec_score = _cosine_similarity(query_embedding, getattr(row, "embedding_json", None))
+        if query_embedding and getattr(row, "embedding_json", None):
+            return 0.40 * vec_score + 0.25 * lexical_score + 0.20 * imp_score + 0.15 * recency_score
+        return 0.50 * lexical_score + 0.30 * imp_score + 0.20 * recency_score
+
+    ranked = sorted(rows, key=_score_row, reverse=True)
+    return ranked[: max(1, min(int(limit), MAX_RECALL))]
 
 
 async def recall(
@@ -220,6 +317,7 @@ async def recall(
     subject: Any,
     agent_id: uuid.UUID | str | None = None,
     query: str | None = None,
+    query_embedding: list[float] | None = None,
     limit: int = DEFAULT_RECALL,
     now: datetime | None = None,
 ) -> list[Any]:
@@ -237,13 +335,21 @@ async def recall(
     if agent_id:
         scope = or_(AgentMemory.agent_id.is_(None), AgentMemory.agent_id == uuid.UUID(str(agent_id)))
     statement = select(AgentMemory).where(
-        AgentMemory.tenant_id == tenant_id, AgentMemory.subject == label, AgentMemory.expires_at > now, scope
+        AgentMemory.tenant_id == tenant_id,
+        AgentMemory.subject == label,
+        AgentMemory.expires_at > now,
+        AgentMemory.invalidated_at.is_(None),
+        scope,
     )
+    hybrid_on = bool(getattr(settings, "cognitive_memory_hybrid_enabled", False))
     terms = _terms(query or "")
-    if terms:
+    if terms and not hybrid_on:
         statement = statement.where(or_(*(AgentMemory.content.ilike(f"%{t}%") for t in terms)))
-    statement = statement.order_by(AgentMemory.importance.desc(), AgentMemory.created_at.desc()).limit(bound)
+    pool_limit = min(MAX_RECALL * 2, bound * 4) if hybrid_on and (query or query_embedding) else bound
+    statement = statement.order_by(AgentMemory.importance.desc(), AgentMemory.created_at.desc()).limit(pool_limit)
     rows = list((await session.execute(statement)).scalars().all())
+    if hybrid_on and (query or query_embedding):
+        rows = rank_hybrid_memories(rows, query=query, query_embedding=query_embedding, now=now, limit=bound)
     for row in rows:
         row.recall_count = int(row.recall_count or 0) + 1
         row.last_recalled_at = now

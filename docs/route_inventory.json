@@ -14,7 +14,7 @@
     "public_exempt_reason": "generic-card-no-merchant-data",
     "rate_limit": "a2a-discovery",
     "scope": "public:a2a.discovery",
-    "source_line": 146,
+    "source_line": 160,
     "tenant_required": false
   },
   {
@@ -140,7 +140,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "a2a.commerce_buyer_access.read",
-    "source_line": 227,
+    "source_line": 269,
     "tenant_required": true
   },
   {
@@ -158,7 +158,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "a2a.commerce_buyer_access.write",
-    "source_line": 188,
+    "source_line": 208,
     "tenant_required": true
   },
   {
@@ -176,7 +176,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "a2a.commerce_buyer_access.write",
-    "source_line": 248,
+    "source_line": 309,
     "tenant_required": true
   },
   {
@@ -194,7 +194,7 @@
     "public_exempt_reason": null,
     "rate_limit": "a2a-task-read",
     "scope": "a2a.extended_card.read",
-    "source_line": 158,
+    "source_line": 173,
     "tenant_required": true
   },
   {
@@ -212,7 +212,25 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-a2a-buyer",
     "scope": "a2a.message.send",
-    "source_line": 300,
+    "source_line": 394,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "a2a.message.stream",
+    "auth_required": true,
+    "function": "stream_message",
+    "idempotency": "read-only-streaming-message",
+    "key": "POST /api/v1/a2a/message:stream api/v1/a2a_interop.py:stream_message",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/a2a_interop.py",
+    "path": "/api/v1/a2a/message:stream",
+    "public_exempt_reason": null,
+    "rate_limit": "commerce-a2a-buyer",
+    "scope": "a2a.message.stream",
+    "source_line": 441,
     "tenant_required": true
   },
   {
@@ -9918,6 +9936,24 @@
     "tenant_required": true
   },
   {
+    "audit_event": "mcp.stream.rpc",
+    "auth_required": true,
+    "function": "mcp_streamable_http",
+    "idempotency": "jsonrpc-request-id",
+    "key": "POST /api/v1/mcp/stream api/v1/mcp_stream.py:mcp_streamable_http",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/mcp_stream.py",
+    "path": "/api/v1/mcp/stream",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "mcp.stream.execute",
+    "source_line": 173,
+    "tenant_required": true
+  },
+  {
     "audit_event": "none-public-mcp-tool-discovery",
     "auth_required": false,
     "function": "list_tools",
@@ -15423,6 +15459,60 @@
     "rate_limit": "standard",
     "scope": "tools.registry.sensitive.write",
     "source_line": 174,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "traces.vault.store",
+    "auth_required": true,
+    "function": "store_encrypted_trace_payload",
+    "idempotency": "append-diagnostic-snapshot",
+    "key": "POST /api/v1/traces/vault api/v1/trace_vault.py:store_encrypted_trace_payload",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/trace_vault.py",
+    "path": "/api/v1/traces/vault",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "audit.trace_vault.sensitive.write",
+    "source_line": 64,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "traces.vault.delete",
+    "auth_required": true,
+    "function": "delete_encrypted_trace_payload",
+    "idempotency": "idempotent-erasure",
+    "key": "DELETE /api/v1/traces/vault/{run_id} api/v1/trace_vault.py:delete_encrypted_trace_payload",
+    "metadata_present": true,
+    "methods": [
+      "DELETE"
+    ],
+    "module": "api/v1/trace_vault.py",
+    "path": "/api/v1/traces/vault/{run_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "audit.trace_vault.sensitive.write",
+    "source_line": 162,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "traces.vault.read",
+    "auth_required": true,
+    "function": "get_encrypted_trace_payload",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/traces/vault/{run_id} api/v1/trace_vault.py:get_encrypted_trace_payload",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/trace_vault.py",
+    "path": "/api/v1/traces/vault/{run_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "audit.trace_vault.sensitive.read",
+    "source_line": 113,
     "tenant_required": true
   },
   {

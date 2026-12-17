@@ -97,6 +97,7 @@ from api.v1 import (
     kpis,
     lineage,
     mcp,
+    mcp_stream,
     media,
     memory,
     merchant_custom_domains,
@@ -127,6 +128,7 @@ from api.v1 import (
     tenant_ai_settings,
     tool_registry,
     tool_registry_custom,
+    trace_vault,
     txn,
     ucp_discovery,
     voice,
@@ -406,6 +408,8 @@ app.include_router(memory.router, prefix="/api/v1", tags=["Memory"])
 app.include_router(media.router, prefix="/api/v1", tags=["Media"])
 app.include_router(tool_registry.router, prefix="/api/v1", tags=["Tools"])
 app.include_router(tool_registry_custom.router, prefix="/api/v1", tags=["Tools"])
+app.include_router(mcp_stream.router, prefix="/api/v1", tags=["MCP"])
+app.include_router(trace_vault.router, prefix="/api/v1", tags=["Observability"])
 app.include_router(kpis.router, prefix="/api/v1", tags=["KPIs"])
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
 app.include_router(conversation.router, prefix="/api/v1")

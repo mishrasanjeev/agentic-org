@@ -2,6 +2,30 @@
 
 ## Unreleased - Release integration fixes
 
+- Add 4-tier cognitive memory, multi-agent swarms, protocol streaming, trajectory evals, semantic
+  guardrails, encrypted trace vaulting, live cost circuit breaking, and full SDK parity behind
+  opt-in flags: hybrid vector + lexical + recency + importance long-term memory recall with
+  temporal `supersedes_id` invalidation, `untrusted_external` poisoning quarantine, post-run
+  async reflection (`core/memory/reflector.py`), and `memory_recall` / `memory_store` /
+  `memory_forget` agent tools (`AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED=false`,
+  `AGENTICORG_MEMORY_REFLECTOR_ENABLED=false`); large tool-output offloading and rolling context
+  compaction (`AGENTICORG_CONTEXT_COMPACTION_ENABLED=false`); attenuated Grantex sub-agent grant
+  delegation (`core/langgraph/swarms.py`) and concurrent workflow DAG wavefront execution
+  (`AGENTICORG_AGENT_SWARM_DELEGATION_ENABLED=false`,
+  `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED=false`); A2A v1.0 `POST /api/v1/a2a/message:stream`
+  SSE with `FilePart` / `DataPart` / `taskId` continuation, `OutboundA2AClient`, and MCP Streamable
+  HTTP `POST /api/v1/mcp/stream` + OAuth 2.1 PKCE S256 token refresh
+  (`AGENTICORG_A2A_STREAMING_ENABLED=false`, `AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED=false`);
+  `agent_spec_hash` eval pinning plus tool-trajectory, WER/voice-SLA, and multimodal extraction
+  scorers (`core/evals/trajectory.py`); multilingual/base64 semantic prompt-injection and NLI
+  faithfulness guardrails (`core/governance/guardrails/semantic.py`,
+  `AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED=false`); tenant-KEK encrypted Trace Payload Vault
+  (`/api/v1/traces/vault*`, `AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED=false`); catalog-exact token
+  pricing and per-run live cost circuit breaking (`core/langgraph/cost_breaker.py`,
+  `AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=false`); `/dashboard/memory` and `/dashboard/spend`
+  consoles; and `AsyncAgenticOrg` Python client plus TypeScript SDK parity across `agents.stream`,
+  `media`, `voice.createSession`, `memory`, `evals`, `guardrails`, `approvals`, `toolRegistry`, and
+  `spend`.
 - Add built-in Agent OS runtime capabilities behind opt-in flags: isolated out-of-process / remote
   Python analytics sandbox and read-only tenant-RLS SQL analytics (`python_sandbox_run`,
   `sql_readonly_query` behind `AGENTICORG_CODE_SANDBOX_ENABLED=false`), native `knowledge_search`

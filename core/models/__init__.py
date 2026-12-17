@@ -211,6 +211,7 @@ from core.models.tenant_ai_credential import TenantAICredential as TenantAICrede
 from core.models.tenant_ai_setting import TenantAISetting as TenantAISetting
 from core.models.tool_call import ToolCall as ToolCall
 from core.models.tool_registration import ToolRegistration as ToolRegistration
+from core.models.trace_payload import TracePayloadVaultRecord as TracePayloadVaultRecord
 from core.models.txn_finding import TxnFinding as TxnFinding
 from core.models.txn_record import TxnRecord as TxnRecord
 from core.models.user import User as User

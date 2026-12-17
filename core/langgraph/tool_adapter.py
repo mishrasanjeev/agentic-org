@@ -245,7 +245,7 @@ def _actual_tool_name(tool_ref: str) -> str:
         canon = _canonical_connector_name(maybe_connector)
         if (
             maybe_connector.startswith("mcp_")
-            or canon in {"rpa", "knowledge", "sandbox", "custom_http"}
+            or canon in {"rpa", "knowledge", "sandbox", "memory", "custom_http"}
             or ConnectorRegistry.get(canon)
         ):
             return maybe_tool
@@ -644,7 +644,7 @@ async def _dispatch_checked_tool(
         except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
             return _connector_exception_payload(exc, connector_name="rpa", tool_name=tool_name)
 
-    if connector_name in {"knowledge", "sandbox"}:
+    if connector_name in {"knowledge", "sandbox", "memory"}:
         from core.langgraph.builtin_tools import dispatch_builtin_connector_tool
 
         start = time.monotonic()
@@ -656,6 +656,7 @@ async def _dispatch_checked_tool(
                 tenant_id=str(tenant_id) if tenant_id else None,
                 company_id=str(company_id) if company_id else None,
                 domain=str(domain) if domain else None,
+                agent_id=agent_id or None,
             )
             latency = int((time.monotonic() - start) * 1000)
             logger.info(
@@ -862,7 +863,7 @@ def _parse_authorized_tool_ref(raw: Any) -> tuple[str | None, str] | None:
         canon = _canonical_connector_name(maybe_connector)
         if maybe_tool and (
             maybe_connector.startswith("mcp_")
-            or canon in {"rpa", "knowledge", "sandbox", "custom_http"}
+            or canon in {"rpa", "knowledge", "sandbox", "memory", "custom_http"}
             or ConnectorRegistry.get(canon)
         ):
             return canon, maybe_tool
@@ -896,6 +897,10 @@ def _connector_tool_handlers(
         from core.langgraph.builtin_tools import SANDBOX_TOOL_SCHEMAS
 
         return dict(SANDBOX_TOOL_SCHEMAS)
+    if connector_name == "memory":
+        from core.langgraph.builtin_tools import MEMORY_TOOL_SCHEMAS
+
+        return dict(MEMORY_TOOL_SCHEMAS)
     if connector_name == "custom_http":
         return {}
     connector_cls = ConnectorRegistry.get(connector_name)
@@ -1732,6 +1737,18 @@ def _build_tool_index(
                 index[f"sandbox:{tool_name}"] = ("sandbox", doc)
                 index[f"sandbox.{tool_name}"] = ("sandbox", doc)
                 index[_llm_safe_tool_name("sandbox", tool_name)] = ("sandbox", doc)
+
+    if allowed is None or "memory" in allowed or include_builtins:
+        from core.langgraph.builtin_tools import MEMORY_TOOL_SCHEMAS
+
+        for tool_name, handler in MEMORY_TOOL_SCHEMAS.items():
+            doc = (handler.__doc__ or "").strip().split("\n")[0]
+            if tool_name not in index:
+                index[tool_name] = ("memory", doc)
+            if include_connector_aliases:
+                index[f"memory:{tool_name}"] = ("memory", doc)
+                index[f"memory.{tool_name}"] = ("memory", doc)
+                index[_llm_safe_tool_name("memory", tool_name)] = ("memory", doc)
 
     # 3. Composio tools (already filtered for native priority in registry)
     if allowed is None or "composio" in allowed:

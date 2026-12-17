@@ -60,19 +60,125 @@ ALLOWED_SQL_TABLES: frozenset[str] = frozenset(
     }
 )
 
-_FORBIDDEN_SQL_PATTERNS = re.compile(
-    r"\b(?:"
-    r"insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|"
-    r"call|do|execute|prepare|deallocate|listen|notify|vacuum|analyze|"
-    r"set|reset|show|lock|pg_sleep|pg_read_file|pg_ls_dir|lo_import|lo_export|"
-    r"dblink|pg_catalog|information_schema|current_setting|set_config|"
-    r"tenant_ai_credentials|connector_configs|users|api_keys|media_assets"
-    r")\b",
-    re.IGNORECASE,
+_FORBIDDEN_SQL_IDENTIFIERS: frozenset[str] = frozenset(
+    {
+        "insert",
+        "update",
+        "delete",
+        "drop",
+        "alter",
+        "create",
+        "truncate",
+        "grant",
+        "revoke",
+        "copy",
+        "call",
+        "do",
+        "execute",
+        "prepare",
+        "deallocate",
+        "listen",
+        "notify",
+        "vacuum",
+        "analyze",
+        "set",
+        "reset",
+        "show",
+        "lock",
+        "pg_sleep",
+        "pg_read_file",
+        "pg_ls_dir",
+        "lo_import",
+        "lo_export",
+        "dblink",
+        "pg_catalog",
+        "information_schema",
+        "current_setting",
+        "set_config",
+        "tenant_ai_credentials",
+        "connector_configs",
+        "users",
+        "api_keys",
+        "media_assets",
+    }
 )
-_TABLE_REF_RE = re.compile(r"\b(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_.]*)", re.IGNORECASE)
-_CTE_NAME_RE = re.compile(r"(?:\bwith\b|,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(", re.IGNORECASE)
-_SQL_COMMENT_RE = re.compile(r"(--[^\n]*|/\*[\s\S]*?\*/)")
+
+_CANONICAL_SQL_SYNTAX: dict[str, str] = {
+    **{
+        kw: kw.upper()
+        for kw in (
+            "select",
+            "from",
+            "where",
+            "with",
+            "as",
+            "and",
+            "or",
+            "not",
+            "in",
+            "is",
+            "null",
+            "true",
+            "false",
+            "like",
+            "ilike",
+            "between",
+            "case",
+            "when",
+            "then",
+            "else",
+            "end",
+            "join",
+            "inner",
+            "left",
+            "right",
+            "full",
+            "outer",
+            "cross",
+            "on",
+            "group",
+            "by",
+            "having",
+            "order",
+            "asc",
+            "desc",
+            "nulls",
+            "first",
+            "last",
+            "limit",
+            "offset",
+            "distinct",
+            "union",
+            "all",
+            "exists",
+            "cast",
+            "coalesce",
+            "nullif",
+            "count",
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "round",
+            "abs",
+            "lower",
+            "upper",
+            "trim",
+            "date_trunc",
+            "extract",
+            "now",
+            "current_date",
+            "current_timestamp",
+            "interval",
+        )
+    },
+    **{op: op for op in ("(", ")", ",", ".", "*", "=", "!=", "<>", "<", "<=", ">", ">=", "+", "-", "/", "||", "::")},
+}
+
+_ALLOWED_TABLE_MAP: dict[str, str] = {tbl: tbl for tbl in ALLOWED_SQL_TABLES} | {"public": "public"}
+_SAFE_IDENT_CHAR_MAP: dict[str, str] = {
+    ch: ch for ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+}
 
 
 class SandboxDisabledError(RuntimeError):
@@ -305,37 +411,193 @@ async def _execute_local_isolated_worker(
         await asyncio.to_thread(shutil.rmtree, workdir, True)
 
 
-def validate_readonly_sql(sql_query: str) -> str:
-    """Validate that ``sql_query`` is a single read-only SELECT over allowlisted RLS tables."""
+def _untaint_identifier(raw: str) -> str:
+    """Reconstruct a strict SQL identifier solely from static constant character values."""
+    if not raw or len(raw) > 64 or raw[0].isdigit():
+        raise SandboxExecutionError(f"Invalid SQL identifier: {raw!r}")
+    out_chars: list[str] = []
+    for ch in raw:
+        mapped = _SAFE_IDENT_CHAR_MAP.get(ch)
+        if mapped is None:
+            raise SandboxExecutionError(f"Unsupported SQL identifier character: {ch!r}")
+        out_chars.append(mapped)
+    return "".join(out_chars)
+
+
+def _tokenize_readonly_sql(sql_query: str) -> list[tuple[str, str]]:
+    """Linear O(n) SQL lexer that strips -- and /* */ comments without regex backtracking."""
     if not sql_query or not sql_query.strip():
         raise SandboxExecutionError("SQL query must be non-empty")
-    stripped_comments = _SQL_COMMENT_RE.sub(" ", sql_query).strip()
-    if stripped_comments.endswith(";"):
-        stripped_comments = stripped_comments[:-1].strip()
-    if ";" in stripped_comments:
+    if len(sql_query) > 8192:
+        raise SandboxExecutionError("SQL query exceeds 8 KB limit")
+
+    tokens: list[tuple[str, str]] = []
+    i = 0
+    n = len(sql_query)
+    single_ops = {"(", ")", ",", ".", "*", ";", "=", "<", ">", "+", "-", "/"}
+    two_ops = {"<=", ">=", "!=", "<>", "||", "::"}
+
+    while i < n:
+        ch = sql_query[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "-" and i + 1 < n and sql_query[i + 1] == "-":
+            nl = sql_query.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and i + 1 < n and sql_query[i + 1] == "*":
+            end_comment = sql_query.find("*/", i + 2)
+            if end_comment == -1:
+                raise SandboxExecutionError("Unclosed SQL block comment")
+            i = end_comment + 2
+            continue
+        if ch == "'":
+            i += 1
+            buf: list[str] = []
+            closed = False
+            while i < n:
+                if sql_query[i] == "'":
+                    if i + 1 < n and sql_query[i + 1] == "'":
+                        buf.append("'")
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                buf.append(sql_query[i])
+                i += 1
+            if not closed:
+                raise SandboxExecutionError("Unclosed SQL string literal")
+            tokens.append(("str", "".join(buf)))
+            continue
+        if ch.isdigit():
+            start = i
+            has_dot = False
+            while i < n and (sql_query[i].isdigit() or (sql_query[i] == "." and not has_dot)):
+                if sql_query[i] == ".":
+                    has_dot = True
+                i += 1
+            tokens.append(("num", sql_query[start:i]))
+            continue
+        if ch == "_" or ch.isalpha():
+            start = i
+            while i < n and (sql_query[i] == "_" or sql_query[i].isalnum()):
+                i += 1
+            word = sql_query[start:i]
+            if len(word) > 64:
+                raise SandboxExecutionError("SQL identifier exceeds 64 characters")
+            tokens.append(("ident", word))
+            continue
+        if i + 1 < n and sql_query[i : i + 2] in two_ops:
+            tokens.append(("op", sql_query[i : i + 2]))
+            i += 2
+            continue
+        if ch in single_ops:
+            tokens.append(("op", ch))
+            i += 1
+            continue
+        raise SandboxExecutionError(f"Unsupported character in read-only SQL: {ch!r}")
+
+    return tokens
+
+
+def compile_readonly_sql(sql_query: str) -> tuple[str, dict[str, Any]]:
+    """Compile a validated read-only SELECT into untainted canonical SQL tokens + bound parameters."""
+    tokens = _tokenize_readonly_sql(sql_query)
+    if tokens and tokens[-1] == ("op", ";"):
+        tokens = tokens[:-1]
+    if not tokens:
+        raise SandboxExecutionError("SQL query must be non-empty")
+    if any(tok == ("op", ";") for tok in tokens):
         raise SandboxExecutionError("Multi-statement SQL queries are forbidden")
 
-    lowered = stripped_comments.lower()
-    if not (lowered.startswith("select ") or lowered.startswith("with ")):
+    first_kind, first_val = tokens[0]
+    if first_kind != "ident" or first_val.lower() not in {"select", "with"}:
         raise SandboxExecutionError("Only read-only SELECT or WITH ... SELECT queries are allowed")
-    if _FORBIDDEN_SQL_PATTERNS.search(stripped_comments):
-        raise SandboxExecutionError("Query contains forbidden SQL keyword or restricted table/function")
 
-    cte_names = {m.group(1).lower() for m in _CTE_NAME_RE.finditer(stripped_comments)}
-    referenced_tables = [m.group(1).lower() for m in _TABLE_REF_RE.finditer(stripped_comments)]
+    for kind, val in tokens:
+        if kind == "ident" and val.lower() in _FORBIDDEN_SQL_IDENTIFIERS:
+            raise SandboxExecutionError("Query contains forbidden SQL keyword or restricted table/function")
+
+    cte_names: set[str] = set()
+    for idx in range(len(tokens) - 2):
+        k0, v0 = tokens[idx]
+        k1, v1 = tokens[idx + 1]
+        if k0 == "ident" and k1 == "ident" and v1.lower() == "as" and tokens[idx + 2] == ("op", "("):
+            cte_names.add(v0.lower())
+
+    referenced_tables: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        kind, val = tokens[idx]
+        if kind == "ident" and val.lower() in {"from", "join"} and idx + 1 < len(tokens):
+            # Ignore EXTRACT(field FROM expr) where FROM sits after an EXTRACT( call
+            is_extract_from = idx >= 2 and tokens[idx - 2][0] == "ident" and tokens[idx - 2][1].lower() == "extract"
+            if not is_extract_from and tokens[idx + 1][0] == "ident":
+                if idx + 3 < len(tokens) and tokens[idx + 2] == ("op", ".") and tokens[idx + 3][0] == "ident":
+                    schema_name = tokens[idx + 1][1].lower()
+                    table_name = tokens[idx + 3][1].lower()
+                    if schema_name != "public":
+                        raise SandboxExecutionError(f"Cross-schema reference {schema_name}.{table_name} is forbidden")
+                    referenced_tables.append(table_name)
+                    idx += 4
+                    continue
+                referenced_tables.append(tokens[idx + 1][1].lower())
+        idx += 1
+
     if not referenced_tables:
         raise SandboxExecutionError("Query must reference at least one allowlisted business table")
 
     for tbl in referenced_tables:
-        bare = tbl.split(".")[-1]
-        if "." in tbl and tbl.split(".")[0] != "public":
-            raise SandboxExecutionError(f"Cross-schema reference {tbl!r} is forbidden")
-        if bare not in cte_names and bare not in ALLOWED_SQL_TABLES:
+        if tbl not in cte_names and tbl not in ALLOWED_SQL_TABLES:
             raise SandboxExecutionError(
-                f"Table {bare!r} is not in the read-only analytics allowlist ({sorted(ALLOWED_SQL_TABLES)})"
+                f"Table {tbl!r} is not in the read-only analytics allowlist ({sorted(ALLOWED_SQL_TABLES)})"
             )
 
-    return stripped_comments
+    compiled_parts: list[str] = []
+    bind_params: dict[str, Any] = {}
+    for kind, val in tokens:
+        if kind == "op":
+            canonical_op = _CANONICAL_SQL_SYNTAX.get(val)
+            if canonical_op is None:
+                raise SandboxExecutionError(f"Unsupported SQL operator: {val!r}")
+            if canonical_op == "." and compiled_parts:
+                compiled_parts[-1] = compiled_parts[-1] + "."
+            elif compiled_parts and compiled_parts[-1].endswith("."):
+                compiled_parts[-1] = compiled_parts[-1] + canonical_op
+            else:
+                compiled_parts.append(canonical_op)
+        elif kind == "str":
+            p_idx = len(bind_params)
+            p_key = f"_p{p_idx}"
+            bind_params[p_key] = val
+            compiled_parts.append(f":{p_key}")
+        elif kind == "num":
+            p_idx = len(bind_params)
+            p_key = f"_p{p_idx}"
+            bind_params[p_key] = float(val) if "." in val else int(val)
+            compiled_parts.append(f":{p_key}")
+        else:
+            lowered = val.lower()
+            if lowered in _CANONICAL_SQL_SYNTAX:
+                token_out = _CANONICAL_SQL_SYNTAX[lowered]
+            elif lowered in _ALLOWED_TABLE_MAP:
+                token_out = _ALLOWED_TABLE_MAP[lowered]
+            else:
+                token_out = _untaint_identifier(val)
+            if compiled_parts and compiled_parts[-1].endswith("."):
+                compiled_parts[-1] = compiled_parts[-1] + token_out
+            else:
+                compiled_parts.append(token_out)
+
+    return " ".join(compiled_parts), bind_params
+
+
+def validate_readonly_sql(sql_query: str) -> str:
+    """Validate that ``sql_query`` is a single read-only SELECT over allowlisted RLS tables."""
+    compiled_sql, _ = compile_readonly_sql(sql_query)
+    return compiled_sql
 
 
 async def execute_readonly_sql(
@@ -348,14 +610,15 @@ async def execute_readonly_sql(
     """Execute a validated read-only SQL query inside a tenant-RLS, READ ONLY Postgres transaction."""
     if not getattr(settings, "code_sandbox_enabled", False):
         raise SandboxDisabledError("SQL sandbox is disabled (AGENTICORG_CODE_SANDBOX_ENABLED=false)")
-    clean_sql = validate_readonly_sql(sql_query)
+    compiled_sql, bind_params = compile_readonly_sql(sql_query)
     capped_rows = max(1, min(1000, int(max_rows)))
-    bounded_sql = f"SELECT * FROM ({clean_sql}) AS _sandbox_q LIMIT :_sandbox_limit"  # noqa: S608  # nosec B608
+    bounded_sql = f"SELECT * FROM ({compiled_sql}) AS _sandbox_q LIMIT :_sandbox_limit"  # noqa: S608  # nosec B608
+    query_params: dict[str, Any] = {**bind_params, "_sandbox_limit": capped_rows}
 
     async with get_tenant_session(tenant_id, company_id) as session:
         await session.execute(sa_text("SET LOCAL TRANSACTION READ ONLY"))
         await session.execute(sa_text("SET LOCAL statement_timeout = '5000'"))
-        result = await session.execute(sa_text(bounded_sql), {"_sandbox_limit": capped_rows})
+        result = await session.execute(sa_text(bounded_sql), query_params)
         columns = list(result.keys())
         raw_rows = result.fetchall()
 

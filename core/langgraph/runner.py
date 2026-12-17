@@ -116,8 +116,19 @@ def _message_token_total(msg: Any) -> int:
 
 def _message_cost(msg: Any, model: str) -> float:
     from core.ai_providers.defaults import DEFAULT_REASONING_MODEL
+    from core.config import settings
 
     total = int(_message_token_total(msg) or 0)
+    if getattr(settings, "live_cost_circuit_breaker_enabled", False):
+        from core.langgraph.cost_breaker import compute_exact_model_cost_usd
+
+        usage = getattr(msg, "usage_metadata", None) or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        in_tok = int(usage.get("input_tokens") or 0)
+        out_tok = int(usage.get("output_tokens") or 0)
+        rem = max(0, total - in_tok - out_tok)
+        return compute_exact_model_cost_usd(model, input_tokens=in_tok, output_tokens=out_tok + rem)
     if model != DEFAULT_REASONING_MODEL:
         return total * _BLENDED_COST_PER_1K_TOKENS_USD / 1000
     from core.llm.router import GEMINI_PRICE_PER_1M
@@ -534,7 +545,7 @@ async def run_agent(
         from core.config import settings
 
         human_content: str | list[dict[str, Any]] = user_message
-        if settings.multimodal_inputs_enabled and isinstance(task_input, dict):
+        if getattr(settings, "multimodal_inputs_enabled", False) and isinstance(task_input, dict):
             from core.llm.blocks import build_multimodal_human_content, extract_attachment_asset_ids
             from core.media.vault import MediaAssetNotFoundError, MediaQuarantinedError
 

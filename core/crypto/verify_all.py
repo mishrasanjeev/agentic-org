@@ -286,6 +286,10 @@ _SCANNERS: list[tuple[str, str]] = [
         "tool_registrations.endpoint_config_ciphertext",
         "core.models.tool_registration:ToolRegistration:endpoint_config_ciphertext",
     ),
+    (
+        "trace_payload_vault.payload_ciphertext",
+        "core.models.trace_payload:TracePayloadVaultRecord:payload_ciphertext",
+    ),
 ]
 
 
