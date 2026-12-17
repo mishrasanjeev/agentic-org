@@ -278,6 +278,10 @@ _SCANNERS: list[tuple[str, str]] = [
     ),
     ("chat_threads.title_ciphertext", "core.models.chat_thread:ChatThread:title_ciphertext"),
     ("chat_messages.content_ciphertext", "core.models.chat_thread:ChatThreadMessage:content_ciphertext"),
+    (
+        "voice_sessions.transcript_ciphertext",
+        "core.models.voice_session:VoiceSessionRecord:transcript_ciphertext",
+    ),
 ]
 
 

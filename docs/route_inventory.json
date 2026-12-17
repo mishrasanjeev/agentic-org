@@ -15872,7 +15872,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "voice.calls.read",
-    "source_line": 380,
+    "source_line": 396,
     "tenant_required": true
   },
   {
@@ -15890,7 +15890,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-call-create",
     "scope": "voice.calls.outbound.create",
-    "source_line": 342,
+    "source_line": 358,
     "tenant_required": true
   },
   {
@@ -15908,7 +15908,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-config-read",
     "scope": "voice.config.secret_control_plane.read",
-    "source_line": 712,
+    "source_line": 722,
     "tenant_required": true
   },
   {
@@ -15962,7 +15962,97 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "voice.runtime.health.read",
-    "source_line": 407,
+    "source_line": 423,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.session.list",
+    "auth_required": true,
+    "function": "list_voice_sessions",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/voice/sessions api/v1/voice_duplex.py:list_voice_sessions",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/voice/sessions",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-session-read",
+    "scope": "chat.voice.sessions.read",
+    "source_line": 281,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.session.create",
+    "auth_required": true,
+    "function": "create_voice_session",
+    "idempotency": "not_idempotent-voice-session-create",
+    "key": "POST /api/v1/voice/sessions api/v1/voice_duplex.py:create_voice_session",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/voice/sessions",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-session-write",
+    "scope": "chat.voice.sessions.write",
+    "source_line": 214,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.session.read",
+    "auth_required": true,
+    "function": "get_voice_session_detail",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/voice/sessions/{session_id} api/v1/voice_duplex.py:get_voice_session_detail",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/voice/sessions/{session_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-session-read",
+    "scope": "chat.voice.sessions.read",
+    "source_line": 322,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.session.close",
+    "auth_required": true,
+    "function": "close_voice_session_endpoint",
+    "idempotency": "idempotent-session-close",
+    "key": "POST /api/v1/voice/sessions/{session_id}/close api/v1/voice_duplex.py:close_voice_session_endpoint",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/voice/sessions/{session_id}/close",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-session-write",
+    "scope": "chat.voice.sessions.close.write",
+    "source_line": 395,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.session.step_up",
+    "auth_required": true,
+    "function": "update_voice_session_step_up",
+    "idempotency": "idempotent-step-up-transition",
+    "key": "POST /api/v1/voice/sessions/{session_id}/step-up api/v1/voice_duplex.py:update_voice_session_step_up",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/voice/sessions/{session_id}/step-up",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-session-write",
+    "scope": "chat.voice.sessions.step_up.write",
+    "source_line": 346,
     "tenant_required": true
   },
   {
@@ -16070,7 +16160,7 @@
     "public_exempt_reason": "webhook-or-callback-signature/state-protected",
     "rate_limit": "provider-webhook",
     "scope": "voice.provider.twilio.status_webhook",
-    "source_line": 308,
+    "source_line": 324,
     "tenant_required": false
   },
   {
@@ -16848,6 +16938,24 @@
     "tenant_required": true
   },
   {
+    "audit_event": "voice.session.websocket.connect",
+    "auth_required": true,
+    "function": "websocket_duplex_voice_session",
+    "idempotency": "not_idempotent-websocket-duplex-voice",
+    "key": "WEBSOCKET /api/v1/ws/voice/session/{session_id} api/v1/voice_duplex.py:websocket_duplex_voice_session",
+    "metadata_present": true,
+    "methods": [
+      "WEBSOCKET"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/ws/voice/session/{session_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "websocket-connect",
+    "scope": "chat.voice.session.websocket",
+    "source_line": 439,
+    "tenant_required": true
+  },
+  {
     "audit_event": "voice.stt.websocket.connect",
     "auth_required": true,
     "function": "websocket_streaming_stt",
@@ -16864,5 +16972,23 @@
     "scope": "chat.voice.stt.websocket",
     "source_line": 391,
     "tenant_required": true
+  },
+  {
+    "audit_event": "voice.twilio.stream.connect",
+    "auth_required": false,
+    "function": "websocket_twilio_media_stream",
+    "idempotency": "provider-call-sid",
+    "key": "WEBSOCKET /api/v1/ws/voice/twilio-stream/{tenant_id}/{agent_id} api/v1/voice_duplex.py:websocket_twilio_media_stream",
+    "metadata_present": true,
+    "methods": [
+      "WEBSOCKET"
+    ],
+    "module": "api/v1/voice_duplex.py",
+    "path": "/api/v1/ws/voice/twilio-stream/{tenant_id}/{agent_id}",
+    "public_exempt_reason": "public-read-or-doc-route",
+    "rate_limit": "websocket-connect",
+    "scope": "voice.provider.twilio.stream",
+    "source_line": 595,
+    "tenant_required": false
   }
 ]

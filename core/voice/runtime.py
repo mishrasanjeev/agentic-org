@@ -54,6 +54,25 @@ def build_hangup_twiml(message: str, language: str = "en-IN") -> str:
     return ET.tostring(response, encoding="unicode", xml_declaration=True)
 
 
+def build_stream_twiml(
+    *,
+    stream_ws_url: str,
+    welcome_prompt: str | None = None,
+    language: str = "en-IN",
+    custom_parameters: dict[str, str] | None = None,
+) -> str:
+    """Build escaped TwiML that opens a bidirectional Twilio Media Stream WebSocket."""
+    response = ET.Element("Response")
+    if welcome_prompt:
+        say = ET.SubElement(response, "Say", {"language": language})
+        say.text = welcome_prompt[:1000]
+    connect = ET.SubElement(response, "Connect")
+    stream = ET.SubElement(connect, "Stream", {"url": stream_ws_url})
+    for key, val in (custom_parameters or {}).items():
+        ET.SubElement(stream, "Parameter", {"name": str(key)[:64], "value": str(val)[:512]})
+    return ET.tostring(response, encoding="unicode", xml_declaration=True)
+
+
 async def create_twilio_call(
     *,
     account_sid: str,

@@ -11,6 +11,7 @@ LiveKit imports remain guarded so this module is safe without that SDK.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import structlog
@@ -94,10 +95,18 @@ class VoiceAgentWorker:
 
         profile = thinking_profile(cfg.get("llm_config"))
 
+        if isinstance(session, str) and session.strip():
+            resolved_session_id = session.strip()
+        else:
+            resolved_session_id = (
+                str(getattr(session, "id", None) or getattr(session, "sid", None) or "").strip()
+                or f"voice-{uuid.uuid4()}"
+            )
+
         task_input = {
             "action": "voice_conversation",
             "inputs": {"transcript": user_text},
-            "context": {"channel": "voice", "session_id": str(id(session))},
+            "context": {"channel": "voice", "session_id": resolved_session_id},
         }
 
         with (
@@ -131,6 +140,12 @@ class VoiceAgentWorker:
                 return output.get("response", output.get("text", str(output)))
             return str(output)
 
+        if status == "hitl_triggered":
+            reason = str(result.get("hitl_reason") or "supervisor review")
+            ref_id = str(result.get("hitl_item_id") or result.get("run_id") or "")
+            ref_text = f" Reference {ref_id[:8]}." if ref_id else ""
+            return f"I have queued that request for {reason}.{ref_text} A supervisor will review it shortly."
+
         error = result.get("error", "I encountered an error processing your request.")
         logger.warning(
             "voice_agent_error",
@@ -144,3 +159,74 @@ class VoiceAgentWorker:
     def is_available() -> bool:
         """Return True if livekit-agents SDK is installed."""
         return _LIVEKIT_AVAILABLE
+
+
+def livekit_webrtc_configured() -> bool:
+    """Return True when LiveKit SFU URL and signing credentials are configured."""
+    from core.config import settings
+
+    return bool(
+        str(getattr(settings, "livekit_url", "") or "").strip()
+        and str(getattr(settings, "livekit_api_key", "") or "").strip()
+        and str(getattr(settings, "livekit_api_secret", "") or "").strip()
+    )
+
+
+def mint_livekit_room_token(
+    *,
+    session_id: str,
+    tenant_id: str,
+    participant_identity: str,
+    agent_id: str | None = None,
+    thread_id: str | None = None,
+    ttl_seconds: int = 900,
+) -> dict[str, Any] | None:
+    """Mint an RFC 7519 HS256 LiveKit room access token bound to tenant, user, and voice session."""
+    import json
+    import time
+
+    import jwt
+
+    from core.config import settings
+
+    if not livekit_webrtc_configured():
+        return None
+
+    now = int(time.time())
+    room_name = f"ao-voice-{tenant_id[:8]}-{session_id}"
+    metadata = json.dumps(
+        {
+            "tenant_id": tenant_id,
+            "session_id": session_id,
+            "agent_id": agent_id,
+            "thread_id": thread_id,
+        },
+        separators=(",", ":"),
+    )
+    claims: dict[str, Any] = {
+        "iss": str(getattr(settings, "livekit_api_key", "") or "").strip(),
+        "sub": participant_identity,
+        "iat": now,
+        "nbf": now,
+        "exp": now + max(60, min(3600, ttl_seconds)),
+        "jti": f"{session_id}:{now}",
+        "metadata": metadata,
+        "video": {
+            "roomJoin": True,
+            "room": room_name,
+            "canPublish": True,
+            "canSubscribe": True,
+            "canPublishData": True,
+        },
+    }
+    encoded_jwt = jwt.encode(
+        claims,
+        str(getattr(settings, "livekit_api_secret", "") or "").strip(),
+        algorithm="HS256",
+    )
+    return {
+        "url": str(getattr(settings, "livekit_url", "") or "").strip(),
+        "room": room_name,
+        "token": encoded_jwt,
+        "expires_at": claims["exp"],
+    }

@@ -1688,6 +1688,65 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             text("CREATE INDEX IF NOT EXISTS ix_chat_messages_tenant_company ON chat_messages(tenant_id, company_id);")
         )
 
+        # v6z127: Unified duplex voice sessions
+        await conn.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS voice_sessions (
+                id UUID PRIMARY KEY,
+                tenant_id UUID NOT NULL,
+                company_id UUID NULL,
+                owner_user_id UUID NULL,
+                agent_id UUID NULL,
+                thread_id UUID NULL,
+                provider_call_id VARCHAR(128) NULL,
+                engine_mode VARCHAR(32) NOT NULL DEFAULT 'cascaded_governed',
+                realtime_provider VARCHAR(32) NULL,
+                transport VARCHAR(32) NOT NULL DEFAULT 'websocket',
+                language VARCHAR(32) NOT NULL DEFAULT 'en-IN',
+                status VARCHAR(32) NOT NULL DEFAULT 'open',
+                grant_status VARCHAR(32) NOT NULL DEFAULT 'unverified',
+                transcript_ciphertext TEXT NOT NULL DEFAULT '',
+                media_asset_id UUID NULL,
+                turn_count INTEGER NOT NULL DEFAULT 0,
+                barge_in_count INTEGER NOT NULL DEFAULT 0,
+                ttfa_ms INTEGER NULL,
+                duration_seconds DOUBLE PRECISION NULL,
+                started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                ended_at TIMESTAMPTZ NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT ck_voice_sessions_engine_mode CHECK (
+                    engine_mode IN ('cascaded_governed', 's2s_realtime')
+                ),
+                CONSTRAINT ck_voice_sessions_transport CHECK (
+                    transport IN ('webrtc', 'websocket', 'twilio_stream', 'sip')
+                ),
+                CONSTRAINT ck_voice_sessions_status CHECK (
+                    status IN ('open', 'active', 'step_up_pending', 'transferred', 'closed', 'failed')
+                ),
+                CONSTRAINT ck_voice_sessions_grant_status CHECK (
+                    grant_status IN ('unverified', 'verified', 'step_up_pending', 'attenuated')
+                )
+            );
+            """)
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_voice_sessions_tenant_created "
+                "ON voice_sessions(tenant_id, created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_voice_sessions_tenant_agent ON voice_sessions(tenant_id, agent_id);")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_voice_sessions_tenant_thread ON voice_sessions(tenant_id, thread_id);")
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_voice_sessions_tenant_company ON voice_sessions(tenant_id, company_id);"
+            )
+        )
+
         # 9c. RLS for ALL v4.7+ tenant-scoped tables
         # (Missing from the original v4.7.0 ship — found in gap analysis #6)
         _v47_rls_tables = [
@@ -1700,6 +1759,7 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             "media_assets",
             "chat_threads",
             "chat_messages",
+            "voice_sessions",
         ]
         for _rls_tbl in _v47_rls_tables:
             await conn.execute(text(f"ALTER TABLE {_rls_tbl} ENABLE ROW LEVEL SECURITY;"))  # noqa: S608

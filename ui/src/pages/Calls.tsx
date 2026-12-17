@@ -55,6 +55,24 @@ interface Overview {
   signals: Record<string, number>;
 }
 
+interface DuplexSessionSummary {
+  id: string;
+  engine_mode: string;
+  transport: string;
+  language: string;
+  status: string;
+  grant_status: string;
+  turn_count: number;
+  barge_in_count: number;
+  ttfa_ms: number | null;
+  duration_seconds: number | null;
+  created_at: string;
+}
+
+interface DuplexSessionDetail extends DuplexSessionSummary {
+  turns: Array<{ role: string; text: string; text_spoken?: string; barge_in_truncated?: boolean; at?: string }>;
+}
+
 export function clock(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return "";
   const whole = Math.max(0, Math.round(seconds));
@@ -66,10 +84,13 @@ export function percent(value: number | null | undefined): string {
 }
 
 export default function Calls() {
+  const [activeTab, setActiveTab] = useState<"recordings" | "duplex">("recordings");
   const [rows, setRows] = useState<RecordingRow[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [duplexRows, setDuplexRows] = useState<DuplexSessionSummary[]>([]);
+  const [selectedDuplex, setSelectedDuplex] = useState<DuplexSessionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,6 +104,26 @@ export default function Calls() {
       setOverview(stats.data as Overview);
     } catch (err) {
       setError(extractApiError(err, "Failed to load the calls."));
+    }
+  }, []);
+
+  const loadDuplexSessions = useCallback(async () => {
+    setError(null);
+    try {
+      const { data } = await api.get("/voice/sessions", { params: { limit: "50" } });
+      setDuplexRows(Array.isArray(data?.sessions) ? (data.sessions as DuplexSessionSummary[]) : []);
+    } catch (err) {
+      setError(extractApiError(err, "Failed to load duplex voice sessions."));
+    }
+  }, []);
+
+  const openDuplexSession = useCallback(async (id: string) => {
+    setError(null);
+    try {
+      const { data } = await api.get(`/voice/sessions/${id}`);
+      setSelectedDuplex(data as DuplexSessionDetail);
+    } catch (err) {
+      setError(extractApiError(err, "Failed to load duplex session transcript."));
     }
   }, []);
 
@@ -142,7 +183,34 @@ export default function Calls() {
         <title>Calls</title>
       </Helmet>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold text-slate-900">Calls</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-xl font-semibold text-slate-900">Calls</h1>
+          <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="calls-tab-recordings"
+              onClick={() => setActiveTab("recordings")}
+              className={`rounded px-2.5 py-1 font-medium ${
+                activeTab === "recordings" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+              }`}
+            >
+              Recordings & Analytics
+            </button>
+            <button
+              type="button"
+              data-testid="calls-tab-sessions"
+              onClick={() => {
+                setActiveTab("duplex");
+                void loadDuplexSessions();
+              }}
+              className={`rounded px-2.5 py-1 font-medium ${
+                activeTab === "duplex" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+              }`}
+            >
+              Live & Duplex Sessions
+            </button>
+          </div>
+        </div>
         {overview && (
           <p className="text-sm text-slate-600" data-testid="calls-overview">
             {overview.analysed} of {overview.recordings} analysed · sentiment {overview.averages.customer_sentiment ?? "—"} · empathy {overview.averages.empathy ?? "—"} · customer talk share {percent(overview.averages.customer_talk_share)}
@@ -160,6 +228,71 @@ export default function Calls() {
         </div>
       )}
       <LiveAssist />
+
+      {activeTab === "duplex" ? (
+        <div className="grid gap-4 lg:grid-cols-12" data-testid="calls-duplex-panel">
+          <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 lg:col-span-4" aria-label="Duplex voice sessions">
+            {duplexRows.length === 0 && (
+              <li className="px-3 py-2 text-sm text-slate-500">No duplex voice sessions recorded yet.</li>
+            )}
+            {duplexRows.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  data-testid="calls-duplex-row"
+                  onClick={() => void openDuplexSession(s.id)}
+                  className={`flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-sm ${
+                    selectedDuplex?.id === s.id ? "bg-indigo-50" : "hover:bg-slate-50"
+                  }`}
+                >
+                  <span>
+                    <span className="font-medium text-slate-900">
+                      {s.transport} · {s.language}
+                    </span>
+                    <span className="block text-xs text-slate-500">
+                      {s.engine_mode} · {s.turn_count} turns · {s.barge_in_count} barge-ins
+                    </span>
+                  </span>
+                  <span className="text-right text-xs text-slate-500">
+                    <span className="block">{s.status}</span>
+                    {s.ttfa_ms !== null ? `${s.ttfa_ms} ms TTFA` : ""}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="lg:col-span-8">
+            {!selectedDuplex && <p className="text-sm text-slate-500">Select a duplex voice session to inspect turns.</p>}
+            {selectedDuplex && (
+              <div className="space-y-3 rounded-md border border-slate-200 bg-white p-3 text-sm" data-testid="calls-duplex-detail">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold text-slate-900">
+                    Session {selectedDuplex.id.slice(0, 8)} · {selectedDuplex.grant_status}
+                  </h2>
+                  <span className="text-xs text-slate-500">
+                    {clock(selectedDuplex.duration_seconds)} · {selectedDuplex.barge_in_count} interruptions
+                  </span>
+                </div>
+                <ol className="space-y-1.5">
+                  {selectedDuplex.turns.map((t, idx) => (
+                    <li key={idx} className="flex gap-2">
+                      <span className="w-20 shrink-0 font-medium text-slate-700">{t.role}</span>
+                      <span className="text-slate-800">
+                        {t.text_spoken ?? t.text}
+                        {t.barge_in_truncated ? (
+                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">
+                            interrupted
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="grid gap-4 lg:grid-cols-12">
         <ul className="divide-y divide-slate-200 rounded-md border border-slate-200 lg:col-span-4" data-testid="calls-list" aria-label="Recordings">
           {rows.length === 0 && <li className="px-3 py-2 text-sm text-slate-500">No recordings yet.</li>}
@@ -199,6 +332,14 @@ export default function Calls() {
                   </button>
                 </div>
               </div>
+              <audio
+                controls
+                preload="none"
+                src={`/api/v1/speech/recordings/${detail.id}/audio`}
+                aria-label={`Audio playback for ${detail.filename}`}
+                data-testid="calls-audio-player"
+                className="h-9 w-full max-w-xl"
+              />
               {detail.last_error && <p className="text-sm text-red-700">{detail.last_error}</p>}
               {detail.redactions && detail.redactions.length > 0 && (
                 <p className="text-sm text-slate-600" data-testid="calls-redactions">
@@ -284,6 +425,7 @@ export default function Calls() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

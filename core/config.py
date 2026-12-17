@@ -1190,6 +1190,14 @@ class Settings(BaseSettings):
     voice_streaming_stt_enabled: bool = True
     voice_streaming_tts_enabled: bool = True
     channel_media_enabled: bool = False
+    # Wave 4: Full-duplex voice-to-voice sessions (new authenticated surfaces) and
+    # opt-in streaming telephony / LiveKit SIP trunk ingress (default off on existing paths).
+    voice_duplex_enabled: bool = True
+    voice_streaming_telephony_enabled: bool = False
+    livekit_sip_enabled: bool = False
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
 
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,

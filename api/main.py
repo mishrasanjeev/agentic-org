@@ -129,6 +129,7 @@ from api.v1 import (
     txn,
     ucp_discovery,
     voice,
+    voice_duplex,
     voice_runtime,
     voice_stream,
     webhooks,
@@ -485,5 +486,6 @@ app.include_router(sso.admin_router, prefix="/api/v1", tags=["SSO"])
 app.include_router(voice.router, prefix="/api/v1", tags=["Voice"])
 app.include_router(voice_runtime.router, prefix="/api/v1", tags=["Voice Runtime"])
 app.include_router(voice_stream.router, prefix="/api/v1", tags=["Voice Streaming"])
+app.include_router(voice_duplex.router, prefix="/api/v1", tags=["Voice Duplex"])
 app.include_router(ws_feed_router, prefix="/api/v1", tags=["WebSocket"])
 app.include_router(ws_bridge_router, prefix="/api/v1", tags=["WebSocket"])
