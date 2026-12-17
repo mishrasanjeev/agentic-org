@@ -92,6 +92,7 @@ const RemoteMCP = lazyRetry(() => import("./pages/RemoteMCP"));
 const Channels = lazyRetry(() => import("./pages/Channels"));
 const CMOVendorSandboxConnectors = lazyRetry(() => import("./pages/CMOVendorSandboxConnectors"));
 const Schemas = lazyRetry(() => import("./pages/Schemas"));
+const ToolRegistryPage = lazyRetry(() => import("./pages/ToolRegistryPage"));
 const Audit = lazyRetry(() => import("./pages/Audit"));
 const Monitoring = lazyRetry(() => import("./pages/Monitoring"));
 const Settings = lazyRetry(() => import("./pages/Settings"));
@@ -874,6 +875,16 @@ export default function App() {
           <ProtectedRoute allowedRoles={["admin"]}>
             <Layout>
               <Schemas />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard/tool-registry"
+        element={
+          <ProtectedRoute allowedRoles={["admin"]}>
+            <Layout>
+              <ToolRegistryPage />
             </Layout>
           </ProtectedRoute>
         }

@@ -603,6 +603,21 @@ def _extract_image_ocr(stream: bytes, mime_type: str) -> ExtractedContent:
             spans.append(ExtractedSpan(text=text, page=page))
         if confidence is not None:
             confidences.append(confidence)
+    if not spans:
+        from core.config import settings as _cfg
+
+        if getattr(_cfg, "rag_vlm_captioning_enabled", False):
+            caption = _caption_visual_image(stream, mime_type, image.size)
+            if caption:
+                spans.append(ExtractedSpan(text=caption, page=1, kind="paragraph", paragraph=1))
+                return ExtractedContent(
+                    spans=spans,
+                    mime_type=mime_type,
+                    extraction_method="vlm-caption",
+                    total_chars=len(caption),
+                    extra={"page_count": frame_count, "vlm_captioned": True},
+                )
+
     return ExtractedContent(
         spans=spans,
         mime_type=mime_type,
@@ -614,6 +629,22 @@ def _extract_image_ocr(stream: bytes, mime_type: str) -> ExtractedContent:
             "ocr_mean_confidence": (round(sum(confidences) / len(confidences), 2) if confidences else None),
         },
     )
+
+
+_VLM_CAPTIONER_HOOK: Callable[[bytes, str], str] | None = None
+
+
+def set_vlm_image_captioner(fn: Callable[[bytes, str], str] | None) -> None:
+    """Register or clear a synchronous/in-worker VLM chart/diagram caption callback."""
+    global _VLM_CAPTIONER_HOOK
+    _VLM_CAPTIONER_HOOK = fn
+
+
+def _caption_visual_image(stream: bytes, mime_type: str, dimensions: tuple[int, int]) -> str:
+    if _VLM_CAPTIONER_HOOK is not None:
+        return (_VLM_CAPTIONER_HOOK(stream, mime_type) or "").strip()
+    width, height = dimensions
+    return f"Visual chart or diagram ({mime_type}, {width}x{height} px)."
 
 
 def _extract_rtf(stream: bytes, mime_type: str) -> ExtractedContent:
@@ -673,20 +704,101 @@ def _extract_legacy_office(stream: bytes, suffix: str, mime_type: str) -> Extrac
         return result
 
 
+_AUDIO_TRANSCRIBER_HOOK: Callable[[bytes, str], list[tuple[float, str]]] | None = None
+
+
+def set_rag_audio_transcriber(fn: Callable[[bytes, str], list[tuple[float, str]]] | None) -> None:
+    """Register or clear a timed audio transcription hook returning ``[(timestamp_s, text), ...]``."""
+    global _AUDIO_TRANSCRIBER_HOOK
+    _AUDIO_TRANSCRIBER_HOOK = fn
+
+
+def _transcribe_audio_spans(stream: bytes, mime_type: str) -> tuple[list[ExtractedSpan], str]:
+    if _AUDIO_TRANSCRIBER_HOOK is not None:
+        segments = _AUDIO_TRANSCRIBER_HOOK(stream, mime_type)
+        spans = [
+            ExtractedSpan(text=txt.strip(), frame_timestamp_s=round(float(ts), 2), paragraph=idx)
+            for idx, (ts, txt) in enumerate(segments, start=1)
+            if txt and txt.strip()
+        ]
+        return spans, "audio-transcriber-hook"
+
+    try:
+        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+        model = WhisperModel("base", device="cpu", compute_type="int8")
+        raw_segments, _info = model.transcribe(io.BytesIO(stream), vad_filter=True)
+        spans = [
+            ExtractedSpan(
+                text=str(getattr(seg, "text", "") or "").strip(),
+                frame_timestamp_s=round(float(getattr(seg, "start", 0.0)), 2),
+                paragraph=idx,
+            )
+            for idx, seg in enumerate(raw_segments, start=1)
+            if str(getattr(seg, "text", "") or "").strip()
+        ]
+        return spans, "faster-whisper"
+    except ImportError as exc:
+        raise UnsupportedMimeType("Audio transcription requires faster-whisper or a registered transcriber") from exc
+
+
 def _extract_audio(stream: bytes, mime_type: str) -> ExtractedContent:
-    raise UnsupportedMimeType(
-        "Audio transcription requires ffmpeg + whisper. Enable the "
-        "feature flag AGENTICORG_RAG_AUDIO_ENABLED after the deploy "
-        "image ships both dependencies and allocates compute budget."
+    from core.config import settings as _cfg
+
+    if not getattr(_cfg, "rag_audio_enabled", False):
+        raise UnsupportedMimeType(
+            "Audio transcription requires ffmpeg + whisper. Enable the "
+            "feature flag AGENTICORG_RAG_AUDIO_ENABLED after the deploy "
+            "image ships both dependencies and allocates compute budget."
+        )
+    spans, method = _transcribe_audio_spans(stream, mime_type)
+    return ExtractedContent(
+        spans=spans,
+        mime_type=mime_type,
+        extraction_method=method,
+        total_chars=sum(len(s.text) for s in spans),
     )
 
 
 def _extract_video(stream: bytes, mime_type: str) -> ExtractedContent:
-    raise UnsupportedMimeType(
-        "Video extraction requires ffmpeg + whisper. Enable the feature "
-        "flag AGENTICORG_RAG_VIDEO_ENABLED after the deploy image ships "
-        "the necessary binaries."
-    )
+    from core.config import settings as _cfg
+
+    if not getattr(_cfg, "rag_video_enabled", False):
+        raise UnsupportedMimeType(
+            "Video extraction requires ffmpeg + whisper. Enable the feature "
+            "flag AGENTICORG_RAG_VIDEO_ENABLED after the deploy image ships "
+            "the necessary binaries."
+        )
+    if _AUDIO_TRANSCRIBER_HOOK is not None:
+        spans, method = _transcribe_audio_spans(stream, mime_type)
+        return ExtractedContent(
+            spans=spans,
+            mime_type=mime_type,
+            extraction_method=f"video+{method}",
+            total_chars=sum(len(s.text) for s in spans),
+        )
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise UnsupportedMimeType("Video extraction requires ffmpeg binary on PATH")
+    with tempfile.TemporaryDirectory(prefix="agenticorg-video-rag-") as tmp:
+        src = Path(tmp) / "input.video"
+        wav_out = Path(tmp) / "track.wav"
+        src.write_bytes(stream)
+        proc = subprocess.run(  # noqa: S603 - resolved ffmpeg executable
+            [ffmpeg_bin, "-nostdin", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(wav_out)],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0 or not wav_out.exists():
+            raise UnsupportedMimeType("ffmpeg could not extract audio track from video")
+        spans, method = _transcribe_audio_spans(wav_out.read_bytes(), "audio/wav")
+        return ExtractedContent(
+            spans=spans,
+            mime_type=mime_type,
+            extraction_method=f"ffmpeg+{method}",
+            total_chars=sum(len(s.text) for s in spans),
+        )
 
 
 # ── Dispatcher ───────────────────────────────────────────────────────

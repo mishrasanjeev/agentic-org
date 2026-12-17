@@ -1746,6 +1746,12 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
                 "CREATE INDEX IF NOT EXISTS ix_voice_sessions_tenant_company ON voice_sessions(tenant_id, company_id);"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS tool_registrations "
+                "ADD COLUMN IF NOT EXISTS endpoint_config_ciphertext TEXT NULL;"
+            )
+        )
 
         # 9c. RLS for ALL v4.7+ tenant-scoped tables
         # (Missing from the original v4.7.0 ship — found in gap analysis #6)

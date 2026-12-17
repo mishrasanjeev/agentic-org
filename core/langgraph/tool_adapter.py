@@ -243,7 +243,11 @@ def _actual_tool_name(tool_ref: str) -> str:
     if "__" in raw:
         maybe_connector, maybe_tool = raw.split("__", 1)
         canon = _canonical_connector_name(maybe_connector)
-        if maybe_connector.startswith("mcp_") or canon == "rpa" or ConnectorRegistry.get(canon):
+        if (
+            maybe_connector.startswith("mcp_")
+            or canon in {"rpa", "knowledge", "sandbox", "custom_http"}
+            or ConnectorRegistry.get(canon)
+        ):
             return maybe_tool
     return raw
 
@@ -282,16 +286,8 @@ def extract_connector_config(
                     break
         if not isinstance(entry, dict):
             return {}
-        return {
-            k: v
-            for k, v in entry.items()
-            if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}
-        }
-    return {
-        k: v
-        for k, v in config.items()
-        if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}
-    }
+        return {k: v for k, v in entry.items() if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}}
+    return {k: v for k, v in config.items() if k not in {CATALOG_KEY, CONNECTOR_CONFIGS_BY_NAME_KEY}}
 
 
 def _schedule_disconnect(instance: BaseConnector | None) -> None:
@@ -635,12 +631,61 @@ async def _dispatch_checked_tool(
             return {"error": f"RPA tool '{tool_name}' not found"}
         start = time.monotonic()
         try:
-            result = await rpa_handler(**params)
+            call_kwargs = dict(params)
+            sig_params, _ = _handler_param_names(rpa_handler)
+            if "tenant_id" in sig_params and tenant_id is not None:
+                call_kwargs["tenant_id"] = str(tenant_id)
+            if "company_id" in sig_params and company_id is not None:
+                call_kwargs["company_id"] = str(company_id)
+            result = await rpa_handler(**call_kwargs)
             latency = int((time.monotonic() - start) * 1000)
             logger.info("tool_executed", connector="rpa", tool=tool_name, latency_ms=latency, status="success")
             return result
         except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
             return _connector_exception_payload(exc, connector_name="rpa", tool_name=tool_name)
+
+    if connector_name in {"knowledge", "sandbox"}:
+        from core.langgraph.builtin_tools import dispatch_builtin_connector_tool
+
+        start = time.monotonic()
+        try:
+            result = await dispatch_builtin_connector_tool(
+                connector_name,
+                tool_name,
+                params,
+                tenant_id=str(tenant_id) if tenant_id else None,
+                company_id=str(company_id) if company_id else None,
+                domain=str(domain) if domain else None,
+            )
+            latency = int((time.monotonic() - start) * 1000)
+            logger.info(
+                "tool_executed",
+                connector=connector_name,
+                tool=tool_name,
+                latency_ms=latency,
+                status="success",
+            )
+            return result
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+            return _connector_exception_payload(exc, connector_name=connector_name, tool_name=tool_name)
+
+    if connector_name == "custom_http":
+        import uuid as _uuid
+
+        from core.tool_gateway.custom_http import CustomHttpToolError, execute_custom_http_tool
+
+        if not tenant_id:
+            return {"error": "Authenticated tenant context is required for custom HTTP tools"}
+        start = time.monotonic()
+        try:
+            result = await execute_custom_http_tool(_uuid.UUID(str(tenant_id)), tool_name, params)
+            latency = int((time.monotonic() - start) * 1000)
+            logger.info("tool_executed", connector="custom_http", tool=tool_name, latency_ms=latency, status="success")
+            return result
+        except CustomHttpToolError as exc:
+            return {"error": exc.code, "message": exc.message, "http_status": exc.status}
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError, httpx.HTTPError) as exc:
+            return _connector_exception_payload(exc, connector_name="custom_http", tool_name=tool_name)
 
     connector_cls = ConnectorRegistry.get(connector_name)
     if not connector_cls:
@@ -659,8 +704,10 @@ async def _dispatch_checked_tool(
             return residency.to_error()
 
     effective_config = extract_connector_config(connector_name, config)
-    if connector_name == "composio" and tenant_id and not (
-        effective_config.get("entity_id") or effective_config.get("tenant_id")
+    if (
+        connector_name == "composio"
+        and tenant_id
+        and not (effective_config.get("entity_id") or effective_config.get("tenant_id"))
     ):
         effective_config = {**effective_config, "tenant_id": tenant_id}
 
@@ -814,7 +861,9 @@ def _parse_authorized_tool_ref(raw: Any) -> tuple[str | None, str] | None:
         maybe_connector, maybe_tool = ref.split("__", 1)
         canon = _canonical_connector_name(maybe_connector)
         if maybe_tool and (
-            maybe_connector.startswith("mcp_") or canon == "rpa" or ConnectorRegistry.get(canon)
+            maybe_connector.startswith("mcp_")
+            or canon in {"rpa", "knowledge", "sandbox", "custom_http"}
+            or ConnectorRegistry.get(canon)
         ):
             return canon, maybe_tool
     return None, ref
@@ -839,6 +888,16 @@ def _connector_tool_handlers(
         from core.rpa.tools import RPA_TOOL_HANDLERS
 
         return dict(RPA_TOOL_HANDLERS)
+    if connector_name == "knowledge":
+        from core.langgraph.builtin_tools import KNOWLEDGE_TOOL_SCHEMAS
+
+        return dict(KNOWLEDGE_TOOL_SCHEMAS)
+    if connector_name == "sandbox":
+        from core.langgraph.builtin_tools import SANDBOX_TOOL_SCHEMAS
+
+        return dict(SANDBOX_TOOL_SCHEMAS)
+    if connector_name == "custom_http":
+        return {}
     connector_cls = ConnectorRegistry.get(connector_name)
     if not connector_cls:
         return {}
@@ -1353,6 +1412,7 @@ def build_tools_for_agent(
     pii_token_map: dict[str, str] | None = None,
     pseudonymiser: PseudonymSession | None = None,
     agent_id: str = "",
+    task_query: str = "",
 ) -> list[StructuredTool]:
     """Build LangChain tools from an agent's authorized_tools list.
 
@@ -1394,6 +1454,7 @@ def build_tools_for_agent(
         connector_config,
         connector_names,
         include_connector_aliases=True,
+        include_builtins=True,
     )
 
     # Bug sheet #14 (2026-09-14): resolve every spelling
@@ -1412,6 +1473,8 @@ def build_tools_for_agent(
         connector_hint, actual_tool_name = parsed
         lookup_key = f"{connector_hint}:{actual_tool_name}" if connector_hint else actual_tool_name
         match = tool_index.get(lookup_key)
+        if not match and connector_hint == "custom_http" and actual_tool_name:
+            match = ("custom_http", f"Execute custom HTTP tool {actual_tool_name}")
         if not match:
             logger.warning(
                 "authorized_tool_unresolved",
@@ -1527,7 +1590,15 @@ def build_tools_for_agent(
         )
         tools.append(tool)
 
-    return tools
+    from core.config import settings
+    from core.langgraph.tool_search import select_tools_for_turn
+
+    return select_tools_for_turn(
+        tools,
+        task_query=task_query,
+        enabled=bool(getattr(settings, "dynamic_tool_search_enabled", False)),
+        top_k=int(getattr(settings, "dynamic_tool_search_top_k", 15)),
+    )
 
 
 def _build_tool_index(
@@ -1535,6 +1606,7 @@ def _build_tool_index(
     connector_names: list[str] | None = None,
     *,
     include_connector_aliases: bool = False,
+    include_builtins: bool = False,
 ) -> dict[str, tuple[str, str]]:
     """Build a reverse index: tool_name -> (connector_name, description).
 
@@ -1624,7 +1696,7 @@ def _build_tool_index(
                 index[f"{connector_name}:{tool_name}"] = match
 
     # 2. Built-in RPA platform tools (dispatched natively, never via Composio).
-    if allowed is None or "rpa" in allowed:
+    if allowed is None or "rpa" in allowed or include_builtins:
         from core.rpa.tools import RPA_TOOL_HANDLERS
 
         for tool_name, handler in RPA_TOOL_HANDLERS.items():
@@ -1635,6 +1707,31 @@ def _build_tool_index(
                 index[f"rpa:{tool_name}"] = ("rpa", doc)
                 index[f"rpa.{tool_name}"] = ("rpa", doc)
                 index[_llm_safe_tool_name("rpa", tool_name)] = ("rpa", doc)
+
+    # 2b. Built-in Knowledge Base and Sandbox platform tools.
+    if allowed is None or "knowledge" in allowed or include_builtins:
+        from core.langgraph.builtin_tools import KNOWLEDGE_TOOL_SCHEMAS
+
+        for tool_name, handler in KNOWLEDGE_TOOL_SCHEMAS.items():
+            doc = (handler.__doc__ or "").strip().split("\n")[0]
+            if tool_name not in index:
+                index[tool_name] = ("knowledge", doc)
+            if include_connector_aliases:
+                index[f"knowledge:{tool_name}"] = ("knowledge", doc)
+                index[f"knowledge.{tool_name}"] = ("knowledge", doc)
+                index[_llm_safe_tool_name("knowledge", tool_name)] = ("knowledge", doc)
+
+    if allowed is None or "sandbox" in allowed or include_builtins:
+        from core.langgraph.builtin_tools import SANDBOX_TOOL_SCHEMAS
+
+        for tool_name, handler in SANDBOX_TOOL_SCHEMAS.items():
+            doc = (handler.__doc__ or "").strip().split("\n")[0]
+            if tool_name not in index:
+                index[tool_name] = ("sandbox", doc)
+            if include_connector_aliases:
+                index[f"sandbox:{tool_name}"] = ("sandbox", doc)
+                index[f"sandbox.{tool_name}"] = ("sandbox", doc)
+                index[_llm_safe_tool_name("sandbox", tool_name)] = ("sandbox", doc)
 
     # 3. Composio tools (already filtered for native priority in registry)
     if allowed is None or "composio" in allowed:

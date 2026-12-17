@@ -1198,6 +1198,20 @@ class Settings(BaseSettings):
     livekit_url: str = ""
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
+    # Wave 5: Built-in Agent OS tools — Code/SQL Sandbox, Agentic Browser,
+    # Dynamic Tool Search, Multimodal Audio/Video/VLM RAG, and Custom HTTP Tools (all default off).
+    code_sandbox_enabled: bool = False
+    sandbox_url: str = ""
+    sandbox_timeout_seconds: int = Field(default=30, ge=1, le=120)
+    sandbox_max_memory_mb: int = Field(default=512, ge=64, le=4096)
+    agentic_browser_enabled: bool = False
+    dynamic_tool_search_enabled: bool = False
+    dynamic_tool_search_top_k: int = Field(default=16, ge=4, le=64)
+    rag_audio_enabled: bool = False
+    rag_video_enabled: bool = False
+    rag_vlm_captioning_enabled: bool = False
+    rag_cross_encoder_rerank_enabled: bool = False
+    custom_http_tools_enabled: bool = False
 
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,
