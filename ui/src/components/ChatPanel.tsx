@@ -21,6 +21,7 @@ import {
   SafeMarkdown,
   ToolCallsAccordion,
 } from "@/components/chat/ChatRichContent";
+import { ReadAloudButton, VoiceComposerControls } from "@/components/chat/VoiceControls";
 
 export interface Message {
   id: string;
@@ -375,21 +376,26 @@ export default function ChatPanel({
             ) : (
               <div key={msg.id} className="flex justify-start">
                 <div className="w-full max-w-[88%] rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5">
-                  {msg.agent && (
-                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                      <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-300">
-                        {msg.agent}
-                      </span>
-                      {msg.confidence != null && (
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {Math.round(msg.confidence * 100)}%
-                        </span>
-                      )}
-                      {msg.hitlTrigger && (
-                        <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                          HITL
-                        </span>
-                      )}
+                  {(msg.agent || msg.text) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {msg.agent && (
+                          <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-300">
+                            {msg.agent}
+                          </span>
+                        )}
+                        {msg.confidence != null && (
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {Math.round(msg.confidence * 100)}%
+                          </span>
+                        )}
+                        {msg.hitlTrigger && (
+                          <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                            HITL
+                          </span>
+                        )}
+                      </div>
+                      {msg.text && <ReadAloudButton text={msg.text} />}
                     </div>
                   )}
 
@@ -453,6 +459,20 @@ export default function ChatPanel({
             >
               +
             </button>
+            <VoiceComposerControls
+              compact
+              disabled={sending || uploading}
+              companyId={companyId || undefined}
+              onDictationTranscript={(transcript) => {
+                setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+              }}
+              onVoiceNoteCreated={(attachment, transcript) => {
+                setAttachments((prev) => [...prev, attachment]);
+                if (transcript) {
+                  setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+                }
+              }}
+            />
             <textarea
               ref={inputRef}
               rows={1}
@@ -460,7 +480,7 @@ export default function ChatPanel({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={uploading ? "Uploading attachment…" : "Type a message or paste a file…"}
+              placeholder={uploading ? "Uploading attachment…" : "Type or dictate a message…"}
               disabled={sending}
               className="min-h-[40px] max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 disabled:opacity-50"
             />

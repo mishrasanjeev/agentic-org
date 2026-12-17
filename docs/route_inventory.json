@@ -15908,7 +15908,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-config-read",
     "scope": "voice.config.secret_control_plane.read",
-    "source_line": 682,
+    "source_line": 712,
     "tenant_required": true
   },
   {
@@ -15926,7 +15926,25 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-config-write",
     "scope": "voice.config.secret_control_plane.write",
-    "source_line": 591,
+    "source_line": 621,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.engines.read",
+    "auth_required": true,
+    "function": "list_voice_engines",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/voice/engines api/v1/voice_stream.py:list_voice_engines",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/voice_stream.py",
+    "path": "/api/v1/voice/engines",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-config-read",
+    "scope": "chat.voice.engines.read",
+    "source_line": 136,
     "tenant_required": true
   },
   {
@@ -15962,7 +15980,25 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-config-read",
     "scope": "voice.config.status.read",
-    "source_line": 630,
+    "source_line": 660,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.synthesize.stream",
+    "auth_required": true,
+    "function": "synthesize_voice_stream",
+    "idempotency": "read-only-speech-synthesis",
+    "key": "POST /api/v1/voice/synthesize:stream api/v1/voice_stream.py:synthesize_voice_stream",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_stream.py",
+    "path": "/api/v1/voice/synthesize:stream",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-synthesize",
+    "scope": "chat.voice.synthesize.write",
+    "source_line": 277,
     "tenant_required": true
   },
   {
@@ -15980,7 +16016,25 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-test-connection",
     "scope": "voice.external_probe.sensitive.write",
-    "source_line": 245,
+    "source_line": 264,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.transcribe",
+    "auth_required": true,
+    "function": "transcribe_voice_upload",
+    "idempotency": "not_idempotent-audio-transcription",
+    "key": "POST /api/v1/voice/transcribe api/v1/voice_stream.py:transcribe_voice_upload",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_stream.py",
+    "path": "/api/v1/voice/transcribe",
+    "public_exempt_reason": null,
+    "rate_limit": "voice-transcribe",
+    "scope": "chat.voice.transcribe.write",
+    "source_line": 190,
     "tenant_required": true
   },
   {
@@ -16791,6 +16845,24 @@
     "rate_limit": "websocket-connect",
     "scope": "feed.websocket.connect",
     "source_line": 432,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "voice.stt.websocket.connect",
+    "auth_required": true,
+    "function": "websocket_streaming_stt",
+    "idempotency": "not_idempotent-websocket-dictation",
+    "key": "WEBSOCKET /api/v1/ws/voice/stt api/v1/voice_stream.py:websocket_streaming_stt",
+    "metadata_present": true,
+    "methods": [
+      "WEBSOCKET"
+    ],
+    "module": "api/v1/voice_stream.py",
+    "path": "/api/v1/ws/voice/stt",
+    "public_exempt_reason": null,
+    "rate_limit": "websocket-connect",
+    "scope": "chat.voice.stt.websocket",
+    "source_line": 391,
     "tenant_required": true
   }
 ]

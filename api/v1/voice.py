@@ -126,8 +126,8 @@ _SIP_URI_RE = re.compile(
 )
 
 # Cloud speech engines need explicit credentials. Empty/None is invalid.
-_CLOUD_TTS_ENGINES = {"azure"}
-_CLOUD_STT_ENGINES = {"deepgram"}
+_CLOUD_TTS_ENGINES = {"azure", "sarvam", "cartesia", "elevenlabs", "openai"}
+_CLOUD_STT_ENGINES = {"deepgram", "sarvam", "azure", "google"}
 
 
 # ---------------------------------------------------------------------------
@@ -156,13 +156,32 @@ class VoiceConfig(BaseModel):
     sip_provider: Literal["twilio", "vonage", "custom"]
     credentials: VoiceCredentials
     phone_number: str = Field(..., min_length=1, max_length=16)
-    language: str = Field(default="en-IN", pattern=r"^[a-z]{2,3}(?:-[A-Z]{2})?$")
-    stt_engine: Literal["provider_managed", "whisper_local", "deepgram"]
-    tts_engine: Literal["provider_managed", "piper_local", "azure"]
-    # Azure TTS / Deepgram STT require their own API key. Carried
+    language: str = Field(
+        default="en-IN",
+        pattern=r"^(?:auto_detect|[a-z]{2,3}(?:-[A-Za-z]{2,4})?)$",
+    )
+    stt_engine: Literal[
+        "provider_managed",
+        "whisper_local",
+        "deepgram",
+        "sarvam",
+        "azure",
+        "google",
+    ]
+    tts_engine: Literal[
+        "provider_managed",
+        "piper_local",
+        "azure",
+        "sarvam",
+        "cartesia",
+        "elevenlabs",
+        "openai",
+    ]
+    # Cloud TTS / STT engines require their own API key. Carried
     # separately so the UI can show a password-style field for each.
     tts_api_key: str | None = None
     stt_api_key: str | None = None
+    keyterms: list[str] = Field(default_factory=list, max_length=64)
     runtime_status: Literal["ready", "configuration_only"] = "configuration_only"
 
 
@@ -381,8 +400,19 @@ _TENANT_DEFAULT_VOICE_CONFIG = "tenant_default"
 # Mapping between the voice engine choice and the AI-credentials
 # provider slug. Keep in sync with
 # ``core.models.tenant_ai_credential.PROVIDER_ALLOWLIST``.
-_STT_ENGINE_TO_PROVIDER: dict[str, str] = {"deepgram": "stt_deepgram"}
-_TTS_ENGINE_TO_PROVIDER: dict[str, str] = {"azure": "tts_azure"}
+_STT_ENGINE_TO_PROVIDER: dict[str, str] = {
+    "deepgram": "stt_deepgram",
+    "sarvam": "stt_sarvam",
+    "azure": "stt_azure",
+    "google": "stt_google",
+}
+_TTS_ENGINE_TO_PROVIDER: dict[str, str] = {
+    "azure": "tts_azure",
+    "sarvam": "tts_sarvam",
+    "cartesia": "tts_cartesia",
+    "elevenlabs": "tts_elevenlabs",
+    "openai": "tts_openai",
+}
 
 
 def _voice_config_key(agent_id: str | None) -> str:

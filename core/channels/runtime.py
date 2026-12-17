@@ -45,9 +45,15 @@ def sender_hash(binding_id: uuid.UUID, sender: str) -> str:
 async def receive(binding: ChannelBinding, message: Message) -> str:
     tid = binding.tenant_id
     digest = sender_hash(binding.id, message.sender)
-    normalized = {"sender": message.sender, "text": message.text}
+    normalized: dict[str, Any] = {"sender": message.sender, "text": message.text}
+    if message.media_ref is not None:
+        normalized["media_ref"] = dict(message.media_ref)
     content_hash = hashlib.sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
-    is_link_request = CATALOG[binding.provider]["identity_link"] and message.text.startswith("/link ")
+    is_link_request = (
+        message.media_ref is None
+        and CATALOG[binding.provider]["identity_link"]
+        and message.text.startswith("/link ")
+    )
     ciphertext = await seal(
         {"sender": message.sender, "text": "Account-link request"}
         if is_link_request
@@ -394,6 +400,7 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
     conversation_scope = None
     conversation_credentials = None
     confirmed_message = None
+    detected_voice_language: str | None = None
     result: dict[str, Any] = {}
     try:
         message = await unseal(receipt.message_ciphertext)
@@ -401,6 +408,65 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
         scopes = request.state.scopes
         if "agents:write" not in scopes and "agenticorg:admin" not in scopes:
             raise ChannelError("user_cannot_execute")
+
+        from core.config import settings as _settings
+
+        task_text = str(message.get("text") or "")
+        media_attachments: list[dict[str, Any]] = []
+        raw_media_ref = message.get("media_ref")
+        if getattr(_settings, "channel_media_enabled", False) and isinstance(raw_media_ref, dict):
+            from core.channels.providers import download_channel_audio
+            from core.media.vault import MediaVault
+            from core.voice.stt import VoiceSTTError, transcribe_audio
+
+            conversation_credentials = await unseal(binding.credentials_ciphertext)
+            audio_bytes, audio_mime = await download_channel_audio(
+                binding.provider,
+                conversation_credentials,
+                raw_media_ref,
+            )
+            try:
+                stt_result = await transcribe_audio(
+                    tenant_id,
+                    audio_bytes,
+                    filename="channel-voice-note.ogg",
+                    declared_mime_type=audio_mime,
+                    language="auto_detect",
+                )
+            except VoiceSTTError as exc:
+                raise ChannelError("voice_transcription_failed") from exc
+            detected_voice_language = stt_result.language
+            transcript_text = stt_result.text.strip()
+            if not transcript_text:
+                raise ChannelError("empty_voice_transcript")
+            if task_text and task_text != "[Voice note]":
+                task_text = f"{task_text}\n\n[Voice transcript]: {transcript_text}"
+            else:
+                task_text = transcript_text
+            if getattr(_settings, "media_vault_enabled", False):
+                stored_audio = await MediaVault().store_bytes(
+                    tenant_id=tenant_id,
+                    data=audio_bytes,
+                    filename="channel-voice-note.ogg",
+                    declared_mime=audio_mime,
+                    source="channel_inbound",
+                    uploaded_by_user_id=user.id,
+                    extracted_text=transcript_text,
+                    extra_metadata={
+                        "duration_ms": stt_result.duration_ms,
+                        "language": stt_result.language,
+                        "channel_provider": binding.provider,
+                    },
+                )
+                media_attachments.append(
+                    {
+                        "asset_id": str(stored_audio.id),
+                        "modality": stored_audio.modality,
+                        "mime_type": stored_audio.mime_type,
+                        "filename": stored_audio.filename,
+                    }
+                )
+
         if binding.target_kind == "agent":
             from api.v1.agents import run_agent
             from core.auth_domains import get_user_domains
@@ -417,13 +483,16 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                     raise HTTPException(409, "Channel agent target is not runnable")
 
             conversation_scope = _conversation_scope(binding, receipt, target)
+            agent_inputs: dict[str, Any] = {"task": task_text}
+            if media_attachments:
+                agent_inputs["attachments"] = media_attachments
             payload: dict[str, Any] = {
-                "inputs": {"task": message["text"]},
+                "inputs": agent_inputs,
                 "correlation_id": f"channel:{binding.id}:{sender_hash(binding.id, message['sender'])}",
             }
             if conversation_scope is not None:
                 request.state.channel_answer_scope = conversation_scope
-                conversation_credentials = await unseal(binding.credentials_ciphertext)
+                conversation_credentials = conversation_credentials or await unseal(binding.credentials_ciphertext)
                 payload["context"] = await _recent_answer_context(
                     binding, receipt, message, conversation_scope, conversation_credentials
                 )
@@ -449,7 +518,7 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                 binding.target_id,
                 background,
                 request,
-                WorkflowRunTrigger(payload={"input": message["text"], "channel": binding.provider}),
+                WorkflowRunTrigger(payload={"input": task_text, "channel": binding.provider}),
                 str(tenant_id),
             )
             await asyncio.wait_for(background(), timeout=1800)
@@ -508,10 +577,12 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                 and live_binding.target_kind == binding.target_kind
                 and live_binding.target_id == binding.target_id
             )
+            authorized_answer_delivered = False
             if answer_requested and status == "completed":
                 answer = final_answer(result, credentials)
                 if answer is not None and await _answer_authorized(binding, receipt, message, conversation_scope):
                     text = answer
+                    authorized_answer_delivered = True
                     if conversation_scope is not None:
                         confirmed_message = {**message, "conversation_scope": conversation_scope, "answer_sent": True}
                 else:
@@ -522,6 +593,31 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                 message["sender"],
                 text,
             )
+            if (
+                authorized_answer_delivered
+                and detected_voice_language is not None
+                and binding.provider in {"telegram", "whatsapp"}
+            ):
+                # Best-effort audio reply companion for inbound voice notes; never fails a delivered text reply.
+                try:
+                    from core.channels.providers import send_audio_reply
+                    from core.voice.tts import synthesize_speech
+
+                    synth_bytes, synth_mime, _eng = await synthesize_speech(
+                        tenant_id,
+                        text,
+                        language=detected_voice_language,
+                    )
+                    await send_audio_reply(
+                        binding.provider,
+                        credentials,
+                        message["sender"],
+                        synth_bytes,
+                        synth_mime,
+                    )
+                # enterprise-gate: broad-except-ok reason=optional-voice-reply-does-not-fail-delivered-text
+                except Exception:  # noqa: S110
+                    pass
         except ChannelError:
             confirmed_message = None
             async with get_tenant_session(tenant_id) as session:

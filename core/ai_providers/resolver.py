@@ -51,8 +51,15 @@ _PLATFORM_ENV_VARS: dict[tuple[str, str], tuple[str, ...]] = {
     ("ragflow", "rag"): ("RAGFLOW_API_KEY",),
     ("stt_deepgram", "stt"): ("DEEPGRAM_API_KEY",),
     ("stt_azure", "stt"): ("AZURE_SPEECH_KEY",),
+    ("stt_sarvam", "stt"): ("SARVAM_API_KEY",),
+    ("stt_google", "stt"): ("GOOGLE_SPEECH_API_KEY", "GOOGLE_GEMINI_API_KEY", "GOOGLE_API_KEY"),
     ("tts_elevenlabs", "tts"): ("ELEVENLABS_API_KEY",),
     ("tts_azure", "tts"): ("AZURE_SPEECH_KEY",),
+    ("tts_sarvam", "tts"): ("SARVAM_API_KEY",),
+    ("tts_cartesia", "tts"): ("CARTESIA_API_KEY",),
+    ("tts_openai", "tts"): ("OPENAI_API_KEY",),
+    ("realtime_openai", "realtime"): ("OPENAI_API_KEY",),
+    ("realtime_gemini", "realtime"): ("GOOGLE_GEMINI_API_KEY", "GOOGLE_API_KEY"),
 }
 
 

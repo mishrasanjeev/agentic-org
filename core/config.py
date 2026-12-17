@@ -1185,6 +1185,11 @@ class Settings(BaseSettings):
     streaming_redis_replay_enabled: bool = False
     streaming_replay_ttl_seconds: int = Field(default=60, ge=5, le=600)
     multimedia_chat_enabled: bool = True
+    # Wave 3: Streaming STT/TTS endpoints (new authenticated surfaces) and
+    # messaging-channel inbound/outbound voice-note media handling (default off on existing webhook path).
+    voice_streaming_stt_enabled: bool = True
+    voice_streaming_tts_enabled: bool = True
+    channel_media_enabled: bool = False
 
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,
