@@ -698,7 +698,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.list",
-    "source_line": 2203,
+    "source_line": 2210,
     "tenant_required": true
   },
   {
@@ -716,7 +716,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 1906,
+    "source_line": 1913,
     "tenant_required": true
   },
   {
@@ -734,7 +734,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.tools.sensitive.read",
-    "source_line": 1860,
+    "source_line": 1867,
     "tenant_required": true
   },
   {
@@ -752,7 +752,7 @@
     "public_exempt_reason": null,
     "rate_limit": "ai-generation",
     "scope": "agents.generate",
-    "source_line": 2666,
+    "source_line": 2673,
     "tenant_required": true
   },
   {
@@ -770,7 +770,7 @@
     "public_exempt_reason": null,
     "rate_limit": "file-upload",
     "scope": "agents.import",
-    "source_line": 2478,
+    "source_line": 2485,
     "tenant_required": true
   },
   {
@@ -788,7 +788,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.org_tree",
-    "source_line": 2321,
+    "source_line": 2328,
     "tenant_required": true
   },
   {
@@ -806,7 +806,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 6021,
+    "source_line": 6191,
     "tenant_required": true
   },
   {
@@ -824,7 +824,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.read",
-    "source_line": 2844,
+    "source_line": 2851,
     "tenant_required": true
   },
   {
@@ -842,7 +842,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 3083,
+    "source_line": 3090,
     "tenant_required": true
   },
   {
@@ -860,7 +860,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 2874,
+    "source_line": 2881,
     "tenant_required": true
   },
   {
@@ -878,7 +878,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.amendments.read",
-    "source_line": 5979,
+    "source_line": 6149,
     "tenant_required": true
   },
   {
@@ -896,7 +896,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.sensitive.amendments.write",
-    "source_line": 6145,
+    "source_line": 6315,
     "tenant_required": true
   },
   {
@@ -914,7 +914,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.budget.read",
-    "source_line": 5610,
+    "source_line": 5780,
     "tenant_required": true
   },
   {
@@ -968,7 +968,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 5395,
+    "source_line": 5565,
     "tenant_required": true
   },
   {
@@ -1112,7 +1112,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.delegate",
-    "source_line": 2387,
+    "source_line": 2394,
     "tenant_required": true
   },
   {
@@ -1148,7 +1148,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 4912,
+    "source_line": 5082,
     "tenant_required": true
   },
   {
@@ -1166,7 +1166,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4851,
+    "source_line": 5021,
     "tenant_required": true
   },
   {
@@ -1184,7 +1184,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.explanation.read",
-    "source_line": 5772,
+    "source_line": 5942,
     "tenant_required": true
   },
   {
@@ -1202,7 +1202,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.feedback.list",
-    "source_line": 5733,
+    "source_line": 5903,
     "tenant_required": true
   },
   {
@@ -1220,7 +1220,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-feedback",
     "scope": "agents.feedback.write",
-    "source_line": 5682,
+    "source_line": 5852,
     "tenant_required": true
   },
   {
@@ -1238,7 +1238,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.feedback.analyze",
-    "source_line": 5944,
+    "source_line": 6114,
     "tenant_required": true
   },
   {
@@ -1292,7 +1292,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 4817,
+    "source_line": 4987,
     "tenant_required": true
   },
   {
@@ -1310,7 +1310,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4766,
+    "source_line": 4936,
     "tenant_required": true
   },
   {
@@ -1328,7 +1328,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4593,
+    "source_line": 4763,
     "tenant_required": true
   },
   {
@@ -1346,7 +1346,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 4421,
+    "source_line": 4591,
     "tenant_required": true
   },
   {
@@ -1364,7 +1364,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 4952,
+    "source_line": 5122,
     "tenant_required": true
   },
   {
@@ -1382,7 +1382,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.prompt_history",
-    "source_line": 5554,
+    "source_line": 5724,
     "tenant_required": true
   },
   {
@@ -1436,7 +1436,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 4477,
+    "source_line": 4647,
     "tenant_required": true
   },
   {
@@ -1454,7 +1454,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5188,
+    "source_line": 5358,
     "tenant_required": true
   },
   {
@@ -1472,7 +1472,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5128,
+    "source_line": 5298,
     "tenant_required": true
   },
   {
@@ -1490,7 +1490,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5272,
+    "source_line": 5442,
     "tenant_required": true
   },
   {
@@ -1508,7 +1508,25 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-execution",
     "scope": "agents.execute",
-    "source_line": 3548,
+    "source_line": 3555,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "agents.run.stream",
+    "auth_required": true,
+    "function": "stream_agent_run",
+    "idempotency": "not-idempotent-agent-execution",
+    "key": "POST /api/v1/agents/{agent_id}/run:stream api/v1/agents.py:stream_agent_run",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/agents.py",
+    "path": "/api/v1/agents/{agent_id}/run:stream",
+    "public_exempt_reason": null,
+    "rate_limit": "agent-execution",
+    "scope": "agents.execute",
+    "source_line": 4431,
     "tenant_required": true
   },
   {
@@ -1526,7 +1544,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 4729,
+    "source_line": 4899,
     "tenant_required": true
   },
   {
@@ -1544,7 +1562,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4669,
+    "source_line": 4839,
     "tenant_required": true
   },
   {
@@ -1634,7 +1652,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "approvals.decide",
-    "source_line": 371,
+    "source_line": 382,
     "tenant_required": true
   },
   {
@@ -1652,7 +1670,7 @@
     "public_exempt_reason": null,
     "rate_limit": "approval-decision",
     "scope": "approvals.decide",
-    "source_line": 421,
+    "source_line": 432,
     "tenant_required": true
   },
   {
@@ -9792,6 +9810,78 @@
     "tenant_required": false
   },
   {
+    "audit_event": "media.upload",
+    "auth_required": true,
+    "function": "upload_media_asset",
+    "idempotency": "none",
+    "key": "POST /api/v1/media/uploads api/v1/media.py:upload_media_asset",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/media.py",
+    "path": "/api/v1/media/uploads",
+    "public_exempt_reason": null,
+    "rate_limit": "media-upload",
+    "scope": "media.upload",
+    "source_line": 62,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "media.delete",
+    "auth_required": true,
+    "function": "delete_media_asset",
+    "idempotency": "idempotent",
+    "key": "DELETE /api/v1/media/{asset_id} api/v1/media.py:delete_media_asset",
+    "metadata_present": true,
+    "methods": [
+      "DELETE"
+    ],
+    "module": "api/v1/media.py",
+    "path": "/api/v1/media/{asset_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "media-upload",
+    "scope": "media.delete",
+    "source_line": 192,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "media.metadata.read",
+    "auth_required": true,
+    "function": "get_media_asset_metadata",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/media/{asset_id} api/v1/media.py:get_media_asset_metadata",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/media.py",
+    "path": "/api/v1/media/{asset_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "media-read",
+    "scope": "media.read",
+    "source_line": 121,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "media.content.read",
+    "auth_required": true,
+    "function": "download_media_asset_content",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/media/{asset_id}/content api/v1/media.py:download_media_asset_content",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/media.py",
+    "path": "/api/v1/media/{asset_id}/content",
+    "public_exempt_reason": null,
+    "rate_limit": "media-read",
+    "scope": "media.read",
+    "source_line": 147,
+    "tenant_required": true
+  },
+  {
     "audit_event": "memory.erase",
     "auth_required": true,
     "function": "erase_memory",
@@ -16304,7 +16394,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.read",
-    "source_line": 1085,
+    "source_line": 1090,
     "tenant_required": true
   },
   {
@@ -16322,7 +16412,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-control",
     "scope": "workflows.runs.cancel",
-    "source_line": 1191,
+    "source_line": 1196,
     "tenant_required": true
   },
   {
@@ -16340,7 +16430,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "workflows.runs.sensitive.replan-history",
-    "source_line": 1139,
+    "source_line": 1144,
     "tenant_required": true
   },
   {
@@ -16448,7 +16538,7 @@
     "public_exempt_reason": null,
     "rate_limit": "workflow-write",
     "scope": "workflows.write",
-    "source_line": 1311,
+    "source_line": 1316,
     "tenant_required": true
   },
   {

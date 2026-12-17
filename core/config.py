@@ -1169,6 +1169,22 @@ class Settings(BaseSettings):
     rpa_max_concurrency: int = Field(default=2, ge=1, le=16)
     rpa_queue_timeout_seconds: float = Field(default=5.0, ge=0.1, le=120.0)
 
+    # Unified MediaVault, multimodal content blocks, and AG-UI SSE streaming runs.
+    # New authenticated endpoints (/api/v1/media/* and /api/v1/agents/{id}/run:stream)
+    # are enabled by default behind authentication; behavior changes on existing
+    # non-attachment runs remain off unless attachments/content_blocks are supplied.
+    media_vault_enabled: bool = True
+    media_storage_backend: Literal["local", "gcs", "memory"] = "local"
+    media_local_storage_dir: str = ""  # Empty defaults to a restricted runtime directory
+    media_max_upload_bytes: int = Field(default=52_428_800, ge=1_024, le=209_715_200)
+    media_malware_scan_enabled: bool = False
+    media_malware_scan_url: str = ""
+    media_malware_scan_timeout_seconds: float = Field(default=10.0, ge=0.5, le=60.0)
+    multimodal_inputs_enabled: bool = True
+    streaming_runs_enabled: bool = True
+    streaming_redis_replay_enabled: bool = False
+    streaming_replay_ttl_seconds: int = Field(default=60, ge=5, le=600)
+
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,
     # and enterprise security review — weak staging secrets become real

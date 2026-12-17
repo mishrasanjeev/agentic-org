@@ -54,22 +54,22 @@ browser_rpa_execute = StructuredTool.from_function(
 )
 
 
-def register_rpa_connector() -> None:
-    """Register the RPA tool in the ConnectorRegistry.
+RPA_TOOL_HANDLERS: dict[str, Any] = {
+    "browser_rpa_execute": _browser_rpa_execute,
+}
 
-    This is called during application startup so that agents
-    with ``rpa`` in their authorized_tools can invoke browser automation.
+
+def register_rpa_connector() -> None:
+    """Ensure the built-in ``rpa`` tool handlers are registered cleanly.
+
+    Removes any legacy ``browser_rpa_execute`` entry from
+    ``ConnectorRegistry._composio_tools`` so ``tool_adapter`` routes RPA
+    execution to the native ``rpa`` handler rather than ``ComposioConnectorAdapter``.
     """
     try:
         from connectors.registry import ConnectorRegistry
 
-        # Register as a composio-style tool entry so the tool adapter can find it
-        ConnectorRegistry._composio_tools["browser_rpa_execute"] = {
-            "tool_name": "browser_rpa_execute",
-            "app": "rpa",
-            "description": "Browser RPA automation via headless Playwright",
-            "category": "automation",
-        }
-        logger.info("rpa_connector_registered")
+        ConnectorRegistry._composio_tools.pop("browser_rpa_execute", None)
+        logger.info("rpa_connector_registered", tools=sorted(RPA_TOOL_HANDLERS.keys()))
     except ImportError:
         logger.debug("rpa_connector_registry_unavailable")

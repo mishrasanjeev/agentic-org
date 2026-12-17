@@ -69,13 +69,65 @@ def enabled() -> bool:
     return bool(settings.context_window_managed)
 
 
+DEFAULT_IMAGE_TOKENS = 765
+TOKENS_PER_AUDIO_SECOND = 32
+TOKENS_PER_PDF_PAGE = 258
+DEFAULT_MEDIA_BLOCK_TOKENS = 512
+
+
+def _estimate_block_tokens(block: Any) -> int:
+    """Estimate tokens for one multimodal message content block without counting base64 bytes."""
+    if isinstance(block, str):
+        return math.ceil(len(block) / CHARS_PER_TOKEN)
+    if not isinstance(block, dict):
+        return math.ceil(len(str(block)) / CHARS_PER_TOKEN)
+
+    btype = str(block.get("type") or "").lower()
+    if btype in {"text", "thinking"} or ("text" in block and len(block) <= 3):
+        txt = block.get("text")
+        return math.ceil(len(str(txt or "")) / CHARS_PER_TOKEN)
+
+    if btype in {"image", "image_url"} or "image_url" in block:
+        width = int(block.get("width") or 0)
+        height = int(block.get("height") or 0)
+        if width > 0 and height > 0:
+            tiles = max(1, math.ceil(width / 512) * math.ceil(height / 512))
+            return 85 + 170 * min(tiles, 16)
+        return DEFAULT_IMAGE_TOKENS
+
+    if btype in {"audio", "input_audio", "media"} and str(block.get("mime_type", "")).startswith("audio/"):
+        duration_ms = int(block.get("duration_ms") or 0)
+        if duration_ms > 0:
+            return max(32, math.ceil((duration_ms / 1000.0) * TOKENS_PER_AUDIO_SECOND))
+        return DEFAULT_MEDIA_BLOCK_TOKENS
+
+    if btype in {"input_audio", "audio"}:
+        duration_ms = int(block.get("duration_ms") or 0)
+        if duration_ms > 0:
+            return max(32, math.ceil((duration_ms / 1000.0) * TOKENS_PER_AUDIO_SECOND))
+        return DEFAULT_MEDIA_BLOCK_TOKENS
+
+    if btype in {"document", "file", "pdf"} or str(block.get("mime_type", "")) == "application/pdf":
+        pages = int(block.get("page_count") or 0)
+        if pages > 0:
+            return pages * TOKENS_PER_PDF_PAGE
+        return TOKENS_PER_PDF_PAGE * 2
+
+    # Generic dict (such as a tool_call dict): ignore large inline base64 data keys if present.
+    if "data" in block and isinstance(block["data"], str) and len(block["data"]) > 2048:
+        return DEFAULT_MEDIA_BLOCK_TOKENS
+    return math.ceil(len(str(block)) / CHARS_PER_TOKEN)
+
+
 def estimate_tokens(text: Any) -> int:
-    """A rough token count for ``text`` (a string, or the list form some providers use for content)."""
+    """A rough token count for ``text`` (a string, or a list of multimodal content blocks)."""
     if text is None:
         return 0
-    if not isinstance(text, str):
-        text = str(text)
-    return math.ceil(len(text) / CHARS_PER_TOKEN)
+    if isinstance(text, str):
+        return math.ceil(len(text) / CHARS_PER_TOKEN)
+    if isinstance(text, list):
+        return sum(_estimate_block_tokens(item) for item in text)
+    return math.ceil(len(str(text)) / CHARS_PER_TOKEN)
 
 
 def message_tokens(message: Any) -> int:

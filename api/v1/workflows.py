@@ -1043,6 +1043,11 @@ async def run_workflow(
         await session.flush()
 
     # Execute workflow steps durably in Celery when enabled, else BackgroundTasks
+    if settings.durable_workflow_dispatch_enabled and run_caller.token:
+        from auth.caller_grant_envelope import stash_workflow_caller_grant
+
+        await stash_workflow_caller_grant(tid, run.id, run_caller)
+
     from core.tasks.workflow_tasks import dispatch_durable_or_fallback, execute_workflow_run
 
     await dispatch_durable_or_fallback(

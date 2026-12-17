@@ -242,7 +242,8 @@ def _actual_tool_name(tool_ref: str) -> str:
     raw = str(tool_ref or "").strip()
     if "__" in raw:
         maybe_connector, maybe_tool = raw.split("__", 1)
-        if maybe_connector.startswith("mcp_") or ConnectorRegistry.get(_canonical_connector_name(maybe_connector)):
+        canon = _canonical_connector_name(maybe_connector)
+        if maybe_connector.startswith("mcp_") or canon == "rpa" or ConnectorRegistry.get(canon):
             return maybe_tool
     return raw
 
@@ -421,6 +422,19 @@ async def _execute_connector_tool(
     remote_schema_hash: str | None = None,
 ) -> dict[str, Any]:
     """Execute a connector tool inside its span (tracing is off by default); the dispatch itself follows."""
+    from core.langgraph.streaming import current_stream_sink
+
+    sink = current_stream_sink()
+    t_started = time.monotonic()
+    if sink is not None:
+        await sink.emit(
+            "tool.started",
+            {
+                "connector": connector_name,
+                "tool": tool_name,
+                "arg_keys": sorted(str(k) for k in (params or {}).keys())[:25],
+            },
+        )
     with tracing.span(
         "agenticorg.tool.call",
         kind=tracing.SpanKind.CLIENT,
@@ -439,12 +453,34 @@ async def _execute_connector_tool(
             agent_id=agent_id,
             remote_schema_hash=remote_schema_hash,
         )
-        tracing.set_attributes(**{"tool.outcome": _tool_outcome(result)})
+        outcome = _tool_outcome(result)
+        tracing.set_attributes(**{"tool.outcome": outcome})
         # AI spend (core/spend/metering.py): a successful call of a tool a rate card prices.
         if spend.enabled():
             spend.note(
                 "tool_call", tenant_id, connector=connector_name, tool=tool_name, agent_id=agent_id, result=result
             )
+        if sink is not None:
+            await sink.emit(
+                "tool.completed",
+                {
+                    "connector": connector_name,
+                    "tool": tool_name,
+                    "outcome": outcome,
+                    "latency_ms": int((time.monotonic() - t_started) * 1000),
+                },
+            )
+            if isinstance(result, dict):
+                citations = result.get("citations")
+                if isinstance(citations, list):
+                    for cit in citations[:20]:
+                        if isinstance(cit, dict):
+                            await sink.emit("citation.added", cit)
+                artifacts = result.get("artifacts")
+                if isinstance(artifacts, list):
+                    for art in artifacts[:20]:
+                        if isinstance(art, dict):
+                            await sink.emit("artifact.created", art)
         return result
 
 
@@ -590,6 +626,21 @@ async def _dispatch_checked_tool(
                 "message": f"Connector action contained: {decision.reason}",
                 "governance": governance,
             }
+
+    if connector_name == "rpa":
+        from core.rpa.tools import RPA_TOOL_HANDLERS
+
+        rpa_handler = RPA_TOOL_HANDLERS.get(tool_name)
+        if rpa_handler is None:
+            return {"error": f"RPA tool '{tool_name}' not found"}
+        start = time.monotonic()
+        try:
+            result = await rpa_handler(**params)
+            latency = int((time.monotonic() - start) * 1000)
+            logger.info("tool_executed", connector="rpa", tool=tool_name, latency_ms=latency, status="success")
+            return result
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+            return _connector_exception_payload(exc, connector_name="rpa", tool_name=tool_name)
 
     connector_cls = ConnectorRegistry.get(connector_name)
     if not connector_cls:
@@ -761,10 +812,11 @@ def _parse_authorized_tool_ref(raw: Any) -> tuple[str | None, str] | None:
         return connector_hint, tool_name
     if "__" in ref:
         maybe_connector, maybe_tool = ref.split("__", 1)
+        canon = _canonical_connector_name(maybe_connector)
         if maybe_tool and (
-            maybe_connector.startswith("mcp_") or ConnectorRegistry.get(_canonical_connector_name(maybe_connector))
+            maybe_connector.startswith("mcp_") or canon == "rpa" or ConnectorRegistry.get(canon)
         ):
-            return _canonical_connector_name(maybe_connector), maybe_tool
+            return canon, maybe_tool
     return None, ref
 
 
@@ -783,6 +835,10 @@ def _connector_tool_handlers(
         # The Composio meta-connector discovers tools over the network in
         # ``_register_tools``; its tools keep the open schema.
         return {}
+    if connector_name == "rpa":
+        from core.rpa.tools import RPA_TOOL_HANDLERS
+
+        return dict(RPA_TOOL_HANDLERS)
     connector_cls = ConnectorRegistry.get(connector_name)
     if not connector_cls:
         return {}
@@ -1567,7 +1623,20 @@ def _build_tool_index(
             if include_connector_aliases:
                 index[f"{connector_name}:{tool_name}"] = match
 
-    # 2. Composio tools (already filtered for native priority in registry)
+    # 2. Built-in RPA platform tools (dispatched natively, never via Composio).
+    if allowed is None or "rpa" in allowed:
+        from core.rpa.tools import RPA_TOOL_HANDLERS
+
+        for tool_name, handler in RPA_TOOL_HANDLERS.items():
+            doc = (handler.__doc__ or "").strip().split("\n")[0]
+            if tool_name not in index:
+                index[tool_name] = ("rpa", doc)
+            if include_connector_aliases:
+                index[f"rpa:{tool_name}"] = ("rpa", doc)
+                index[f"rpa.{tool_name}"] = ("rpa", doc)
+                index[_llm_safe_tool_name("rpa", tool_name)] = ("rpa", doc)
+
+    # 3. Composio tools (already filtered for native priority in registry)
     if allowed is None or "composio" in allowed:
         for tool_name, meta in ConnectorRegistry.get_composio_tools().items():
             if tool_name not in index:

@@ -98,17 +98,33 @@ async def _drive_engine_and_sync(store: WorkflowStateStore, run_id: str, step_id
     Without this the run is left at ``status=running`` with nobody executing
     the remaining steps (stranded run).
     """
+    from auth.caller_grant_envelope import load_workflow_caller_grant
+    from auth.run_grants import CALLER_GRANT_KEY, NO_CALLER, bind_caller_grant
     from workflows.engine import WorkflowEngine
     from workflows.run_sync import sync_engine_state_to_workflow_run
 
+    pre_state = await store.load(run_id) or {}
+    pre_tid = pre_state.get("tenant_id")
+    pre_wf_run_id = pre_state.get("workflow_run_id")
+    pre_marker = pre_state.get(CALLER_GRANT_KEY)
+    restored_caller = NO_CALLER
+    if isinstance(pre_marker, dict) and pre_tid and pre_wf_run_id:
+        try:
+            restored_caller = await load_workflow_caller_grant(
+                uuid.UUID(str(pre_tid)),
+                uuid.UUID(str(pre_wf_run_id)),
+                pre_marker,
+            )
+        except ValueError:
+            restored_caller = NO_CALLER
+
     engine = WorkflowEngine(store)
-    engine_result = await engine.execute(run_id)
+    with bind_caller_grant(restored_caller):
+        engine_result = await engine.execute(run_id)
     state = await store.load(run_id) or {}
     tenant_id = state.get("tenant_id")
     workflow_run_id = state.get("workflow_run_id")
     if tenant_id and workflow_run_id:
-        import uuid
-
         await sync_engine_state_to_workflow_run(
             tenant_id=uuid.UUID(str(tenant_id)),
             workflow_run_id=uuid.UUID(str(workflow_run_id)),
@@ -658,24 +674,29 @@ def execute_workflow_run(
 ) -> dict[str, Any]:
     """Durably drive a started workflow run inside a Celery worker."""
     from api.v1.workflows import _execute_workflow_bg
-    from auth.run_grants import NO_CALLER, CallerGrant
+    from auth.caller_grant_envelope import load_workflow_caller_grant
+    from auth.run_grants import NO_CALLER
 
-    caller = (
-        CallerGrant(agent_id=str(caller_marker.get("agent_id") or ""), required=True)
-        if isinstance(caller_marker, dict)
-        else NO_CALLER
-    )
-    try:
-        run_async(
-            _execute_workflow_bg(
-                uuid.UUID(tenant_id),
-                uuid.UUID(run_id),
-                definition,
-                trigger_payload,
-                caller,
-                workflow_id=workflow_id,
-            )
+    tid_uuid = uuid.UUID(tenant_id)
+    run_uuid = uuid.UUID(run_id)
+
+    async def _run() -> None:
+        caller = (
+            await load_workflow_caller_grant(tid_uuid, run_uuid, caller_marker)
+            if isinstance(caller_marker, dict)
+            else NO_CALLER
         )
+        await _execute_workflow_bg(
+            tid_uuid,
+            run_uuid,
+            definition,
+            trigger_payload,
+            caller,
+            workflow_id=workflow_id,
+        )
+
+    try:
+        run_async(_run())
         return {"status": "completed", "run_id": run_id}
     # enterprise-gate: broad-except-ok reason=celery-boundary-logs-then-reraises-for-autoretry
     except Exception as exc:  # noqa: BLE001 - re-raised so Celery autoretry runs.

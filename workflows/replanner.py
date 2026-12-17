@@ -54,6 +54,8 @@ async def replan_workflow(
     completed_steps: list[dict],
     failed_step: dict,
     remaining_steps: list[dict],
+    *,
+    tenant_id: str | None = None,
 ) -> list[dict]:
     """Ask the LLM to re-plan remaining workflow steps after a failure.
 
@@ -67,6 +69,8 @@ async def replan_workflow(
         Dict describing the step that failed (id, error, config).
     remaining_steps:
         List of step definitions that have not yet been executed.
+    tenant_id:
+        Optional tenant UUID for tenant-scoped AI credentials, PII policy, and guardrails.
 
     Returns
     -------
@@ -89,8 +93,23 @@ async def replan_workflow(
         valid_types=valid_types,
     )
 
+    # ----- pre-LLM PII redaction -----
+    from core.pii.redactor import PIIRedactor
+
+    pii_redactor = PIIRedactor()
+    token_map: dict[str, str] = {}
+    llm_prompt = prompt
+    if pii_redactor.mode in ("before_llm", "before_log"):
+        llm_prompt, token_map = pii_redactor.redact(prompt)
+
     # ----- call LLM -----
-    raw_response = await _call_llm(prompt)
+    raw_response = (
+        await _call_llm(llm_prompt, tenant_id=tenant_id)
+        if tenant_id is not None
+        else await _call_llm(llm_prompt)
+    )
+    if token_map:
+        raw_response = pii_redactor.deanonymize(raw_response, token_map)
 
     # ----- parse JSON from response -----
     try:
@@ -132,66 +151,47 @@ async def replan_workflow(
     return new_steps
 
 
-async def _call_llm(prompt: str) -> str:
-    """Call the configured LLM and return the raw text response.
+async def _call_llm(prompt: str, *, tenant_id: str | None = None) -> str:
+    """Call the tenant-scoped async chat model with guardrail screening and spend metering."""
+    from langchain_core.messages import HumanMessage
 
-    Guards all LLM imports with try/except so the module loads even without
-    LLM dependencies.
-    """
-    # Try Google Gemini first (primary LLM for this project)
+    from core.governance.guardrails.hooks import guard_input_messages, guard_output_message
+    from core.governance.guardrails.schema import GuardrailBlocked
+    from core.langgraph.llm_factory import (
+        create_chat_model,
+        prefetch_llm_credential,
+        reset_prefetched_llm_credential,
+    )
+    from core.llm.content import model_answer
+
+    messages = [HumanMessage(content=prompt)]
     try:
-        from core.config import external_keys
+        messages = await guard_input_messages(messages, tenant_id=tenant_id, agent_id=None)
+    except GuardrailBlocked as exc:
+        raise ReplanError(f"Re-planning prompt blocked by guardrail: {exc.reason}") from exc
 
-        api_key = external_keys.google_gemini_api_key
-        if api_key:
-            import google.generativeai as genai
-
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-1.5-flash")
-            response = model.generate_content(prompt)
-            if spend.enabled():
-                spend.note(
-                    "direct_response",
-                    None,
-                    provider="gemini",
-                    model="gemini-1.5-flash",
-                    response=response,
-                    billing_account="platform_key",
-                    default_use_case="workflow.replan",
-                )
-            return response.text
-    # enterprise-gate: broad-except-ok reason=provider-fallback-continues-to-next-llm-backend
-    except Exception as exc:
-        logger.debug("gemini_llm_unavailable", error=str(exc))
-
-    # Fallback: OpenAI-compatible
+    cred_token = None
     try:
-        from core.config import external_keys as ek
-
-        openai_key = getattr(ek, "openai_api_key", None)
-        if openai_key:
-            import openai
-
-            client = openai.AsyncOpenAI(api_key=openai_key)
-            resp = await client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.2,
-            )
-            if spend.enabled():
-                spend.note(
-                    "direct_response",
-                    None,
-                    provider="openai",
-                    model="gpt-4o-mini",
-                    response=resp,
-                    billing_account="platform_key",
-                    default_use_case="workflow.replan",
-                )
-            return resp.choices[0].message.content or ""
+        if tenant_id:
+            cred_token = await prefetch_llm_credential("", None, tenant_id)
+        try:
+            llm = create_chat_model(model="", temperature=0.2, tenant_id=tenant_id)
+        finally:
+            if cred_token is not None:
+                reset_prefetched_llm_credential(cred_token)
+        response = await llm.ainvoke(messages)
+        if spend.enabled():
+            spend.note("message", tenant_id, message=response, llm=llm, default_use_case="workflow.replan")
+        response = await guard_output_message(response, tenant_id=tenant_id, agent_id=None, messages=messages)
+        content = model_answer(response.content) if hasattr(response, "content") else str(response)
+        if content and content.strip():
+            return content
+    except GuardrailBlocked as exc:
+        raise ReplanError(f"Re-planned output blocked by guardrail: {exc.reason}") from exc
     # enterprise-gate: broad-except-ok reason=provider-fallback-ends-in-explicit-replan-error
     except Exception as exc:
-        logger.debug("openai_llm_unavailable", error=str(exc))
+        logger.debug("replan_chat_model_unavailable", error=str(exc))
+        raise ReplanError(f"No LLM backend available for re-planning: {type(exc).__name__}") from exc
 
     raise ReplanError("No LLM backend available for re-planning")
 

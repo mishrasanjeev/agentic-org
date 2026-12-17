@@ -295,8 +295,19 @@ async def _resume_workflow_bg(
     engine = WorkflowEngine(state_store)
 
     try:
+        from auth.caller_grant_envelope import load_workflow_caller_grant
+        from auth.run_grants import CALLER_GRANT_KEY, bind_caller_grant
+
+        pre_state = await state_store.load(engine_run_id) or {}
+        caller_marker = pre_state.get(CALLER_GRANT_KEY) or (db_run.context or {}).get(CALLER_GRANT_KEY)
+        restored_caller = await load_workflow_caller_grant(
+            tenant_id,
+            workflow_run_id,
+            caller_marker if isinstance(caller_marker, dict) else None,
+        )
         # Resume executes all remaining steps (or pauses at next HITL)
-        resume_result = await engine.resume_from_hitl(engine_run_id, decision)
+        with bind_caller_grant(restored_caller):
+            resume_result = await engine.resume_from_hitl(engine_run_id, decision)
         if isinstance(resume_result, dict) and resume_result.get("error"):
             raise RuntimeError(str(resume_result["error"]))
 

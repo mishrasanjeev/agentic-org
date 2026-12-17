@@ -277,7 +277,11 @@ def test_mistake_5_localstorage_auth_bypass_count_below_cap() -> None:
 # hard-deletes a budget_alerts row: the organisation's own spend-limit setting, not business
 # data or a decryptable artefact; only an administrator or the CFO (a person) may delete it,
 # and a signed insights.budget.deleted audit row keeps every value it had; 43 -> 44.
-DELETE_HANDLER_CAP = 44
+# Reviewed addition: DELETE /media/{asset_id} (api/v1/media.py) is a soft delete:
+# it sets deleted_at on the tenant's media_assets row while keeping both the row
+# (dek_ciphertext) and its encrypted object-storage ciphertext for audit and retention
+# disposition; 44 -> 45.
+DELETE_HANDLER_CAP = 45
 
 DELETE_DECORATOR = re.compile(r'^@router\.delete\(', re.MULTILINE)
 

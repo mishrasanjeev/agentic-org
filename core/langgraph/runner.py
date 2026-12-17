@@ -531,6 +531,43 @@ async def run_agent(
         llm_provider, llm_model = route.provider if route.applied else llm_provider, route.model
         fact.routed(route, provider=llm_provider, model=llm_model, thread_id=run_thread_id)
 
+        from core.config import settings
+
+        human_content: str | list[dict[str, Any]] = user_message
+        if settings.multimodal_inputs_enabled and isinstance(task_input, dict):
+            from core.llm.blocks import build_multimodal_human_content, extract_attachment_asset_ids
+            from core.media.vault import MediaAssetNotFoundError, MediaQuarantinedError
+
+            attachment_ids = extract_attachment_asset_ids(task_input)
+            if attachment_ids:
+                try:
+                    human_content = await build_multimodal_human_content(
+                        base_text=user_message,
+                        asset_ids=attachment_ids,
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        model=llm_model,
+                        provider=llm_provider,
+                        pii_mode=pii_mode,
+                        redactor=pii_redactor,
+                        token_map=pii_token_map,
+                        pseudonymiser=pseudonymiser,
+                    )
+                except (MediaAssetNotFoundError, MediaQuarantinedError) as exc:
+                    raise ValueError(f"Media attachment rejected or not found in tenant scope: {exc}") from exc
+
+        from core.langgraph.streaming import current_stream_sink
+
+        active_sink = current_stream_sink()
+        if active_sink is not None:
+            active_sink.thread_id = run_thread_id
+            if pseudonymiser is not None:
+                active_sink.configure_restorer(pseudonymiser.restore_text)
+            elif pii_mode in ("before_llm", "before_log"):
+                active_sink.configure_restorer(
+                    lambda fragment: pii_redactor.deanonymize(fragment, pii_token_map) if pii_token_map else fragment
+                )
+
         # Build the graph. The tool wrappers share ``pii_token_map`` so the
         # model's tokenized tool arguments are restored before the connector
         # call and connector results are re-masked before returning to the LLM.
@@ -575,7 +612,7 @@ async def run_agent(
         initial_state: AgentState = {
             "messages": [
                 SystemMessage(content=amended_prompt),
-                HumanMessage(content=user_message),
+                HumanMessage(content=human_content),
             ],
             "agent_id": agent_id,
             "agent_type": agent_type,
