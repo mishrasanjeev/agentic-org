@@ -233,6 +233,8 @@ RATE_LIMIT_CLASSES: dict[str, tuple[int, int]] = {
     "workflow-variant-read": (120, 60),
     "workflow-variant-write": (30, 60),
     "workflow-write": (60, 60),
+    "media-upload": (60, 60),
+    "media-read": (300, 60),
 }
 _DEFAULT_RATE = (300, 60)
 
@@ -259,6 +261,9 @@ SCOPE_FAMILIES: dict[str, tuple[str, str]] = {
     # Chat executes agents (bug sheet #53, 2026-09-14): a query needs the
     # same write scope as ``POST /agents/{id}/run``; history is a read.
     "chat": ("agents:read", "agents:write"),
+    # MediaVault uploads and artifacts attach to agent runs and chat sessions:
+    # reading metadata/bytes requires agents:read; uploading or deleting requires agents:write.
+    "media": ("agents:read", "agents:write"),
     # Agent teams route work across agents (bug sheet 2026-09-14 ownership
     # sweep): the family was unmapped, so any authenticated tenant user could
     # create or read routing teams. Same scopes as the agents they contain.

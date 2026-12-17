@@ -39,11 +39,16 @@ def _carries_output(chunk: Any) -> bool:
 async def invoke_timed(llm: Any, messages: list[Any]) -> tuple[Any, int | None]:
     """Call the model and return its answer with the milliseconds to its first token (None when not measured).
 
-    With stream timing off this is ``llm.ainvoke``. On, the answer is read
-    with ``llm.astream`` and reassembled; a model that does not stream yields
-    its whole answer as one chunk, so its first-token time is its duration.
+    With stream timing off (and no active SSE stream sink) this is ``llm.ainvoke``.
+    When stream timing is on OR an SSE ``RunStreamSink`` is bound for this run,
+    the answer is read with ``llm.astream`` and reassembled while forwarding live
+    token deltas to the stream sink.
     """
-    if not stream_timing_enabled():
+    from core.langgraph.streaming import current_stream_sink
+
+    sink = current_stream_sink()
+    measure_ttft = stream_timing_enabled()
+    if not measure_ttft and sink is None:
         return await llm.ainvoke(messages), None
     from langchain_core.messages import message_chunk_to_message
 
@@ -51,13 +56,17 @@ async def invoke_timed(llm: Any, messages: list[Any]) -> tuple[Any, int | None]:
     first_token_ms: int | None = None
     answer: Any = None
     async for chunk in llm.astream(messages):
-        if first_token_ms is None and _carries_output(chunk):
+        if measure_ttft and first_token_ms is None and _carries_output(chunk):
             first_token_ms = int((time.monotonic() - started) * 1000)
+        if sink is not None:
+            await sink.on_llm_chunk(chunk)
         answer = chunk if answer is None else answer + chunk
+    if sink is not None:
+        await sink.flush_deltas()
     if answer is None:
         # A stream that produced nothing: make the plain call so the caller gets the provider's real answer or error.
         return await llm.ainvoke(messages), None
-    return message_chunk_to_message(answer), first_token_ms
+    return message_chunk_to_message(answer), (first_token_ms if measure_ttft else None)
 
 
 def observe_first_token(provider: str | None, model: str | None, first_token_ms: int | None) -> None:

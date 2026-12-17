@@ -398,6 +398,7 @@ _QUALIFIED_RULES: dict[str, tuple[ActionRisk, frozenset[ActionDomain]]] = {
     # uses ucp_buyer_checkout_create / _update, which stay CUSTOMER_WRITE and contained.
     "ucp_buyer_sandbox_checkout_create": (ActionRisk.DRAFT, _CUSTOMER),
     "ucp_buyer_sandbox_checkout_update": (ActionRisk.DRAFT, _CUSTOMER),
+    "rpa_browser_rpa_execute": (ActionRisk.INTERNAL_WRITE, _ALL),
 }
 
 

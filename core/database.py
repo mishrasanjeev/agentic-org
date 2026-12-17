@@ -1551,7 +1551,70 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             )
         )
 
-        # 9c. RLS for ALL v4.7 tenant-scoped tables
+        # 9e. MediaVault metadata table (v6z125_media_vault)
+        await conn.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS media_assets (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                tenant_id UUID NOT NULL,
+                company_id UUID NULL,
+                uploaded_by_user_id UUID NULL,
+                thread_id VARCHAR(128) NULL,
+                run_id VARCHAR(128) NULL,
+                source VARCHAR(32) NOT NULL DEFAULT 'chat_upload',
+                modality VARCHAR(24) NOT NULL,
+                mime_type VARCHAR(128) NOT NULL,
+                filename VARCHAR(255) NOT NULL,
+                size_bytes BIGINT NOT NULL,
+                sha256 VARCHAR(64) NOT NULL,
+                storage_backend VARCHAR(24) NOT NULL DEFAULT 'local',
+                storage_uri VARCHAR(512) NOT NULL,
+                dek_ciphertext TEXT NOT NULL,
+                metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                scan_status VARCHAR(20) NOT NULL DEFAULT 'clean',
+                extracted_text_ciphertext TEXT NULL,
+                expires_at TIMESTAMPTZ NULL,
+                deleted_at TIMESTAMPTZ NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT ck_media_assets_source CHECK (
+                    source IN (
+                        'chat_upload','voice_note','call_recording','sandbox_artifact',
+                        'kb_source','channel_inbound','api_upload'
+                    )
+                ),
+                CONSTRAINT ck_media_assets_modality CHECK (
+                    modality IN ('image','audio','video','document','spreadsheet','code','chart')
+                ),
+                CONSTRAINT ck_media_assets_scan_status CHECK (
+                    scan_status IN ('pending','clean','quarantined')
+                ),
+                CONSTRAINT ck_media_assets_size_nonneg CHECK (size_bytes >= 0)
+            );
+        """)
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_created "
+                "ON media_assets(tenant_id, created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_company "
+                "ON media_assets(tenant_id, company_id);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_thread "
+                "ON media_assets(tenant_id, thread_id) WHERE thread_id IS NOT NULL;"
+            )
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_sha256 ON media_assets(tenant_id, sha256);")
+        )
+
+        # 9c. RLS for ALL v4.7+ tenant-scoped tables
         # (Missing from the original v4.7.0 ship — found in gap analysis #6)
         _v47_rls_tables = [
             "sso_configs",
@@ -1560,6 +1623,7 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             "tenant_branding",
             "workflow_variants",
             "report_schedules",
+            "media_assets",
         ]
         for _rls_tbl in _v47_rls_tables:
             await conn.execute(text(f"ALTER TABLE {_rls_tbl} ENABLE ROW LEVEL SECURITY;"))  # noqa: S608
@@ -1572,7 +1636,8 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             await conn.execute(
                 text(
                     f"CREATE POLICY {_rls_tbl}_tenant_isolation ON {_rls_tbl} "  # noqa: S608
-                    "USING (tenant_id::text = current_setting('agenticorg.tenant_id', true));"
+                    "USING (tenant_id::text = current_setting('agenticorg.tenant_id', true)) "
+                    "WITH CHECK (tenant_id::text = current_setting('agenticorg.tenant_id', true));"
                 )
             )
         # approval_steps is a child of approval_policies — RLS via FK cascade,

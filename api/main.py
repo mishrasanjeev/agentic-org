@@ -97,6 +97,7 @@ from api.v1 import (
     kpis,
     lineage,
     mcp,
+    media,
     memory,
     merchant_custom_domains,
     model_gateway,
@@ -194,6 +195,9 @@ async def lifespan(app: FastAPI):
     # Native connectors and agents register at import; plugins load after them
     # so a plugin can never replace a native implementation.
     load_configured_plugins()
+    from core.rpa.tools import register_rpa_connector
+
+    register_rpa_connector()
 
     # Per-run grant cache (PRD F-1): one Redis client for this loop and the
     # revocation listener. Never blocks startup; Celery workers create their
@@ -396,6 +400,7 @@ app.include_router(governance_risk_tiers.router, prefix="/api/v1", tags=["Govern
 app.include_router(governance_policies.router, prefix="/api/v1", tags=["Governance"])
 app.include_router(finops.router, prefix="/api/v1", tags=["FinOps"])
 app.include_router(memory.router, prefix="/api/v1", tags=["Memory"])
+app.include_router(media.router, prefix="/api/v1", tags=["Media"])
 app.include_router(tool_registry.router, prefix="/api/v1", tags=["Tools"])
 app.include_router(kpis.router, prefix="/api/v1", tags=["KPIs"])
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])

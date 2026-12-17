@@ -119,6 +119,11 @@ async def _get_redis() -> aioredis.Redis | None:
             return None
 
 
+async def get_auth_redis() -> aioredis.Redis | None:
+    """Return the shared async Redis client (or ``None`` when unavailable in non-strict mode)."""
+    return await _get_redis()
+
+
 def _raise_if_strict(op: str, exc: Exception | None = None) -> None:
     """If strict mode is on, reject degraded operation."""
     if _strict():

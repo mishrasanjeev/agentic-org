@@ -1,0 +1,8 @@
+{
+  "connector": "rpa",
+  "version": "1.0.0",
+  "description": "Headless Playwright browser automation for governed enterprise and statutory portals",
+  "tools": {
+    "browser_rpa_execute": "write"
+  }
+}

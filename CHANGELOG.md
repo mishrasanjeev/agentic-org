@@ -2,6 +2,16 @@
 
 ## Unreleased - Release integration fixes
 
+- Add tenant-isolated `MediaVault` (`media_assets` under forced row-level security, per-asset
+  AES-256-GCM DEKs wrapped under the tenant KEK, magic-byte MIME verification, EXIF stripping,
+  and 16 kHz mono WAV normalization at `/api/v1/media/*`), capability-aware multimodal
+  `ContentBlock` routing with visual OCR PII bounding-box masking and block-aware context-window
+  token estimation, and live Server-Sent Events agent run streaming
+  (`POST /api/v1/agents/{agent_id}/run:stream`). Preserve verified Grantex caller bindings across
+  durable Celery workflow execution and HITL/event resumes via short-lived tenant-encrypted Redis
+  envelopes, move dynamic workflow replanning (`workflows/replanner.py`) onto tenant-scoped async
+  chat models with pre-LLM PII redaction and guardrails, and dispatch `browser_rpa_execute`
+  natively under `rpa` without polluting Composio tool routing.
 - Use a digest-pinned minimal Debian 13 Node.js runtime for the hosted MCP
   endpoint, omitting unneeded login, mount, terminal and package-manager
   components. Check the actual retained security-fixed library versions,

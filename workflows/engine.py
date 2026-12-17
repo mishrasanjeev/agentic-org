@@ -785,11 +785,15 @@ class WorkflowEngine:
         remaining_steps = [step_index[sid] for sid in execution_order if sid not in executed_ids and sid in step_index]
 
         try:
+            replan_kwargs: dict[str, Any] = {}
+            if state.get("tenant_id"):
+                replan_kwargs["tenant_id"] = str(state["tenant_id"])
             new_steps = await replan_workflow(
                 original_definition=state["definition"],
                 completed_steps=completed_steps,
                 failed_step=failed_context,
                 remaining_steps=remaining_steps,
+                **replan_kwargs,
             )
         # enterprise-gate: broad-except-ok reason=replan-boundary-falls-back-to-original-step-failure
         except (ReplanError, Exception) as exc:

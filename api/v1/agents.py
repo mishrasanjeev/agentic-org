@@ -559,6 +559,8 @@ def _iter_input_strings(value: Any) -> list[str]:
 
 
 def _validate_run_inputs(payload: dict) -> dict:
+    from core.llm.blocks import extract_attachment_asset_ids
+
     raw_inputs = payload.get("inputs", {})
     if isinstance(raw_inputs, str):
         inputs = {"task": raw_inputs}
@@ -568,13 +570,18 @@ def _validate_run_inputs(payload: dict) -> dict:
     else:
         raise HTTPException(400, "inputs field must be an object")
 
+    has_attachments = bool(extract_attachment_asset_ids(payload))
+    if not inputs and has_attachments:
+        inputs = {"task": "Analyze the attached media."}
+        payload["inputs"] = inputs
+
     if not inputs:
         raise HTTPException(400, "inputs field is required and cannot be empty")
 
     if payload.get("action") == "shadow_sample":
         return inputs
 
-    if not any(_has_meaningful_run_text(s) for s in _iter_input_strings(inputs)):
+    if not has_attachments and not any(_has_meaningful_run_text(s) for s in _iter_input_strings(inputs)):
         raise HTTPException(400, "Please enter a valid task or prompt.")
 
     return inputs
@@ -4089,6 +4096,12 @@ async def run_agent(
                     "action": incoming_action,
                     "inputs": incoming_inputs,
                     "context": payload.get("context", {}),
+                    **({"attachments": payload["attachments"]} if isinstance(payload.get("attachments"), list) else {}),
+                    **(
+                        {"content_blocks": payload["content_blocks"]}
+                        if isinstance(payload.get("content_blocks"), list)
+                        else {}
+                    ),
                 },
                 llm_model=agent_config.get("llm_model", ""),
                 llm_provider=_pinned_llm_provider(agent_config.get("llm_provider"), agent_config.get("llm_config")),
@@ -4403,6 +4416,163 @@ async def run_agent(
     if incoming_action == "shadow_sample":
         response["shadow_metrics"] = shadow_metrics
     return response
+
+
+# ── POST /agents/{id}/run:stream ─────────────────────────────────────────────
+@router.post("/agents/{agent_id}/run:stream")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="agents.execute",
+    rate_limit="agent-execution",
+    idempotency="not-idempotent-agent-execution",
+    audit_event="agents.run.stream",
+)
+async def stream_agent_run(
+    agent_id: UUID,
+    request: Request,
+    payload: dict | None = None,
+    replay_run_id: str | None = None,
+    after_seq: int = 0,
+    tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
+    caller: Caller | None = Depends(caller_from_request),
+):
+    """Execute an agent run and stream live AG-UI SSE events (tokens, tools, HITL, citations, artifacts)."""
+    from fastapi.responses import StreamingResponse
+
+    from core.config import settings
+    from core.langgraph.streaming import (
+        RunStreamSink,
+        bind_stream_sink,
+        format_sse_frame,
+        load_replay_events,
+    )
+
+    if not settings.streaming_runs_enabled:
+        raise HTTPException(status_code=404, detail="Streaming agent runs are disabled")
+
+    tid = _uuid.UUID(tenant_id)
+    effective_caller = _effective_caller(caller, user_domains)
+
+    # Pre-flight authorization, visibility, and runnable checks before HTTP 200 SSE headers are sent.
+    async with get_tenant_session(tid) as session:
+        result = await session.execute(select(Agent).where(Agent.id == agent_id, Agent.tenant_id == tid))
+        agent_row = result.scalar_one_or_none()
+        if not agent_row:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        require_agent_visible(agent_row, effective_caller)
+        await _require_agent_runnable(agent_row, tenant_id)
+
+    last_event_hdr = request.headers.get("last-event-id", "").strip()
+    cursor_seq = after_seq
+    if last_event_hdr.isdigit():
+        cursor_seq = max(cursor_seq, int(last_event_hdr))
+
+    sse_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    }
+
+    if replay_run_id and replay_run_id.strip():
+        clean_replay_id = replay_run_id.strip()[:128]
+        replayed = await load_replay_events(tenant_id, clean_replay_id, after_seq=cursor_seq)
+
+        async def _replay_gen():
+            for ev in replayed:
+                yield format_sse_frame(ev)
+
+        return StreamingResponse(_replay_gen(), media_type="text/event-stream", headers=sse_headers)
+
+    if payload is None:
+        payload = {}
+    _validate_run_inputs(payload)
+
+    stream_run_id = f"srun_{_uuid.uuid4().hex[:16]}"
+    sink = RunStreamSink(
+        tenant_id=tenant_id,
+        stream_run_id=stream_run_id,
+        agent_id=str(agent_id),
+    )
+
+    async def _drive_run() -> None:
+        try:
+            with bind_stream_sink(sink):
+                await sink.emit(
+                    "run.started",
+                    {
+                        "stream_run_id": stream_run_id,
+                        "agent_id": str(agent_id),
+                        "action": payload.get("action", "process"),
+                    },
+                )
+                run_result = await run_agent(
+                    agent_id=agent_id,
+                    request=request,
+                    payload=payload,
+                    tenant_id=tenant_id,
+                    user_domains=user_domains,
+                    caller=caller,
+                )
+                await sink.flush_deltas()
+                if run_result.get("status") == "hitl_triggered" or run_result.get("hitl_trigger"):
+                    await sink.emit(
+                        "hitl.interrupt",
+                        {
+                            "run_id": run_result.get("run_id"),
+                            "hitl_trigger": run_result.get("hitl_trigger"),
+                            "confidence": run_result.get("confidence"),
+                        },
+                    )
+                perf = run_result.get("performance") or {}
+                await sink.emit(
+                    "usage.recorded",
+                    {
+                        "total_latency_ms": perf.get("total_latency_ms", 0),
+                        "llm_tokens_used": perf.get("llm_tokens_used", 0),
+                        "llm_cost_usd": perf.get("llm_cost_usd", 0),
+                    },
+                )
+                await sink.emit("run.completed", run_result)
+        except asyncio.CancelledError:
+            raise
+        except HTTPException as exc:
+            await sink.emit(
+                "run.error",
+                {
+                    "status_code": exc.status_code,
+                    "detail": exc.detail,
+                },
+            )
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+            await sink.emit(
+                "run.error",
+                {
+                    "status_code": 500,
+                    "detail": f"Streaming execution failed ({type(exc).__name__})",
+                },
+            )
+        finally:
+            await sink.close()
+
+    async def _sse_generator():
+        driver = asyncio.create_task(_drive_run())
+        try:
+            async for ev in sink.iter_events():
+                if await request.is_disconnected():
+                    driver.cancel()
+                    break
+                yield format_sse_frame(ev)
+            await driver
+        except asyncio.CancelledError:
+            driver.cancel()
+            raise
+        finally:
+            if not driver.done():
+                driver.cancel()
+
+    return StreamingResponse(_sse_generator(), media_type="text/event-stream", headers=sse_headers)
 
 
 # ── POST /agents/{id}/pause ──────────────────────────────────────────────────

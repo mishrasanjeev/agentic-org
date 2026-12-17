@@ -84,6 +84,8 @@ REQUIRED_RUNTIME_TABLES = frozenset(
         "commerce_afa_evidence",
         # Merchant custom domains (v6z91): the custom-domain routes read and write it.
         "merchant_custom_domains",
+        # MediaVault tenant-isolated multimodal assets (v6z125).
+        "media_assets",
     }
 )
 

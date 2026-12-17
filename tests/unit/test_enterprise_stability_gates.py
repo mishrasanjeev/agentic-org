@@ -641,7 +641,8 @@ def test_core_execution_target_routes_have_metadata() -> None:
     findings = gates.route_metadata_findings(routes)
 
     # +3: POST /workflows/validate, GET /workflows/builder, GET /workflows/{id}/graph; +1: POST /approvals/viewed
-    assert len(routes) == 95
+    # +1: POST /agents/{agent_id}/run:stream
+    assert len(routes) == 96
     assert findings == []
     assert all(route.metadata_present for route in routes)
     assert all(route.scope for route in routes)

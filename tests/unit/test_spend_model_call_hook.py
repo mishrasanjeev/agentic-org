@@ -434,6 +434,7 @@ class TestEntryPoints:
             ("core/explainer.py", "run.explanation"),
             ("core/feedback/analyzer.py", "feedback.analysis"),
             ("core/langgraph/sop_parser.py", "sop.parse"),
+            ("workflows/replanner.py", "workflow.replan"),
         ):
             text = source(path)
             assert (
@@ -441,8 +442,6 @@ class TestEntryPoints:
                 and f'spend.note("message", tenant_id, message=response, llm=llm, default_use_case="{use_case}")'
                 in text
             )
-        replanner = source("workflows/replanner.py")
-        assert replanner.count('"direct_response",') == 2 and replanner.count('billing_account="platform_key"') == 2
 
     def test_lifespan_drains_before_stopping_metrics(self):
         text = source("api/main.py")

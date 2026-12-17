@@ -271,6 +271,11 @@ _SCANNERS: list[tuple[str, str]] = [
         "commerce_c6z_merchant_configs.public_publishing",
         "core.models.commerce_c6z_runtime:C6ZMerchantCommerceConfigRow:public_publishing",
     ),
+    ("media_assets.dek_ciphertext", "core.models.media_asset:MediaAsset:dek_ciphertext"),
+    (
+        "media_assets.extracted_text_ciphertext",
+        "core.models.media_asset:MediaAsset:extracted_text_ciphertext",
+    ),
 ]
 
 
