@@ -356,4 +356,103 @@ def fit_for_call(
     if budget is None:
         logger.info("context_window_unmanaged", model=name or None, provider=provider or None)
         return None
-    return fit(messages, name, budget=budget)
+    working = messages
+    if getattr(settings, "context_compaction_enabled", False):
+        working, _ = offload_large_tool_outputs(working)
+        working = compact_conversation_turns(working, keep_recent_turns=8, budget_tokens=budget)
+    return fit(working, name, budget=budget)
+
+
+TOOL_OFFLOAD_THRESHOLD_BYTES = 16 * 1024
+
+
+def offload_large_tool_outputs(
+    messages: list[Any],
+    *,
+    threshold_bytes: int = TOOL_OFFLOAD_THRESHOLD_BYTES,
+    artifact_store: dict[str, str] | None = None,
+) -> tuple[list[Any], dict[str, str]]:
+    """Spill tool messages exceeding ``threshold_bytes`` into an indexed artifact map with preview + chunk pointer."""
+    store = artifact_store if artifact_store is not None else {}
+    out: list[Any] = []
+    for idx, msg in enumerate(messages):
+        if not _is_tool(msg):
+            out.append(msg)
+            continue
+        raw = str(getattr(msg, "content", "") or "")
+        if len(raw.encode("utf-8")) <= threshold_bytes:
+            out.append(msg)
+            continue
+        artifact_key = f"tool_output_{idx}_{len(store) + 1}"
+        store[artifact_key] = raw
+        preview = raw[:1600]
+        replacement = (
+            f"{preview}\n\n[Tool output ({len(raw)} chars) spilled to workspace artifact "
+            f"'{artifact_key}'. Call read_artifact_chunk(artifact_key='{artifact_key}', offset=1600) for more.]"
+        )
+        out.append(_with_content(msg, replacement))
+    return out, store
+
+
+def read_offloaded_chunk(
+    artifact_store: dict[str, str],
+    artifact_key: str,
+    *,
+    offset: int = 0,
+    limit: int = 4000,
+) -> dict[str, Any]:
+    """Paginate through an offloaded >16 KiB tool output stored by ``offload_large_tool_outputs``."""
+    full = artifact_store.get(artifact_key)
+    if full is None:
+        return {"ok": False, "error": "artifact_not_found", "artifact_key": artifact_key}
+    safe_offset = max(0, int(offset))
+    safe_limit = max(256, min(16_384, int(limit)))
+    chunk = full[safe_offset : safe_offset + safe_limit]
+    next_offset = safe_offset + len(chunk)
+    return {
+        "ok": True,
+        "artifact_key": artifact_key,
+        "offset": safe_offset,
+        "chunk": chunk,
+        "total_chars": len(full),
+        "has_more": next_offset < len(full),
+        "next_offset": next_offset if next_offset < len(full) else None,
+    }
+
+
+def compact_conversation_turns(
+    messages: list[Any],
+    *,
+    keep_recent_turns: int = 8,
+    budget_tokens: int = 16_000,
+) -> list[Any]:
+    """Deterministically summarize older human/AI conversational turns when history exceeds ``budget_tokens``."""
+    if len(messages) <= keep_recent_turns + 2 or total_tokens(messages) <= budget_tokens:
+        return list(messages)
+
+    system_msgs = [m for m in messages if str(getattr(m, "type", "") or "") == "system"]
+    non_system = [m for m in messages if str(getattr(m, "type", "") or "") != "system"]
+    if len(non_system) <= keep_recent_turns:
+        return list(messages)
+
+    older = non_system[:-keep_recent_turns]
+    recent = non_system[-keep_recent_turns:]
+
+    # Do not split a tool-call/tool-result pair across the compaction boundary
+    while older and _is_tool(recent[0]):
+        recent.insert(0, older.pop())
+    if not older:
+        return list(messages)
+
+    summary_lines: list[str] = ["[Rolling Conversation Checkpoint Summary]"]
+    for msg in older:
+        role = str(getattr(msg, "type", "") or getattr(msg, "role", "turn"))
+        text = " ".join(str(getattr(msg, "content", "") or "").split())[:220]
+        if text:
+            summary_lines.append(f"- {role}: {text}")
+    checkpoint_text = "\n".join(summary_lines[:25])
+
+    from langchain_core.messages import SystemMessage
+
+    checkpoint_msg = SystemMessage(content=checkpoint_text)
+    return [*system_msgs, checkpoint_msg, *recent]

@@ -139,6 +139,22 @@ def _run_problem(run: EvalRun, version: Any) -> str | None:
     return None
 
 
+def agent_spec_hash(agent: Any) -> str:
+    """SHA-256 fingerprint over the full behavioral contract of ``agent``."""
+    import hashlib
+    import json
+
+    envelope = {
+        "system_prompt": str(getattr(agent, "system_prompt_text", None) or ""),
+        "prompt_amendments": list(getattr(agent, "prompt_amendments", None) or []),
+        "authorized_tools": sorted(str(t) for t in (getattr(agent, "authorized_tools", None) or [])),
+        "output_schema": getattr(agent, "output_schema", None) or {},
+        "hitl_condition": str(getattr(agent, "hitl_condition", None) or ""),
+    }
+    encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 async def evaluate(session: Any, tenant_id: uuid.UUID, agent: Any) -> Verdict:
     """Whether the agent's current prompt passes its declared gate; never raises for a gate that fails."""
     gate = declared(agent)
@@ -161,6 +177,7 @@ async def evaluate(session: Any, tenant_id: uuid.UUID, agent: Any) -> Verdict:
             message="The agent has no prompt text to evaluate",
         )
     prompt_hash = runs.prompt_hash(text)
+    spec_hash = agent_spec_hash(agent)
     model = str(getattr(agent, "llm_model", None) or "").strip()
     if not model:
         return Verdict(True, enabled(), False, "no_model", "Pin the agent's model before evaluating promotion")
@@ -185,6 +202,7 @@ async def evaluate(session: Any, tenant_id: uuid.UUID, agent: Any) -> Verdict:
         "version": version.version,
         "content_hash": version.content_hash,
         "prompt_hash": prompt_hash,
+        "spec_hash": spec_hash,
         "min_pass_rate": gate["min_pass_rate"],
         "max_regression": gate["max_regression"],
         "required_models": models,

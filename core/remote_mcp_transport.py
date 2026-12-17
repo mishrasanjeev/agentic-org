@@ -243,3 +243,52 @@ async def call(url: str, token: str, connector: str, descriptor: dict[str, Any],
         if len(encoded) > MAX_BYTES:
             raise RemoteMCPError("MCP tool result exceeded the size limit")
         return payload
+
+
+def build_pkce_s256_pair() -> tuple[str, str]:
+    """Generate an RFC 7636 §4.1/§4.2 ``(code_verifier, code_challenge_s256)`` pair for MCP OAuth 2.1."""
+    import base64
+    import os
+
+    code_v = base64.urlsafe_b64encode(os.urandom(48)).rstrip(b"=").decode("ascii")[:64]
+    digest = hashlib.sha256(code_v.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return code_v, challenge
+
+
+async def refresh_oauth21_mcp_token(
+    token_endpoint: str,
+    *,
+    client_id: str,
+    refresh_token: str,
+) -> dict[str, Any]:
+    """Exchange an OAuth 2.1 refresh token against a DNS-pinned HTTPS MCP authorization server."""
+    from core.security.egress import build_pinned_async_transport, validate_public_url_async
+
+    if not client_id or not refresh_token:
+        raise RemoteMCPError("client_id and refresh_token are required for OAuth 2.1 refresh")
+    validated = await validate_public_url_async(token_endpoint, allowed_schemes=("https",), require_dns=True)
+    async with httpx.AsyncClient(
+        timeout=15.0,
+        follow_redirects=False,
+        transport=build_pinned_async_transport(require_dns=True),
+    ) as client:
+        resp = await client.post(
+            validated.url,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": refresh_token,
+            },
+            headers={"Accept": "application/json"},
+        )
+    if resp.status_code >= 400:
+        raise RemoteMCPError(f"MCP OAuth 2.1 token refresh failed with HTTP {resp.status_code}")
+    body = resp.json()
+    if not isinstance(body, dict) or not body.get("access_token"):
+        raise RemoteMCPError("MCP OAuth 2.1 token endpoint did not return an access_token")
+    return {
+        "access_token": str(body["access_token"]),
+        "refresh_token": str(body.get("refresh_token") or refresh_token),
+        "expires_in": int(body.get("expires_in") or 3600),
+    }

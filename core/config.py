@@ -1213,6 +1213,18 @@ class Settings(BaseSettings):
     rag_cross_encoder_rerank_enabled: bool = False
     custom_http_tools_enabled: bool = False
 
+    # Wave 6: Cognitive Memory, Multi-Agent Swarms, A2A/MCP Streaming, Semantic Guardrails & Live Cost Breaker
+    cognitive_memory_hybrid_enabled: bool = False
+    memory_reflector_enabled: bool = False
+    context_compaction_enabled: bool = False
+    agent_swarm_delegation_enabled: bool = False
+    workflow_parallel_wavefronts_enabled: bool = False
+    a2a_streaming_enabled: bool = False
+    mcp_streamable_http_enabled: bool = False
+    semantic_guardrails_enabled: bool = False
+    trace_payload_vault_enabled: bool = False
+    live_cost_circuit_breaker_enabled: bool = False
+
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,
     # and enterprise security review — weak staging secrets become real

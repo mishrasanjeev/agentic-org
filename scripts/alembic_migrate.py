@@ -91,6 +91,8 @@ REQUIRED_RUNTIME_TABLES = frozenset(
         "chat_messages",
         # Unified duplex voice sessions (v6z127).
         "voice_sessions",
+        # Encrypted Trace Payload Vault (v6z129).
+        "trace_payload_vault",
     }
 )
 
@@ -126,10 +128,7 @@ def _assert_database_index_health() -> None:
 
     failures = audit_database(settings.db_url)
     if failures:
-        raise RuntimeError(
-            "Database index verification failed after Alembic upgrade:\n\n"
-            + "\n\n".join(failures)
-        )
+        raise RuntimeError("Database index verification failed after Alembic upgrade:\n\n" + "\n\n".join(failures))
 
 
 # Session-scoped advisory lock distinct from migrations/env.py's transaction-scoped

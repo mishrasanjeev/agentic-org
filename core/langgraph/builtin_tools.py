@@ -329,9 +329,115 @@ async def _schema_python_sandbox_run(
     return {"code": code, "variables": variables, "input_asset_ids": input_asset_ids}
 
 
+async def execute_memory_recall_tool(
+    subject: str,
+    query: str = "",
+    limit: int = 10,
+    *,
+    tenant_id: str | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Recall governed long-term memories for a subject within the authenticated tenant."""
+    if not tenant_id:
+        return {"ok": False, "error": "Authenticated tenant context is required"}
+    from core.memory import long_term
+
+    if not long_term.enabled():
+        return {"ok": False, "error": "runtime_memory_disabled"}
+    tid = uuid.UUID(str(tenant_id))
+    async with get_tenant_session(tid) as session:
+        rows = await long_term.recall(
+            session,
+            tid,
+            subject=subject,
+            agent_id=agent_id or None,
+            query=query or None,
+            limit=max(1, min(25, int(limit))),
+        )
+        entries = [long_term.entry_dict(r) for r in rows]
+    return {"ok": True, "subject": long_term.normalise_subject(subject), "entries": entries, "total": len(entries)}
+
+
+async def execute_memory_store_tool(
+    subject: str,
+    content: str,
+    kind: str = "fact",
+    importance: int = 3,
+    *,
+    tenant_id: str | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Store a bounded long-term memory entry for a subject under provenance governance."""
+    if not tenant_id:
+        return {"ok": False, "error": "Authenticated tenant context is required"}
+    from core.memory import long_term
+
+    if not long_term.enabled():
+        return {"ok": False, "error": "runtime_memory_disabled"}
+    tid = uuid.UUID(str(tenant_id))
+    try:
+        async with get_tenant_session(tid) as session:
+            row = await long_term.remember(
+                session,
+                tid,
+                subject=subject,
+                content=content,
+                kind=kind,
+                agent_id=agent_id or None,
+                importance=int(importance),
+                source="run",
+                provenance="agent_inferred",
+            )
+            return {"ok": True, "entry": long_term.entry_dict(row)}
+    except long_term.MemoryStoreError as exc:
+        return {"ok": False, "error": exc.code, "message": exc.message}
+
+
+async def execute_memory_forget_tool(
+    subject: str,
+    *,
+    tenant_id: str | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Erase this agent's stored memories for ``subject`` within the authenticated tenant."""
+    if not tenant_id:
+        return {"ok": False, "error": "Authenticated tenant context is required"}
+    from core.memory import long_term
+
+    if not long_term.enabled():
+        return {"ok": False, "error": "runtime_memory_disabled"}
+    tid = uuid.UUID(str(tenant_id))
+    try:
+        async with get_tenant_session(tid) as session:
+            erased = await long_term.erase(session, tid, subject=subject, agent_id=agent_id or None)
+        return {"ok": True, "subject": long_term.normalise_subject(subject), "erased": erased}
+    except long_term.MemoryStoreError as exc:
+        return {"ok": False, "error": exc.code, "message": exc.message}
+
+
 async def _schema_sql_readonly_query(sql_query: str, max_rows: int = 100) -> dict[str, Any]:
     """Run a read-only PostgreSQL SELECT analytics query against tenant-RLS business tables."""
     return {"sql_query": sql_query, "max_rows": max_rows}
+
+
+async def _schema_memory_recall(subject: str, query: str = "", limit: int = 10) -> dict[str, Any]:
+    """Recall long-term facts, preferences, and summaries stored for a subject identifier."""
+    return {"subject": subject, "query": query, "limit": limit}
+
+
+async def _schema_memory_store(
+    subject: str,
+    content: str,
+    kind: str = "fact",
+    importance: int = 3,
+) -> dict[str, Any]:
+    """Store a verified long-term fact, preference, summary, or event for a subject identifier."""
+    return {"subject": subject, "content": content, "kind": kind, "importance": importance}
+
+
+async def _schema_memory_forget(subject: str) -> dict[str, Any]:
+    """Erase this agent's stored long-term memories for a subject identifier."""
+    return {"subject": subject}
 
 
 KNOWLEDGE_TOOL_SCHEMAS: dict[str, Callable[..., Any]] = {
@@ -346,6 +452,12 @@ SANDBOX_TOOL_SCHEMAS: dict[str, Callable[..., Any]] = {
     "sql_readonly_query": _schema_sql_readonly_query,
 }
 
+MEMORY_TOOL_SCHEMAS: dict[str, Callable[..., Any]] = {
+    "memory_recall": _schema_memory_recall,
+    "memory_store": _schema_memory_store,
+    "memory_forget": _schema_memory_forget,
+}
+
 
 async def dispatch_builtin_connector_tool(
     connector_name: str,
@@ -355,8 +467,9 @@ async def dispatch_builtin_connector_tool(
     tenant_id: str | None,
     company_id: str | None,
     domain: str | None,
+    agent_id: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch a ``knowledge`` or ``sandbox`` built-in tool with server-derived tenant/domain bindings."""
+    """Dispatch a ``knowledge``, ``sandbox``, or ``memory`` built-in tool with server-derived bindings."""
     if connector_name == "knowledge":
         if tool_name in {"knowledge_search", "knowledge_base_search", "search_knowledge"}:
             return await execute_knowledge_search(
@@ -393,5 +506,31 @@ async def dispatch_builtin_connector_tool(
                 company_id=company_id,
             )
         return {"error": f"Sandbox tool {tool_name!r} not found"}
+
+    if connector_name == "memory":
+        if tool_name == "memory_recall":
+            return await execute_memory_recall_tool(
+                subject=str(params.get("subject") or ""),
+                query=str(params.get("query") or ""),
+                limit=int(params.get("limit") or 10),
+                tenant_id=tenant_id,
+                agent_id=agent_id,
+            )
+        if tool_name == "memory_store":
+            return await execute_memory_store_tool(
+                subject=str(params.get("subject") or ""),
+                content=str(params.get("content") or ""),
+                kind=str(params.get("kind") or "fact"),
+                importance=int(params.get("importance") or 3),
+                tenant_id=tenant_id,
+                agent_id=agent_id,
+            )
+        if tool_name == "memory_forget":
+            return await execute_memory_forget_tool(
+                subject=str(params.get("subject") or ""),
+                tenant_id=tenant_id,
+                agent_id=agent_id,
+            )
+        return {"error": f"Memory tool {tool_name!r} not found"}
 
     return {"error": f"Built-in connector {connector_name!r} not found"}

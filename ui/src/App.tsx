@@ -93,6 +93,8 @@ const Channels = lazyRetry(() => import("./pages/Channels"));
 const CMOVendorSandboxConnectors = lazyRetry(() => import("./pages/CMOVendorSandboxConnectors"));
 const Schemas = lazyRetry(() => import("./pages/Schemas"));
 const ToolRegistryPage = lazyRetry(() => import("./pages/ToolRegistryPage"));
+const MemoryConsolePage = lazyRetry(() => import("./pages/MemoryConsolePage"));
+const SpendOperationsPage = lazyRetry(() => import("./pages/SpendOperationsPage"));
 const Audit = lazyRetry(() => import("./pages/Audit"));
 const Monitoring = lazyRetry(() => import("./pages/Monitoring"));
 const Settings = lazyRetry(() => import("./pages/Settings"));
@@ -885,6 +887,26 @@ export default function App() {
           <ProtectedRoute allowedRoles={["admin"]}>
             <Layout>
               <ToolRegistryPage />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard/memory"
+        element={
+          <ProtectedRoute allowedRoles={["admin"]}>
+            <Layout>
+              <MemoryConsolePage />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard/spend"
+        element={
+          <ProtectedRoute allowedRoles={["admin", "cfo", "auditor"]}>
+            <Layout>
+              <SpendOperationsPage />
             </Layout>
           </ProtectedRoute>
         }

@@ -886,6 +886,7 @@ def test_the_dependency_is_on_every_covered_route() -> None:
 
     enforceable = {
         "/api/v1/a2a/message:send",
+        "/api/v1/a2a/message:stream",
         "/api/v1/a2a/extendedAgentCard",
         "/api/v1/public/commerce/sellers/{merchant_id}/catalog.json",
         "/api/v1/public/commerce/sellers/{merchant_id}/products/{product_slug}.json",

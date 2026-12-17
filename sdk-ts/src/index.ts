@@ -240,6 +240,40 @@ class HttpClient {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
     return this.parseJsonResponse(resp);
   }
+
+  async *streamSse(
+    path: string,
+    body?: unknown,
+  ): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
+    const resp = await fetch(this.buildUrl(path).toString(), {
+      method: "POST",
+      headers: { ...this.headers, Accept: "text/event-stream" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    const text = await resp.text();
+    let currentEvent = "message";
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) {
+        currentEvent = "message";
+        continue;
+      }
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim() || "message";
+      } else if (line.startsWith("data:")) {
+        const dataRaw = line.slice(5).trim();
+        let parsed: Record<string, unknown> = { raw: dataRaw };
+        try {
+          parsed = JSON.parse(dataRaw) as Record<string, unknown>;
+        } catch {
+          parsed = { raw: dataRaw };
+        }
+        yield { event: currentEvent, data: parsed };
+      }
+    }
+  }
 }
 
 class AgentsResource {
@@ -284,6 +318,24 @@ class AgentsResource {
       })) as Record<string, unknown>;
     }
     return toAgentRunResult(raw);
+  }
+
+  async *stream(
+    agentId: string,
+    options: RunOptions = {},
+  ): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
+    const payload: Record<string, unknown> = {
+      action: options.action ?? "process",
+      inputs: options.inputs ?? {},
+      context: options.context ?? {},
+    };
+    if (options.companyId) {
+      payload.company_id = options.companyId;
+    }
+    yield* this.http.streamSse(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/run:stream`,
+      payload,
+    );
   }
 
   async create(data: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -597,6 +649,20 @@ class VoiceResource {
       to_number: toNumber,
     })) as Record<string, unknown>;
   }
+
+  async createSession(options: {
+    agentId: string;
+    transport?: string;
+    pipelineMode?: string;
+    locale?: string;
+  }): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/voice/sessions", {
+      agent_id: options.agentId,
+      transport: options.transport ?? "ws",
+      pipeline_mode: options.pipelineMode ?? "cascaded_governed",
+      locale: options.locale ?? "en-IN",
+    })) as Record<string, unknown>;
+  }
 }
 
 class RPAResource {
@@ -752,6 +818,94 @@ class CommerceResource {
   }
 }
 
+class MediaResource {
+  constructor(private http: HttpClient) {}
+
+  async upload(file: Blob, filename = "upload.bin"): Promise<Record<string, unknown>> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    return (await this.http.upload("/api/v1/media/upload", form)) as Record<string, unknown>;
+  }
+
+  async get(assetId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/media/${encodeSegment(assetId, "assetId")}`)) as Record<string, unknown>;
+  }
+}
+
+class MemoryResource {
+  constructor(private http: HttpClient) {}
+
+  async recall(subject: string, query?: string, limit = 10): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = { subject, limit: String(limit) };
+    if (query) params.q = query;
+    return (await this.http.get("/api/v1/memory", params)) as Record<string, unknown>;
+  }
+
+  async remember(data: { subject: string; content: string; kind?: string; importance?: number }): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/memory", {
+      subject: data.subject,
+      content: data.content,
+      kind: data.kind ?? "fact",
+      importance: data.importance ?? 3,
+    })) as Record<string, unknown>;
+  }
+
+  async erase(subject: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(`/api/v1/memory?subject=${encodeURIComponent(subject)}`)) as Record<string, unknown>;
+  }
+}
+
+class EvalsResource {
+  constructor(private http: HttpClient) {}
+
+  async listDatasets(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/evals/datasets")) as Record<string, unknown>;
+  }
+}
+
+class GuardrailsResource {
+  constructor(private http: HttpClient) {}
+
+  async check(text: string, direction: "input" | "output" = "input"): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/guardrails/check", { text, direction })) as Record<string, unknown>;
+  }
+}
+
+class ApprovalsResource {
+  constructor(private http: HttpClient) {}
+
+  async listPending(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/hitl/queue")) as Record<string, unknown>;
+  }
+}
+
+class ToolRegistryResource {
+  constructor(private http: HttpClient) {}
+
+  async list(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/tools/registry")) as Record<string, unknown>;
+  }
+
+  async importOpenApi(spec: Record<string, unknown>, namePrefix = "custom_http"): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/tools/registry-openapi/import", {
+      spec,
+      name_prefix: namePrefix,
+    })) as Record<string, unknown>;
+  }
+}
+
+class SpendResource {
+  constructor(private http: HttpClient) {}
+
+  async status(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/spend/status")) as Record<string, unknown>;
+  }
+
+  async coverage(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/spend/coverage")) as Record<string, unknown>;
+  }
+}
+
 export class AgenticOrg {
   public agents: AgentsResource;
   public connectors: ConnectorsResource;
@@ -766,6 +920,13 @@ export class AgenticOrg {
   public rpa: RPAResource;
   public bridges: BridgesResource;
   public commerce: CommerceResource;
+  public media: MediaResource;
+  public memory: MemoryResource;
+  public evals: EvalsResource;
+  public guardrails: GuardrailsResource;
+  public approvals: ApprovalsResource;
+  public toolRegistry: ToolRegistryResource;
+  public spend: SpendResource;
 
   constructor(config: AgenticOrgConfig = {}) {
     const apiKey = config.apiKey ?? process.env.AGENTICORG_API_KEY ?? "";
@@ -799,5 +960,12 @@ export class AgenticOrg {
     this.rpa = new RPAResource(http);
     this.bridges = new BridgesResource(http);
     this.commerce = new CommerceResource(http);
+    this.media = new MediaResource(http);
+    this.memory = new MemoryResource(http);
+    this.evals = new EvalsResource(http);
+    this.guardrails = new GuardrailsResource(http);
+    this.approvals = new ApprovalsResource(http);
+    this.toolRegistry = new ToolRegistryResource(http);
+    this.spend = new SpendResource(http);
   }
 }

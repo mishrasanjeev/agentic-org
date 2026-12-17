@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections import deque
@@ -10,6 +11,7 @@ from typing import Any
 
 import structlog
 
+from core.config import settings
 from core.spend import context as spend_context
 from workflows.parser import WorkflowParser
 from workflows.retry import retry_with_backoff
@@ -207,6 +209,13 @@ class WorkflowEngine:
         execution_order = self._topological_sort(steps)
         timeout_hours = state["definition"].get("timeout_hours")
         ran_step = False
+        parallel_waves = bool(getattr(settings, "workflow_parallel_wavefronts_enabled", False))
+        wavefront_of: dict[str, list[str]] = {}
+        prefetched_wave: dict[str, tuple[dict | None, BaseException | None]] = {}
+        if parallel_waves and len(steps) > 1:
+            for wf in self._topological_wavefronts(steps):
+                for sid in wf:
+                    wavefront_of[sid] = wf
 
         for step_id in execution_order:
             # Skip steps already completed (supports resumption after checkpoint).
@@ -268,10 +277,35 @@ class WorkflowEngine:
             # ---- build context from prior step outputs for condition resolution ----
             context = self._build_context(state)
 
-            # ---- execute the step (with retry if configured) ----
+            # ---- execute the step (with retry if configured, or concurrent wavefront gather) ----
             ran_step = True
             try:
-                result = await self._execute_with_retry(step, state, context)
+                if step_id in prefetched_wave:
+                    pre_res, pre_exc = prefetched_wave.pop(step_id)
+                    if pre_exc is not None:
+                        raise pre_exc
+                    result = pre_res or {}
+                elif parallel_waves and len(wavefront_of.get(step_id, ())) > 1:
+                    eligible = [
+                        step_index[sid]
+                        for sid in wavefront_of[step_id]
+                        if sid not in state.get("step_results", {})
+                        and sid not in prefetched_wave
+                        and step_index[sid].get("type") not in {"condition", "human_in_loop", "wait_for_event"}
+                        and self._check_dependencies(step_index[sid], state) is None
+                    ]
+                    if len(eligible) > 1 and any(s["id"] == step_id for s in eligible):
+                        batch = await self._execute_parallel_wavefront(eligible, state, context)
+                        for b_sid, b_res, b_exc in batch:
+                            prefetched_wave[b_sid] = (b_res, b_exc)
+                        pre_res, pre_exc = prefetched_wave.pop(step_id)
+                        if pre_exc is not None:
+                            raise pre_exc
+                        result = pre_res or {}
+                    else:
+                        result = await self._execute_with_retry(step, state, context)
+                else:
+                    result = await self._execute_with_retry(step, state, context)
             # enterprise-gate: broad-except-ok reason=step-boundary-marks-durable-workflow-failed
             except Exception as exc:
                 # ---- dynamic re-planning ----
@@ -1052,6 +1086,61 @@ class WorkflowEngine:
             raise ValueError("Circular dependency detected in workflow steps")
 
         return order
+
+    @staticmethod
+    def _topological_wavefronts(steps: list[dict]) -> list[list[str]]:
+        """Group DAG step IDs into concurrent topological wavefronts where all dependencies are satisfied."""
+        step_ids = [s["id"] for s in steps]
+        step_set = set(step_ids)
+        graph: dict[str, list[str]] = {s["id"]: [] for s in steps}
+        in_degree: dict[str, int] = {s["id"]: 0 for s in steps}
+
+        for step in steps:
+            for dep in step.get("depends_on", []):
+                if dep in step_set:
+                    graph[dep].append(step["id"])
+                    in_degree[step["id"]] += 1
+            fallback = WorkflowEngine._fallback_target(step)
+            if fallback is not None and fallback in step_set and fallback != step["id"]:
+                graph[step["id"]].append(fallback)
+                in_degree[fallback] += 1
+
+        current_wave = [sid for sid in step_ids if in_degree[sid] == 0]
+        wavefronts: list[list[str]] = []
+        visited = 0
+
+        while current_wave:
+            wavefronts.append(current_wave)
+            visited += len(current_wave)
+            next_wave: list[str] = []
+            for node in current_wave:
+                for neighbour in graph[node]:
+                    in_degree[neighbour] -= 1
+                    if in_degree[neighbour] == 0:
+                        next_wave.append(neighbour)
+            current_wave = next_wave
+
+        if visited != len(step_ids):
+            raise ValueError("Circular dependency detected in workflow steps")
+        return wavefronts
+
+    async def _execute_parallel_wavefront(
+        self,
+        ready_steps: list[dict],
+        state: dict,
+        context: dict,
+    ) -> list[tuple[str, dict | None, BaseException | None]]:
+        """Execute independent steps of one DAG wavefront concurrently via ``asyncio.gather``."""
+
+        async def _run_one(step_def: dict) -> tuple[str, dict | None, BaseException | None]:
+            try:
+                res = await self._execute_with_retry(step_def, state, context)
+                return step_def["id"], res, None
+            # enterprise-gate: broad-except-ok reason=parallel-wavefront-captures-step-exception-and-fails-closed
+            except Exception as exc:
+                return step_def["id"], None, exc
+
+        return list(await asyncio.gather(*(_run_one(s) for s in ready_steps)))
 
     # ------------------------------------------------------------------
     # Timeout

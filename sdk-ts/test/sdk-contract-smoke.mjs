@@ -188,6 +188,51 @@ globalThis.fetch = async (url, init = {}) => {
   if (parsed.pathname === "/api/v1/workflows/runs/run_ts_1/cancel") {
     return json({ run_id: "run_ts_1", status: "cancel_requested" });
   }
+  if (parsed.pathname === "/api/v1/agents/agent_ts_1/run:stream") {
+    return new Response(
+      'event: text.delta\ndata: {"delta":"Hello "}\n\nevent: run.completed\ndata: {"status":"completed"}\n\n',
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions") {
+    return json({ session_id: "vs_ts_1", transport: body.transport }, 201);
+  }
+  if (parsed.pathname === "/api/v1/media/upload") {
+    return json({ asset_id: "asset_ts_1", filename: body.file.name }, 201);
+  }
+  if (parsed.pathname === "/api/v1/media/asset_ts_1") {
+    return json({ asset_id: "asset_ts_1", mime_type: "application/pdf" });
+  }
+  if (parsed.pathname === "/api/v1/memory" && (init.method || "GET") === "GET") {
+    return json({ items: [{ content: "Net 30 terms", subject: parsed.searchParams.get("subject") }] });
+  }
+  if (parsed.pathname === "/api/v1/memory" && init.method === "POST") {
+    return json({ id: "mem_ts_1", subject: body.subject, content: body.content }, 201);
+  }
+  if (parsed.pathname === "/api/v1/memory" && init.method === "DELETE") {
+    return json({ erased: 1 });
+  }
+  if (parsed.pathname === "/api/v1/evals/datasets") {
+    return json({ items: [{ id: "ds_ts_1" }] });
+  }
+  if (parsed.pathname === "/api/v1/guardrails/check") {
+    return json({ action: "allow", findings: [] });
+  }
+  if (parsed.pathname === "/api/v1/hitl/queue") {
+    return json({ items: [{ id: "hitl_ts_1" }] });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry") {
+    return json({ items: [{ name: "python_sandbox_run" }] });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry-openapi/import") {
+    return json({ imported: 1, name_prefix: body.name_prefix }, 201);
+  }
+  if (parsed.pathname === "/api/v1/spend/status") {
+    return json({ status: "within_budget" });
+  }
+  if (parsed.pathname === "/api/v1/spend/coverage") {
+    return json({ priced_ratio: 1.0 });
+  }
   return json({ error: `unhandled ${parsed.pathname}` }, 404);
 };
 
@@ -320,6 +365,29 @@ const workflow = await client.workflows.create({
 const run = await client.workflows.run(workflow.workflow_id, { payload: { contract_id: "CTR-1" } });
 assert.equal((await client.workflows.getRun(run.run_id)).status, "completed");
 assert.equal((await client.workflows.cancelRun(run.run_id)).status, "cancel_requested");
+
+const streamedEvents = [];
+for await (const ev of client.agents.stream("agent_ts_1", { action: "query", inputs: { query: "hi" } })) {
+  streamedEvents.push(ev);
+}
+assert.equal(streamedEvents.length, 2);
+assert.equal(streamedEvents[0].event, "text.delta");
+assert.equal(streamedEvents[1].data.status, "completed");
+
+assert.equal((await client.voice.createSession({ agentId: "agent_ts_1" })).session_id, "vs_ts_1");
+const mediaUploaded = await client.media.upload(new Blob(["pdf-bytes"]), "brief.pdf");
+assert.equal(mediaUploaded.asset_id, "asset_ts_1");
+assert.equal((await client.media.get("asset_ts_1")).mime_type, "application/pdf");
+assert.equal((await client.memory.remember({ subject: "user:u1", content: "Net 30 terms" })).id, "mem_ts_1");
+assert.equal((await client.memory.recall("user:u1", "terms")).items[0].content, "Net 30 terms");
+assert.equal((await client.memory.erase("user:u1")).erased, 1);
+assert.equal((await client.evals.listDatasets()).items[0].id, "ds_ts_1");
+assert.equal((await client.guardrails.check("hello")).action, "allow");
+assert.equal((await client.approvals.listPending()).items[0].id, "hitl_ts_1");
+assert.equal((await client.toolRegistry.list()).items[0].name, "python_sandbox_run");
+assert.equal((await client.toolRegistry.importOpenApi({ openapi: "3.1.0", paths: {} })).imported, 1);
+assert.equal((await client.spend.status()).status, "within_budget");
+assert.equal((await client.spend.coverage()).priced_ratio, 1.0);
 
 assert.equal(new Set(calls.map((call) => call.authorization)).size, 1);
 assert.equal(calls[0].authorization, "Bearer sdk-ts-test-key");

@@ -285,7 +285,11 @@ def test_mistake_5_localstorage_auth_bypass_count_below_cap() -> None:
 # delete: it sets deleted_at on the owner's chat_threads row while retaining
 # encrypted title_ciphertext and chat_messages.content_ciphertext rows for audit
 # and retention; 45 -> 46.
-DELETE_HANDLER_CAP = 46
+# Reviewed addition: DELETE /traces/vault/{run_id} (api/v1/trace_vault.py) purges
+# short-lived diagnostic failed-run trace snapshots upon explicit admin erasure
+# (never audit ledger rows or business records, and emits traces.vault.delete);
+# 46 -> 47.
+DELETE_HANDLER_CAP = 47
 
 DELETE_DECORATOR = re.compile(r'^@router\.delete\(', re.MULTILINE)
 

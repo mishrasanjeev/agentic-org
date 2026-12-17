@@ -302,9 +302,7 @@ def install_cross_loop_guard(target: AsyncEngine) -> None:
         _refuse_foreign_loop(target, "opening a connection")
 
     @event.listens_for(target.sync_engine, "checkout")
-    def _check_out_on_the_owning_loop(
-        _dbapi_connection: Any, _connection_record: Any, _connection_proxy: Any
-    ) -> None:
+    def _check_out_on_the_owning_loop(_dbapi_connection: Any, _connection_record: Any, _connection_proxy: Any) -> None:
         _refuse_foreign_loop(target, "checking a pooled connection out")
 
 
@@ -392,9 +390,7 @@ def run_db_coroutine_sync[T](make_coroutine: Callable[[], Awaitable[T]]) -> T:
                     poolclass=NullPool,
                 )
                 state["engine"] = private_engine
-                state["factory"] = async_sessionmaker(
-                    private_engine, class_=AsyncSession, expire_on_commit=False
-                )
+                state["factory"] = async_sessionmaker(private_engine, class_=AsyncSession, expire_on_commit=False)
             return state["factory"]
 
         token = _session_factory_override.set(_provider)
@@ -491,6 +487,7 @@ async def get_tenant_session(
 
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
         if callable(original_rollback):
+
             async def _rollback_and_rebind() -> None:
                 await original_rollback()
                 await _bind_tenant_context(session, tid_str, company_str)
@@ -541,6 +538,7 @@ async def get_platform_session() -> AsyncGenerator[AsyncSession, None]:
 
         session.commit = _commit_and_rebind  # type: ignore[method-assign]
         if callable(original_rollback):
+
             async def _rollback_and_rebind() -> None:
                 await original_rollback()
                 await bind_platform_context(session)
@@ -587,9 +585,7 @@ class DbRolePosture:
 
 async def get_db_role_posture(conn: AsyncConnection) -> DbRolePosture:
     row = (
-        await conn.execute(
-            text("SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
-        )
+        await conn.execute(text("SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"))
     ).first()
     if row is None:  # pragma: no cover - current_user always resolves
         return DbRolePosture(role="unknown", superuser=False, bypass_rls=False)
@@ -1036,12 +1032,8 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_connector_configs_tenant ON connector_configs(tenant_id)")
         )
-        await conn.execute(
-            text("ALTER TABLE connector_configs ADD COLUMN IF NOT EXISTS company_id UUID NULL")
-        )
-        await conn.execute(
-            text("ALTER TABLE connector_configs DROP CONSTRAINT IF EXISTS uq_connector_config_tenant")
-        )
+        await conn.execute(text("ALTER TABLE connector_configs ADD COLUMN IF NOT EXISTS company_id UUID NULL"))
+        await conn.execute(text("ALTER TABLE connector_configs DROP CONSTRAINT IF EXISTS uq_connector_config_tenant"))
         await conn.execute(
             text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_connector_configs_tenant_global "
@@ -1064,18 +1056,8 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
         await conn.execute(text("ALTER TABLE connector_configs ENABLE ROW LEVEL SECURITY"))
         await conn.execute(text("ALTER TABLE connector_configs FORCE ROW LEVEL SECURITY"))
         await conn.execute(text("DROP POLICY IF EXISTS tenant_isolation ON connector_configs"))
-        await conn.execute(
-            text(
-                "DROP POLICY IF EXISTS connector_configs_tenant_isolation "
-                "ON connector_configs"
-            )
-        )
-        await conn.execute(
-            text(
-                "DROP POLICY IF EXISTS connector_configs_scope_isolation "
-                "ON connector_configs"
-            )
-        )
+        await conn.execute(text("DROP POLICY IF EXISTS connector_configs_tenant_isolation ON connector_configs"))
+        await conn.execute(text("DROP POLICY IF EXISTS connector_configs_scope_isolation ON connector_configs"))
         await conn.execute(
             text("""
             CREATE POLICY connector_configs_scope_isolation ON connector_configs
@@ -1594,15 +1576,11 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
         )
         await conn.execute(
             text(
-                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_created "
-                "ON media_assets(tenant_id, created_at DESC);"
+                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_created ON media_assets(tenant_id, created_at DESC);"
             )
         )
         await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_company "
-                "ON media_assets(tenant_id, company_id);"
-            )
+            text("CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_company ON media_assets(tenant_id, company_id);")
         )
         await conn.execute(
             text(
@@ -1752,6 +1730,59 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
                 "ADD COLUMN IF NOT EXISTS endpoint_config_ciphertext TEXT NULL;"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS agent_memories "
+                "ADD COLUMN IF NOT EXISTS provenance VARCHAR(24) NOT NULL DEFAULT 'user_direct';"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE IF EXISTS agent_memories ADD COLUMN IF NOT EXISTS embedding_json JSONB NULL;")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS agent_memories "
+                "ADD COLUMN IF NOT EXISTS supersedes_id UUID NULL REFERENCES agent_memories(id) ON DELETE SET NULL;"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS agent_memories "
+                "ADD COLUMN IF NOT EXISTS valid_from TIMESTAMPTZ NOT NULL DEFAULT now();"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE IF EXISTS agent_memories ADD COLUMN IF NOT EXISTS invalidated_at TIMESTAMPTZ NULL;")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_agent_memories_supersedes_id ON agent_memories(supersedes_id);")
+        )
+        await conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS trace_payload_vault (
+                    id UUID PRIMARY KEY,
+                    tenant_id UUID NOT NULL,
+                    run_id VARCHAR(64) NOT NULL,
+                    agent_id UUID NULL REFERENCES agents(id) ON DELETE SET NULL,
+                    failure_code VARCHAR(64) NOT NULL DEFAULT 'diagnostic',
+                    payload_ciphertext TEXT NOT NULL,
+                    created_by UUID NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    expires_at TIMESTAMPTZ NOT NULL
+                );
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_trace_payload_vault_tenant_run "
+                "ON trace_payload_vault(tenant_id, run_id);"
+            )
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_trace_payload_vault_agent_id ON trace_payload_vault(agent_id);")
+        )
 
         # 9c. RLS for ALL v4.7+ tenant-scoped tables
         # (Missing from the original v4.7.0 ship — found in gap analysis #6)
@@ -1766,6 +1797,7 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             "chat_threads",
             "chat_messages",
             "voice_sessions",
+            "trace_payload_vault",
         ]
         for _rls_tbl in _v47_rls_tables:
             await conn.execute(text(f"ALTER TABLE {_rls_tbl} ENABLE ROW LEVEL SECURITY;"))  # noqa: S608
