@@ -76,6 +76,7 @@ const WorkflowCreate = lazyRetry(() => import("./pages/WorkflowCreate"));
 const WorkflowDetail = lazyRetry(() => import("./pages/WorkflowDetail"));
 const WorkflowRun = lazyRetry(() => import("./pages/WorkflowRun"));
 const Approvals = lazyRetry(() => import("./pages/Approvals"));
+const ChatWorkspace = lazyRetry(() => import("./pages/ChatWorkspace"));
 const Conversations = lazyRetry(() => import("./pages/Conversations"));
 const Documents = lazyRetry(() => import("./pages/Documents"));
 const Workbench = lazyRetry(() => import("./pages/Workbench"));
@@ -404,6 +405,16 @@ export default function App() {
           <ProtectedRoute allowedRoles={["admin"]}>
             <Layout>
               <Monitoring />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/dashboard/chat"
+        element={
+          <ProtectedRoute allowedRoles={["admin", "cfo", "chro", "cmo", "coo", "domain_lead"]}>
+            <Layout>
+              <ChatWorkspace />
             </Layout>
           </ProtectedRoute>
         }

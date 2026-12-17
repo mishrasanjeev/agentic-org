@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json as _json
 import re
 import uuid as _uuid
@@ -582,6 +583,9 @@ class ChatQueryRequest(BaseModel):
     query: str
     company_id: str = ""
     agent_id: str = ""
+    thread_id: str = ""
+    attachments: list[str] | None = None
+    content_blocks: list[dict[str, Any]] | None = None
 
 
 class ChatQueryResponse(BaseModel):
@@ -590,15 +594,38 @@ class ChatQueryResponse(BaseModel):
     confidence: float
     domain: str
     hitl_trigger: str | None = None
-    # Issue #440 (TDS deterministic route): when the chat handler bypasses
-    # the LLM and invokes a tool deterministically, the tool_calls trace
-    # is surfaced here so audit/regression/UI can verify a real tool
-    # invocation happened. ``None`` means "LLM path was used" — that
-    # path persists tool_calls in the langgraph_run result instead.
+    hitl_item_id: str | None = None
+    # Issue #440 (TDS deterministic route) and Wave 2 LangGraph chat parity:
+    # populated whenever real tool invocations happened; ``None`` when no tools ran.
     tool_calls: list[dict] | None = None
+    citations: list[dict[str, Any]] | None = None
+    artifacts: list[dict[str, Any]] | None = None
+    thread_id: str | None = None
+    message_id: str | None = None
     # Conversational services (core/conversation/): the outcome of a banking
     # turn (ask, clarify, confirm, execute, escalate) when the message was one.
     conversation: dict | None = None
+
+
+class ChatThreadCreateRequest(BaseModel):
+    company_id: str = ""
+    agent_id: str = ""
+    title: str | None = None
+
+
+class ChatThreadUpdateRequest(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+
+
+class ChatThreadStreamRequest(BaseModel):
+    query: str = ""
+    company_id: str = ""
+    agent_id: str = ""
+    attachments: list[str] | None = None
+    content_blocks: list[dict[str, Any]] | None = None
+    parent_message_id: str | None = None
 
 
 async def _record_chat_hitl(
@@ -810,6 +837,25 @@ async def chat_query(
 
     company_uuid = await _require_company_for_tenant(tenant_id, body.company_id)
     caller = caller_from_request(request)
+    resolved_attachments: list[dict[str, Any]] = []
+    if body.attachments or body.content_blocks:
+        from core.chat.service import ChatAttachmentNotFoundError, ChatService
+        from core.llm.blocks import extract_attachment_asset_ids
+
+        referenced_asset_ids = extract_attachment_asset_ids(
+            {
+                "attachments": body.attachments or [],
+                "content_blocks": body.content_blocks or [],
+            }
+        )
+        if referenced_asset_ids:
+            try:
+                resolved_attachments = await ChatService().resolve_attachments(
+                    tenant_id=_uuid.UUID(tenant_id),
+                    asset_ids=referenced_asset_ids,
+                )
+            except ChatAttachmentNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
     agent_connector_ids: list[str] = []
     agent_system_prompt = ""
     agent_llm_provider: str | None = None
@@ -1122,9 +1168,20 @@ async def chat_query(
         context_note = conversation_context.with_context_note("", history_entries).strip()
     # Try to execute via LangGraph if an agent was found in DB
     answer: str | None = None
+    lg_tool_calls: list[dict[str, Any]] | None = None
+    lg_citations: list[dict[str, Any]] | None = None
+    lg_artifacts: list[dict[str, Any]] | None = None
     if agent_id:
         try:
+            from core.chat.service import extract_artifacts_from_output, extract_citations_from_result
             from core.langgraph.runner import run_agent as langgraph_run
+
+            chat_task_input: dict[str, Any]
+            chat_task_input = {"action": "query", "inputs": {"query": body.query}, "context": run_context}
+            if body.attachments:
+                chat_task_input["attachments"] = list(body.attachments)
+            if body.content_blocks:
+                chat_task_input["content_blocks"] = list(body.content_blocks)
 
             grant_token = getattr(request.state, "grant_token", None)
             with spend_context.scope(application="chat"), insights_entrypoint("chat"):
@@ -1145,7 +1202,7 @@ async def chat_query(
                     )
                     + (f"\n\n{context_note}" if context_note else ""),
                     authorized_tools=resolved_tools,
-                    task_input={"action": "query", "inputs": {"query": body.query}, "context": run_context},
+                    task_input=chat_task_input,
                     llm_model="",
                     llm_provider=agent_llm_provider,
                     confidence_floor=0.88,
@@ -1167,6 +1224,11 @@ async def chat_query(
             ):
                 _log.warning("chat_cost_ledger_write_failed", agent_id=agent_id)
             hitl_trigger = lg_result.get("hitl_trigger") or None
+            raw_tcs = lg_result.get("tool_calls") or lg_result.get("tool_calls_log") or []
+            if isinstance(raw_tcs, list) and raw_tcs:
+                lg_tool_calls = [tc for tc in raw_tcs if isinstance(tc, dict)] or None
+            lg_citations = extract_citations_from_result(lg_result) or None
+            lg_artifacts = extract_artifacts_from_output(lg_result) or None
             if lg_result.get("status") in ("completed", "hitl_triggered") and lg_result.get("output"):
                 output = lg_result["output"]
                 answer = _format_agent_output(output)
@@ -1277,12 +1339,65 @@ async def chat_query(
         tenant_id, company_uuid, body, request, answer, agent_name, domain, confidence, fallback=fallback_kind
     )
 
+    persisted_thread_id: str | None = None
+    persisted_message_id: str | None = None
+    if (
+        body.thread_id
+        and settings.multimedia_chat_enabled
+        and not getattr(request.state, "_chat_stream_persisted", False)
+    ):
+        from core.chat.service import ChatService, ChatThreadNotFoundError
+
+        try:
+            thread_uuid = _uuid.UUID(body.thread_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+        chat_svc = ChatService()
+        parsed_agent_uuid = _uuid.UUID(agent_id) if agent_id else None
+        try:
+            await chat_svc.append_message(
+                tenant_id=_uuid.UUID(tenant_id),
+                thread_id=thread_uuid,
+                owner_user_id=caller.user_id,
+                role="user",
+                text=body.query,
+                content_blocks=body.content_blocks,
+                company_id=company_uuid,
+                attachments=resolved_attachments,
+                auto_retitle_if_default=True,
+            )
+            agent_msg = await chat_svc.append_message(
+                tenant_id=_uuid.UUID(tenant_id),
+                thread_id=thread_uuid,
+                owner_user_id=caller.user_id,
+                role="agent",
+                text=answer,
+                company_id=company_uuid,
+                agent_id=parsed_agent_uuid,
+                agent_name=agent_name,
+                domain=domain,
+                tool_calls=lg_tool_calls or [],
+                citations=lg_citations or [],
+                artifacts=lg_artifacts or [],
+                hitl_trigger=hitl_trigger,
+                confidence=confidence,
+            )
+            persisted_thread_id = str(thread_uuid)
+            persisted_message_id = agent_msg.id
+        except ChatThreadNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+
     return ChatQueryResponse(
         answer=answer,
         agent=agent_name,
         confidence=confidence,
         domain=domain,
         hitl_trigger=hitl_trigger,
+        tool_calls=lg_tool_calls,
+        citations=lg_citations,
+        artifacts=lg_artifacts,
+        thread_id=persisted_thread_id,
+        message_id=persisted_message_id,
     )
 
 
@@ -1322,3 +1437,469 @@ async def chat_history(
     session_key = _session_key(tenant_id, str(company_uuid), agent_id, _session_user_id(request))
     entries = await _load_session(session_key)
     return [ChatMessage(**e) for e in entries]
+
+
+# ---------------------------------------------------------------------------
+# Wave 2: Durable Multi-Thread Multimedia Chat & SSE Streaming Endpoints
+# ---------------------------------------------------------------------------
+
+
+def _require_multimedia_chat() -> None:
+    if not settings.multimedia_chat_enabled:
+        raise HTTPException(status_code=404, detail="Multimedia chat threads are disabled")
+
+
+@router.get("/chat/status")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.status.read",
+    rate_limit="chat-history-read",
+    idempotency="read-only",
+    audit_event="chat.status.read",
+)
+async def chat_status(
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """Report availability of multimedia chat threads, MediaVault, and SSE streaming."""
+    del tenant_id
+    return {
+        "enabled": bool(settings.multimedia_chat_enabled),
+        "streaming_enabled": bool(settings.streaming_runs_enabled),
+        "media_vault_enabled": bool(settings.media_vault_enabled),
+    }
+
+
+@router.get("/chat/threads")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.threads.sensitive.read",
+    rate_limit="chat-history-read",
+    idempotency="read-only",
+    audit_event="chat.threads.list",
+)
+async def list_chat_threads(
+    request: Request,
+    company_id: str = "",
+    agent_id: str = "",
+    search: str = "",
+    include_archived: bool = False,
+    limit: int = 50,
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """List durable encrypted chat threads owned by the authenticated caller."""
+    from api.v1.agents import _require_company_for_tenant
+    from core.chat.service import ChatService
+
+    _require_multimedia_chat()
+    _session_user_id(request)
+    caller = caller_from_request(request)
+    company_uuid = await _require_company_for_tenant(tenant_id, company_id) if company_id else None
+    agent_uuid: _uuid.UUID | None = None
+    if agent_id:
+        try:
+            agent_uuid = _uuid.UUID(agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Agent not found") from exc
+
+    threads = await ChatService().list_threads(
+        tenant_id=_uuid.UUID(tenant_id),
+        owner_user_id=caller.user_id,
+        company_id=company_uuid,
+        agent_id=agent_uuid,
+        include_archived=include_archived,
+        search=search or None,
+        limit=limit,
+    )
+    return {"items": [t.to_dict() for t in threads], "total": len(threads)}
+
+
+@router.post("/chat/threads", status_code=201)
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.threads.sensitive.write",
+    rate_limit="chat-query",
+    idempotency="not-idempotent-creates-chat-thread",
+    audit_event="chat.threads.create",
+)
+async def create_chat_thread(
+    body: ChatThreadCreateRequest,
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """Create a new owner-isolated multimedia chat thread."""
+    from api.v1.agents import _require_company_for_tenant
+    from core.chat.service import ChatService
+
+    _require_multimedia_chat()
+    _session_user_id(request)
+    caller = caller_from_request(request)
+    company_uuid = await _require_company_for_tenant(tenant_id, body.company_id)
+    tid = _uuid.UUID(tenant_id)
+    agent_uuid: _uuid.UUID | None = None
+    agent_name: str | None = None
+    domain: str | None = None
+
+    if body.agent_id:
+        try:
+            agent_uuid = _uuid.UUID(body.agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Agent not found") from exc
+        async with get_tenant_session(tid, company_uuid) as session:
+            agent = (
+                await session.execute(
+                    select(Agent).where(
+                        Agent.id == agent_uuid,
+                        Agent.tenant_id == tid,
+                        Agent.company_id == company_uuid,
+                    )
+                )
+            ).scalar_one_or_none()
+            if agent is None:
+                raise HTTPException(status_code=404, detail="Agent not found")
+            require_agent_visible(agent, caller)
+            agent_name = agent.employee_name or agent.name
+            domain = agent.domain or "general"
+
+    created = await ChatService().create_thread(
+        tenant_id=tid,
+        owner_user_id=caller.user_id,
+        company_id=company_uuid,
+        agent_id=agent_uuid,
+        agent_name=agent_name,
+        domain=domain,
+        title=body.title,
+    )
+    return created.to_dict()
+
+
+@router.get("/chat/threads/{thread_id}")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.threads.sensitive.read",
+    rate_limit="chat-history-read",
+    idempotency="read-only",
+    audit_event="chat.threads.read",
+)
+async def get_chat_thread(
+    thread_id: _uuid.UUID,
+    request: Request,
+    limit: int = 200,
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """Return decrypted metadata and ordered messages for an owned chat thread."""
+    from core.chat.service import ChatService, ChatThreadNotFoundError
+
+    _require_multimedia_chat()
+    _session_user_id(request)
+    caller = caller_from_request(request)
+    try:
+        detail = await ChatService().get_thread_detail(
+            tenant_id=_uuid.UUID(tenant_id),
+            thread_id=thread_id,
+            owner_user_id=caller.user_id,
+            message_limit=limit,
+        )
+    except ChatThreadNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+    return detail.to_dict()
+
+
+@router.patch("/chat/threads/{thread_id}")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.threads.sensitive.write",
+    rate_limit="chat-query",
+    idempotency="idempotent-thread-metadata-update",
+    audit_event="chat.threads.update",
+)
+async def update_chat_thread(
+    thread_id: _uuid.UUID,
+    body: ChatThreadUpdateRequest,
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """Rename, pin/unpin, or archive/unarchive an owned chat thread."""
+    from core.chat.service import ChatService, ChatThreadNotFoundError
+
+    _require_multimedia_chat()
+    _session_user_id(request)
+    caller = caller_from_request(request)
+    try:
+        updated = await ChatService().update_thread(
+            tenant_id=_uuid.UUID(tenant_id),
+            thread_id=thread_id,
+            owner_user_id=caller.user_id,
+            title=body.title,
+            pinned=body.pinned,
+            archived=body.archived,
+        )
+    except ChatThreadNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+    return updated.to_dict()
+
+
+@router.delete("/chat/threads/{thread_id}")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.threads.sensitive.write",
+    rate_limit="chat-query",
+    idempotency="idempotent-soft-delete-by-thread-id",
+    audit_event="chat.threads.delete",
+)
+async def delete_chat_thread(
+    thread_id: _uuid.UUID,
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+) -> dict[str, Any]:
+    """Soft-delete an owned chat thread while retaining ciphertext for audit retention."""
+    from core.chat.service import ChatService, ChatThreadNotFoundError
+
+    _require_multimedia_chat()
+    _session_user_id(request)
+    caller = caller_from_request(request)
+    try:
+        await ChatService().delete_thread(
+            tenant_id=_uuid.UUID(tenant_id),
+            thread_id=thread_id,
+            owner_user_id=caller.user_id,
+        )
+    except ChatThreadNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+    return {"id": str(thread_id), "status": "deleted"}
+
+
+@router.post("/chat/threads/{thread_id}/messages:stream")
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="chat.agent_execution.external_tool_sensitive.write",
+    rate_limit="chat-query",
+    idempotency="not_idempotent-streams-and-persists-chat-turn",
+    audit_event="chat.threads.stream",
+)
+async def stream_chat_thread_message(
+    thread_id: _uuid.UUID,
+    body: ChatThreadStreamRequest,
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+    user_domains: list[str] | None = Depends(get_user_domains),
+):
+    """Persist a user multimedia turn, stream AG-UI SSE events, and persist the agent reply."""
+    from fastapi.responses import StreamingResponse
+
+    from api.v1.agents import _require_company_for_tenant
+    from core.chat.service import (
+        ChatAttachmentNotFoundError,
+        ChatService,
+        ChatThreadNotFoundError,
+    )
+    from core.langgraph.streaming import RunStreamSink, bind_stream_sink, format_sse_frame
+    from core.llm.blocks import extract_attachment_asset_ids
+
+    _require_multimedia_chat()
+    if not settings.streaming_runs_enabled:
+        raise HTTPException(status_code=404, detail="Streaming runs are disabled")
+    _session_user_id(request)
+
+    tid = _uuid.UUID(tenant_id)
+    caller = caller_from_request(request)
+    chat_svc = ChatService()
+
+    try:
+        detail = await chat_svc.get_thread_detail(
+            tenant_id=tid,
+            thread_id=thread_id,
+            owner_user_id=caller.user_id,
+            message_limit=1,
+        )
+    except ChatThreadNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Chat thread not found") from exc
+
+    effective_company_id = body.company_id or (detail.thread.company_id or "")
+    company_uuid = await _require_company_for_tenant(tenant_id, effective_company_id)
+    effective_agent_id = body.agent_id or (detail.thread.agent_id or "")
+
+    referenced_asset_ids = extract_attachment_asset_ids(
+        {
+            "attachments": body.attachments or [],
+            "content_blocks": body.content_blocks or [],
+        }
+    )
+    if not body.query.strip() and not referenced_asset_ids and not body.content_blocks:
+        raise HTTPException(status_code=422, detail="Message must include text or at least one attachment")
+
+    resolved_attachments: list[dict[str, Any]] = []
+    if referenced_asset_ids:
+        try:
+            resolved_attachments = await chat_svc.resolve_attachments(
+                tenant_id=tid,
+                asset_ids=referenced_asset_ids,
+            )
+        except ChatAttachmentNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    parent_uuid: _uuid.UUID | None = None
+    if body.parent_message_id:
+        try:
+            parent_uuid = _uuid.UUID(body.parent_message_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid parent_message_id") from exc
+
+    user_msg = await chat_svc.append_message(
+        tenant_id=tid,
+        thread_id=thread_id,
+        owner_user_id=caller.user_id,
+        role="user",
+        text=body.query,
+        content_blocks=body.content_blocks,
+        company_id=company_uuid,
+        attachments=resolved_attachments,
+        parent_message_id=parent_uuid,
+        auto_retitle_if_default=True,
+    )
+
+    stream_run_id = f"crun_{_uuid.uuid4().hex[:16]}"
+    sink = RunStreamSink(
+        tenant_id=tenant_id,
+        stream_run_id=stream_run_id,
+        agent_id=effective_agent_id or "chat-router",
+    )
+    sse_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    }
+
+    async def _drive_turn() -> None:
+        try:
+            request.state._chat_stream_persisted = True
+            with bind_stream_sink(sink):
+                await sink.emit(
+                    "run.started",
+                    {
+                        "stream_run_id": stream_run_id,
+                        "thread_id": str(thread_id),
+                        "user_message_id": user_msg.id,
+                        "agent_id": effective_agent_id or None,
+                    },
+                )
+                query_res = await chat_query(
+                    body=ChatQueryRequest(
+                        query=body.query or "Analyze the attached files.",
+                        company_id=str(company_uuid),
+                        agent_id=effective_agent_id,
+                        thread_id=str(thread_id),
+                        attachments=body.attachments,
+                        content_blocks=body.content_blocks,
+                    ),
+                    request=request,
+                    tenant_id=tenant_id,
+                    user_domains=user_domains,
+                )
+                await sink.flush_deltas()
+
+                # If the agent took a non-streaming path (deterministic calculator, conversational
+                # service, or cached/no-answer fallback), emit a final text.delta so SSE consumers
+                # always receive the rendered text smoothly.
+                if sink.seq <= 1 and query_res.answer:
+                    await sink.emit("text.delta", {"delta": query_res.answer})
+
+                for cit in query_res.citations or []:
+                    await sink.emit("citation.added", cit)
+                for art in query_res.artifacts or []:
+                    await sink.emit("artifact.created", art)
+                if query_res.hitl_trigger:
+                    await sink.emit(
+                        "hitl.interrupt",
+                        {
+                            "hitl_trigger": query_res.hitl_trigger,
+                            "hitl_item_id": query_res.hitl_item_id,
+                            "confidence": query_res.confidence,
+                        },
+                    )
+
+                parsed_aid: _uuid.UUID | None = None
+                if effective_agent_id:
+                    try:
+                        parsed_aid = _uuid.UUID(effective_agent_id)
+                    except ValueError:
+                        parsed_aid = None
+
+                agent_msg = await chat_svc.append_message(
+                    tenant_id=tid,
+                    thread_id=thread_id,
+                    owner_user_id=caller.user_id,
+                    role="agent",
+                    text=query_res.answer,
+                    company_id=company_uuid,
+                    agent_id=parsed_aid,
+                    agent_name=query_res.agent,
+                    domain=query_res.domain,
+                    tool_calls=query_res.tool_calls or [],
+                    citations=query_res.citations or [],
+                    artifacts=query_res.artifacts or [],
+                    hitl_trigger=query_res.hitl_trigger,
+                    confidence=query_res.confidence,
+                    run_id=stream_run_id,
+                    parent_message_id=_uuid.UUID(user_msg.id),
+                )
+                await sink.emit(
+                    "run.completed",
+                    {
+                        "thread_id": str(thread_id),
+                        "user_message": user_msg.to_dict(),
+                        "agent_message": agent_msg.to_dict(),
+                        "answer": query_res.answer,
+                        "agent": query_res.agent,
+                        "domain": query_res.domain,
+                        "confidence": query_res.confidence,
+                        "hitl_trigger": query_res.hitl_trigger,
+                        "tool_calls": query_res.tool_calls or [],
+                        "citations": query_res.citations or [],
+                        "artifacts": query_res.artifacts or [],
+                    },
+                )
+        except asyncio.CancelledError:
+            raise
+        except HTTPException as exc:
+            await sink.emit(
+                "run.error",
+                {
+                    "status_code": exc.status_code,
+                    "detail": exc.detail,
+                },
+            )
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+            await sink.emit(
+                "run.error",
+                {
+                    "status_code": 500,
+                    "detail": f"Chat streaming execution failed ({type(exc).__name__})",
+                },
+            )
+        finally:
+            await sink.close()
+
+    async def _sse_generator():
+        driver = asyncio.create_task(_drive_turn())
+        try:
+            async for ev in sink.iter_events():
+                if await request.is_disconnected():
+                    driver.cancel()
+                    break
+                yield format_sse_frame(ev)
+            await driver
+        except asyncio.CancelledError:
+            driver.cancel()
+            raise
+        finally:
+            if not driver.done():
+                driver.cancel()
+
+    return StreamingResponse(_sse_generator(), media_type="text/event-stream", headers=sse_headers)

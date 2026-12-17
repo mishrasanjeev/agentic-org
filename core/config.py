@@ -1184,6 +1184,7 @@ class Settings(BaseSettings):
     streaming_runs_enabled: bool = True
     streaming_redis_replay_enabled: bool = False
     streaming_replay_ttl_seconds: int = Field(default=60, ge=5, le=600)
+    multimedia_chat_enabled: bool = True
 
     # SEC-012: every environment except local / dev / test is treated
     # as strict. Staging is internet-accessible, used for demos, pilots,

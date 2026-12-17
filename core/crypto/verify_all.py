@@ -276,6 +276,8 @@ _SCANNERS: list[tuple[str, str]] = [
         "media_assets.extracted_text_ciphertext",
         "core.models.media_asset:MediaAsset:extracted_text_ciphertext",
     ),
+    ("chat_threads.title_ciphertext", "core.models.chat_thread:ChatThread:title_ciphertext"),
+    ("chat_messages.content_ciphertext", "core.models.chat_thread:ChatThreadMessage:content_ciphertext"),
 ]
 
 

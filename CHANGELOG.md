@@ -2,6 +2,14 @@
 
 ## Unreleased - Release integration fixes
 
+- Add durable, owner-isolated multi-thread multimedia chat (`chat_threads` and `chat_messages`
+  under forced row-level security with tenant-KEK encrypted `title_ciphertext` and
+  `content_ciphertext` at `/api/v1/chat/threads*` and `/api/v1/chat/threads/{id}/messages:stream`),
+  verified `MediaVault` attachment binding and `tool_calls` / `citations` / `artifacts` surfacing
+  on `/api/v1/chat/query`, and the `/dashboard/chat` Multimedia Agent Workspace and upgraded
+  `ChatPanel` drawer with drag-drop/paste/camera uploads, zero-XSS Markdown/GFM tables/code
+  rendering, interactive Recharts visualizations, source citation previewing, and inline HITL
+  review cards.
 - Add tenant-isolated `MediaVault` (`media_assets` under forced row-level security, per-asset
   AES-256-GCM DEKs wrapped under the tenant KEK, magic-byte MIME verification, EXIF stripping,
   and 16 kHz mono WAV normalization at `/api/v1/media/*`), capability-aware multimodal

@@ -1614,6 +1614,80 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             text("CREATE INDEX IF NOT EXISTS ix_media_assets_tenant_sha256 ON media_assets(tenant_id, sha256);")
         )
 
+        # v6z126: Multimedia chat threads and messages
+        await conn.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS chat_threads (
+                id UUID PRIMARY KEY,
+                tenant_id UUID NOT NULL,
+                company_id UUID NULL,
+                owner_user_id UUID NULL,
+                agent_id UUID NULL,
+                agent_name VARCHAR(255) NULL,
+                domain VARCHAR(64) NULL,
+                title_ciphertext TEXT NOT NULL,
+                pinned BOOLEAN NOT NULL DEFAULT FALSE,
+                archived_at TIMESTAMPTZ NULL,
+                deleted_at TIMESTAMPTZ NULL,
+                last_message_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            """)
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chat_threads_tenant_owner_last "
+                "ON chat_threads(tenant_id, owner_user_id, last_message_at DESC);"
+            )
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_chat_threads_tenant_company ON chat_threads(tenant_id, company_id);")
+        )
+        await conn.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id UUID PRIMARY KEY,
+                tenant_id UUID NOT NULL,
+                company_id UUID NULL,
+                thread_id UUID NOT NULL REFERENCES chat_threads(id) ON DELETE RESTRICT,
+                parent_message_id UUID NULL,
+                role VARCHAR(24) NOT NULL DEFAULT 'user',
+                agent_id UUID NULL,
+                agent_name VARCHAR(255) NULL,
+                domain VARCHAR(64) NULL,
+                content_ciphertext TEXT NOT NULL,
+                attachments_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                tool_calls_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                citations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                artifacts_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                hitl_trigger VARCHAR(255) NULL,
+                hitl_item_id UUID NULL,
+                run_id VARCHAR(128) NULL,
+                voice_session_id VARCHAR(128) NULL,
+                confidence DOUBLE PRECISION NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT ck_chat_messages_role CHECK (
+                    role IN ('user', 'agent', 'supervisor', 'system')
+                )
+            );
+            """)
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chat_messages_thread_created "
+                "ON chat_messages(thread_id, created_at ASC);"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chat_messages_tenant_created "
+                "ON chat_messages(tenant_id, created_at DESC);"
+            )
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_chat_messages_tenant_company ON chat_messages(tenant_id, company_id);")
+        )
+
         # 9c. RLS for ALL v4.7+ tenant-scoped tables
         # (Missing from the original v4.7.0 ship — found in gap analysis #6)
         _v47_rls_tables = [
@@ -1624,6 +1698,8 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
             "workflow_variants",
             "report_schedules",
             "media_assets",
+            "chat_threads",
+            "chat_messages",
         ]
         for _rls_tbl in _v47_rls_tables:
             await conn.execute(text(f"ALTER TABLE {_rls_tbl} ENABLE ROW LEVEL SECURITY;"))  # noqa: S608

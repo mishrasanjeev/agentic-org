@@ -1,9 +1,26 @@
+// SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
 import { useState, useRef, useEffect, useCallback } from "react";
 import api, { extractApiError } from "../lib/api";
 import { extractReadableAgentOutput } from "@/lib/agent-output";
 import { AgenticOrgWS, type FeedMessage } from "@/lib/websocket";
 import { useAuth } from "../contexts/AuthContext";
 import { useSelectedCompanyId } from "@/lib/companyScope";
+import {
+  uploadMediaAsset,
+  type ChatArtifactItem,
+  type ChatAttachmentItem,
+  type ChatCitationItem,
+  type ChatToolCallItem,
+} from "@/lib/chatStream";
+import {
+  ArtifactCardList,
+  AttachmentChipList,
+  CitationPills,
+  CitationPreviewDrawer,
+  HitlInlineCard,
+  SafeMarkdown,
+  ToolCallsAccordion,
+} from "@/components/chat/ChatRichContent";
 
 export interface Message {
   id: string;
@@ -13,6 +30,11 @@ export interface Message {
   confidence?: number;
   domain?: string;
   hitlTrigger?: string;
+  hitlItemId?: string | null;
+  attachments?: ChatAttachmentItem[];
+  toolCalls?: ChatToolCallItem[];
+  citations?: ChatCitationItem[];
+  artifacts?: ChatArtifactItem[];
   timestamp: Date;
 }
 
@@ -22,6 +44,10 @@ interface ChatQueryResponse {
   confidence: number;
   domain: string;
   hitl_trigger?: string | null;
+  hitl_item_id?: string | null;
+  tool_calls?: ChatToolCallItem[] | null;
+  citations?: ChatCitationItem[] | null;
+  artifacts?: ChatArtifactItem[] | null;
   conversation?: { session_key?: string | null; kind?: string } | null;
 }
 
@@ -72,12 +98,16 @@ export default function ChatPanel({
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachmentItem[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [sessionKey, setSessionKey] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<ChatCitationItem | null>(null);
   const auth = useAuth();
   const tenantId = auth.user?.tenant_id ?? "";
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const companyId = useSelectedCompanyId();
 
@@ -109,7 +139,12 @@ export default function ChatPanel({
     const ws = new AgenticOrgWS();
     const unsubscribe = ws.subscribe((event: FeedMessage) => {
       if (event.session_key !== sessionKey) return;
-      if (event.type !== "conversation.message" && event.type !== "conversation.takeover" && event.type !== "conversation.release") return;
+      if (
+        event.type !== "conversation.message" &&
+        event.type !== "conversation.takeover" &&
+        event.type !== "conversation.release"
+      )
+        return;
       if (event.role === "user") return;
       void replaySupervisor();
     });
@@ -123,35 +158,36 @@ export default function ChatPanel({
   // Load chat history on open
   useEffect(() => {
     if (!open) return;
-    // Root-cause fix for Codex 2026-04-22 history isolation gap: the
-    // write side (POST /chat/query) persists under
-    // ``tenant:company:agent``, so reads must use the same triple or
-    // the sidebar shows empty / wrong history. Previously this effect
-    // only sent ``agent_id``, so the ``company_id`` part of the key
-    // silently defaulted to empty string on the backend.
     const qs = new URLSearchParams();
     if (agentId) qs.set("agent_id", agentId);
     if (companyId) qs.set("company_id", companyId);
     const params = qs.toString() ? `?${qs.toString()}` : "";
-    api.get(`/chat/history${params}`).then(({ data }) => {
-      const items: any[] = Array.isArray(data) ? data : data?.messages || [];
-      const loaded: Message[] = items.map((m: any) => ({
-        id: m.id || crypto.randomUUID(),
-        role: m.role === "user" ? "user" : "agent",
-        text: m.text || m.content || "",
-        agent: m.agent,
-        confidence: m.confidence,
-        domain: m.domain,
-        hitlTrigger: m.hitl_trigger || undefined,
-        timestamp: new Date(m.timestamp || m.created_at || Date.now()),
-      }));
-      if (loaded.length > 0) setMessages(loaded);
-    }).catch(() => {
-      // history endpoint unavailable — start fresh
-    }).finally(() => {
-      // Supervisor replies sent while the chat was closed are not in the chat history: replay them.
-      void replaySupervisor();
-    });
+    api
+      .get(`/chat/history${params}`)
+      .then(({ data }) => {
+        const items: any[] = Array.isArray(data) ? data : data?.messages || [];
+        const loaded: Message[] = items.map((m: any) => ({
+          id: m.id || crypto.randomUUID(),
+          role: m.role === "user" ? "user" : "agent",
+          text: m.text || m.content || "",
+          agent: m.agent,
+          confidence: m.confidence,
+          domain: m.domain,
+          hitlTrigger: m.hitl_trigger || undefined,
+          attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
+          toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+          citations: Array.isArray(m.citations) ? m.citations : undefined,
+          artifacts: Array.isArray(m.artifacts) ? m.artifacts : undefined,
+          timestamp: new Date(m.timestamp || m.created_at || Date.now()),
+        }));
+        if (loaded.length > 0) setMessages(loaded);
+      })
+      .catch(() => {
+        // history endpoint unavailable — start fresh
+      })
+      .finally(() => {
+        void replaySupervisor();
+      });
   }, [open, agentId, companyId, replaySupervisor]);
 
   // Focus input when panel opens
@@ -161,27 +197,62 @@ export default function ChatPanel({
     }
   }, [open]);
 
+  const handleUploadFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setUploading(true);
+    try {
+      const uploaded: ChatAttachmentItem[] = [];
+      for (const file of list) {
+        const item = await uploadMediaAsset(file, {
+          source: "chat_upload",
+          companyId: companyId || undefined,
+        });
+        uploaded.push(item);
+      }
+      setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (err) {
+      const errMsg: Message = {
+        id: crypto.randomUUID(),
+        role: "agent",
+        text: extractApiError(err, "Attachment upload failed."),
+        agent: "System",
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, errMsg]);
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const sendMessage = async () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if ((!text && attachments.length === 0) || sending || uploading) return;
 
+    const turnAttachments = [...attachments];
     const userMsg: Message = {
       id: crypto.randomUUID(),
       role: "user",
       text,
+      attachments: turnAttachments.length > 0 ? turnAttachments : undefined,
       timestamp: new Date(),
     };
 
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
+    setAttachments([]);
     setSending(true);
 
     try {
-      const res = await api.post<ChatQueryResponse>("/chat/query", {
-        query: text,
+      const payload: Record<string, unknown> = {
+        query: text || "Analyze the attached files.",
         company_id: companyId,
         agent_id: agentId,
-      });
+      };
+      if (turnAttachments.length > 0) {
+        payload.attachments = turnAttachments.map((a) => a.asset_id);
+      }
+      const res = await api.post<ChatQueryResponse>("/chat/query", payload);
       const agentMsg: Message = {
         id: crypto.randomUUID(),
         role: "agent",
@@ -190,6 +261,10 @@ export default function ChatPanel({
         confidence: res.data.confidence,
         domain: res.data.domain,
         hitlTrigger: res.data.hitl_trigger || undefined,
+        hitlItemId: res.data.hitl_item_id || null,
+        toolCalls: res.data.tool_calls || undefined,
+        citations: res.data.citations || undefined,
+        artifacts: res.data.artifacts || undefined,
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, agentMsg]);
@@ -211,65 +286,78 @@ export default function ChatPanel({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      void sendMessage();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].kind === "file") {
+        const f = items[i].getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleUploadFiles(files);
     }
   };
 
   return (
     <>
-      {/* Backdrop */}
-      {open && (
-        <div
-          className="fixed inset-0 bg-black/30 z-40"
-          onClick={onClose}
-        />
-      )}
+      {open && <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />}
 
-      {/* Panel */}
       <div
         role="dialog"
         aria-label={agentName ? `Chat with ${agentName}` : agentId ? "Agent Chat" : "Ask Anything"}
         aria-modal={open ? "true" : undefined}
         aria-hidden={!open}
         inert={open ? undefined : true}
-        className={`fixed top-0 right-0 h-full w-full sm:w-[420px] bg-slate-900 border-l border-slate-700 z-50 flex flex-col transform transition-transform duration-300 ease-in-out ${
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (e.dataTransfer?.files?.length) {
+            void handleUploadFiles(e.dataTransfer.files);
+          }
+        }}
+        className={`fixed top-0 right-0 h-full w-full sm:w-[440px] bg-slate-950 border-l border-slate-800 z-50 flex flex-col transform transition-transform duration-300 ease-out ${
           open ? "translate-x-0" : "pointer-events-none translate-x-full"
         }`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700">
-          <h2 className="text-sm font-semibold text-slate-200">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 bg-slate-900/80">
+          <h2 className="truncate text-sm font-semibold text-slate-100">
             {agentName ? `Chat with ${agentName}` : agentId ? "Agent Chat" : "Ask Anything"}
           </h2>
-          <button
-            onClick={onClose}
-            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-            aria-label="Close chat"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          <div className="flex items-center gap-1.5">
+            <a
+              href="/dashboard/chat"
+              onClick={onClose}
+              className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-teal-300 hover:bg-slate-800 transition-colors"
             >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+              Workspace
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors"
+              aria-label="Close chat"
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         {/* Messages */}
         <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-3">
           {messages.length === 0 && (
-            <div className="text-center text-slate-500 text-sm mt-8">
-              <p className="mb-1">Ask any question about your business.</p>
+            <div className="text-center text-slate-400 text-sm mt-8 space-y-1">
+              <p className="font-medium text-slate-300">Ask any question or attach files.</p>
               <p className="text-xs">
-                The right agent will be routed automatically.
+                Drop PDFs, spreadsheets, or images — the matching domain agent will be routed automatically.
               </p>
             </div>
           )}
@@ -277,24 +365,23 @@ export default function ChatPanel({
           {messages.map((msg) =>
             msg.role === "user" ? (
               <div key={msg.id} className="flex justify-end">
-                {/* Aishwarya 2026-04-27 TC_005: long unbroken tokens
-                    (URLs, IDs, JSON snippets) overflowed the chat
-                    bubble. `break-words` + `whitespace-pre-wrap`
-                    forces them to wrap inside the bubble. */}
-                <div className="max-w-[80%] rounded-lg bg-blue-600 px-3 py-2 text-sm text-white whitespace-pre-wrap break-words">
+                <div className="max-w-[84%] space-y-2 rounded-xl bg-sky-700 px-3.5 py-2 text-sm text-white whitespace-pre-wrap break-words">
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <AttachmentChipList attachments={msg.attachments} compact />
+                  )}
                   {msg.text}
                 </div>
               </div>
             ) : (
               <div key={msg.id} className="flex justify-start">
-                <div className="max-w-[80%] rounded-lg bg-slate-800 border border-slate-700 px-3 py-2">
+                <div className="w-full max-w-[88%] rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5">
                   {msg.agent && (
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="inline-flex items-center rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-medium text-primary">
+                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                      <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-300">
                         {msg.agent}
                       </span>
                       {msg.confidence != null && (
-                        <span className="text-[10px] text-slate-500">
+                        <span className="font-mono text-[10px] text-slate-400">
                           {Math.round(msg.confidence * 100)}%
                         </span>
                       )}
@@ -305,9 +392,21 @@ export default function ChatPanel({
                       )}
                     </div>
                   )}
-                  <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap break-words">
-                    {msg.text}
-                  </p>
+
+                  <SafeMarkdown text={msg.text} />
+
+                  {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    <ToolCallsAccordion toolCalls={msg.toolCalls} />
+                  )}
+                  {msg.artifacts && msg.artifacts.length > 0 && (
+                    <ArtifactCardList artifacts={msg.artifacts} />
+                  )}
+                  {msg.citations && msg.citations.length > 0 && (
+                    <CitationPills citations={msg.citations} onSelect={setActiveCitation} />
+                  )}
+                  {msg.hitlTrigger && (
+                    <HitlInlineCard trigger={msg.hitlTrigger} hitlItemId={msg.hitlItemId} />
+                  )}
                 </div>
               </div>
             ),
@@ -315,40 +414,69 @@ export default function ChatPanel({
 
           {sending && (
             <div className="flex justify-start">
-              <div className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-2">
-                <div className="flex items-center gap-1">
-                  <div className="h-2 w-2 rounded-full bg-slate-500 animate-bounce" />
-                  <div className="h-2 w-2 rounded-full bg-slate-500 animate-bounce [animation-delay:0.15s]" />
-                  <div className="h-2 w-2 rounded-full bg-slate-500 animate-bounce [animation-delay:0.3s]" />
+              <div className="rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <div className="h-2 w-2 rounded-full bg-teal-400 animate-pulse" />
+                  <span>Agent is reasoning…</span>
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Input */}
-        <div className="shrink-0 border-t border-slate-700 bg-slate-900 p-3">
-          <div className="flex min-w-0 items-center gap-2">
+        {/* Composer */}
+        <div className="shrink-0 border-t border-slate-800 bg-slate-900/90 p-3 space-y-2">
+          {attachments.length > 0 && (
+            <AttachmentChipList
+              attachments={attachments}
+              onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.asset_id !== id))}
+              compact
+            />
+          )}
+          <div className="flex min-w-0 items-end gap-2">
             <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              onChange={(e) => {
+                if (e.target.files) void handleUploadFiles(e.target.files);
+                e.target.value = "";
+              }}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={sending || uploading}
+              aria-label="Attach files"
+              className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-sm font-semibold text-slate-200 hover:border-teal-500/60 hover:bg-slate-800 disabled:opacity-50"
+            >
+              +
+            </button>
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Type a message..."
+              onPaste={handlePaste}
+              placeholder={uploading ? "Uploading attachment…" : "Type a message or paste a file…"}
               disabled={sending}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-800/50 px-3 text-sm text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+              className="min-h-[40px] max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 disabled:opacity-50"
             />
             <button
-              onClick={sendMessage}
-              disabled={sending || !input.trim()}
-              className="h-9 min-w-[56px] shrink-0 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              onClick={() => void sendMessage()}
+              disabled={sending || uploading || (!input.trim() && attachments.length === 0)}
+              className="h-10 min-w-[60px] shrink-0 rounded-lg bg-teal-600 px-3 text-sm font-medium text-white transition-colors hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Send
             </button>
           </div>
         </div>
       </div>
+
+      <CitationPreviewDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />
     </>
   );
 }
