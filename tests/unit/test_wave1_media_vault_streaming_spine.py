@@ -774,3 +774,361 @@ class TestWave1HTTPRoutes:
                 "event: run.completed",
             ]
 
+
+class TestWave1ModuleCoverageExpansion:
+    def test_sniff_media_exhaustive_formats_and_zip_guards(self) -> None:
+        from core.media.sniff import sanitize_filename
+
+        # Filename sanitization edge cases
+        assert sanitize_filename("") == "upload.bin"
+        long_name = "a" * 210 + ".pdf"
+        assert len(sanitize_filename(long_name)) <= 200
+
+        # JPEG, GIF, WebP
+        jpg_buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(10, 20, 30)).save(jpg_buf, format="JPEG")
+        assert sniff_media(jpg_buf.getvalue(), filename="photo.jpg").mime_type == "image/jpeg"
+
+        gif_buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(10, 20, 30)).save(gif_buf, format="GIF")
+        assert sniff_media(gif_buf.getvalue(), filename="anim.gif").mime_type == "image/gif"
+
+        webp_buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(10, 20, 30)).save(webp_buf, format="WEBP")
+        assert sniff_media(webp_buf.getvalue(), filename="hero.webp").mime_type == "image/webp"
+
+        # OLE2 .xls and .doc
+        ole2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32
+        assert sniff_media(ole2, filename="ledger.xls").mime_type == "application/vnd.ms-excel"
+        assert sniff_media(ole2, filename="memo.doc").mime_type == "application/msword"
+
+        # OOXML .xlsx, .pptx, bad zip, disguised zip
+        xlsx_buf = io.BytesIO()
+        with zipfile.ZipFile(xlsx_buf, "w") as zf:
+            zf.writestr("[Content_Types].xml", "<Types/>")
+            zf.writestr("xl/workbook.xml", "<workbook/>")
+        assert (
+            sniff_media(xlsx_buf.getvalue(), filename="sheet.xlsx").mime_type
+            == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+        pptx_buf = io.BytesIO()
+        with zipfile.ZipFile(pptx_buf, "w") as zf:
+            zf.writestr("[Content_Types].xml", "<Types/>")
+            zf.writestr("ppt/presentation.xml", "<p/>")
+        assert (
+            sniff_media(pptx_buf.getvalue(), filename="deck.pptx").mime_type
+            == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
+
+        raw_zip_buf = io.BytesIO()
+        with zipfile.ZipFile(raw_zip_buf, "w") as zf:
+            zf.writestr("readme.txt", "hi")
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(raw_zip_buf.getvalue(), filename="fake.docx")
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(raw_zip_buf.getvalue(), filename="bundle.zip")
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(b"PK\x03\x04corrupted", filename="broken.docx")
+
+        # Audio & Video containers: Ogg, FLAC, MP3, WebM audio/video, M4A, QuickTime, MP4
+        assert sniff_media(b"OggS\x00\x02" + b"\x00" * 20, filename="note.ogg").mime_type == "audio/ogg"
+        assert sniff_media(b"fLaC\x00\x00" + b"\x00" * 20, filename="clip.flac").mime_type == "audio/flac"
+        assert sniff_media(b"ID3\x04\x00" + b"\x00" * 20, filename="song.mp3").mime_type == "audio/mpeg"
+        assert sniff_media(b"\xff\xfb\x90\x64" + b"\x00" * 20, filename="raw.mp3").mime_type == "audio/mpeg"
+        assert (
+            sniff_media(b"\x1a\x45\xdf\xa3" + b"opus_track", filename="rec.webm").mime_type
+            == "audio/webm"
+        )
+        assert (
+            sniff_media(b"\x1a\x45\xdf\xa3" + b"V_VP9_track", filename="clip.webm").mime_type
+            == "video/webm"
+        )
+        assert (
+            sniff_media(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00", filename="voice.m4a").mime_type
+            == "audio/mp4"
+        )
+        assert (
+            sniff_media(b"\x00\x00\x00\x18ftypqt  \x00\x00\x00\x00", filename="clip.mov").mime_type
+            == "video/quicktime"
+        )
+        assert (
+            sniff_media(b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00", filename="clip.mp4").mime_type
+            == "video/mp4"
+        )
+
+        # Structured text, JSON, CSV, Markdown, binary NUL rejection, non-UTF-8 rejection
+        assert sniff_media(b'{"ok": true}', filename="cfg.json").mime_type == "application/json"
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(b"{bad json", filename="cfg.json")
+        assert sniff_media(b"a,b\n1,2\n", declared_mime="text/csv", filename="data.dat").mime_type == "text/csv"
+        assert (
+            sniff_media(b"# Heading\nText", declared_mime="text/markdown", filename="doc.dat").mime_type
+            == "text/markdown"
+        )
+        assert sniff_media(b"plain note", declared_mime="text/plain", filename="note").mime_type == "text/plain"
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(b"\x01\x02\x00\x04binary", filename="unknown.bin")
+        with pytest.raises(UnsupportedMediaError):
+            sniff_media(b"\x80\x81\x82\x83", filename="latin.bin")
+
+    @pytest.mark.asyncio
+    async def test_transcode_formats_pcm_widths_ffmpeg_audio_and_video_preview(self) -> None:
+        from pathlib import Path
+
+        from core.media.transcode import _normalize_wav_stdlib, extract_video_preview
+
+        # RGBA JPEG conversion, WEBP, GIF EXIF stripping
+        rgba = Image.new("RGBA", (12, 10), color=(40, 80, 120, 200))
+        png_rgba = io.BytesIO()
+        rgba.save(png_rgba, format="PNG")
+        jpg_out, jmeta = strip_image_exif(png_rgba.getvalue(), "image/jpeg")
+        assert jmeta["width"] == 12 and len(jpg_out) > 20
+
+        webp_in = io.BytesIO()
+        Image.new("RGB", (10, 10), color=(5, 5, 5)).save(webp_in, format="WEBP")
+        webp_out, _ = strip_image_exif(webp_in.getvalue(), "image/webp")
+        assert len(webp_out) > 10
+
+        gif_in = io.BytesIO()
+        Image.new("RGB", (10, 10), color=(5, 5, 5)).save(gif_in, format="GIF")
+        gif_out, _ = strip_image_exif(gif_in.getvalue(), "image/gif")
+        assert len(gif_out) > 10
+
+        # 8-bit and 32-bit PCM WAV normalization
+        for width, frame_bytes in ((1, b"\x90" * 400), (4, struct.pack("<i", 2_000_000) * 400)):
+            wbuf = io.BytesIO()
+            with wave.open(wbuf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(width)
+                wf.setframerate(8000)
+                wf.writeframes(frame_bytes)
+            norm_wav, meta = _normalize_wav_stdlib(wbuf.getvalue())
+            assert meta["sample_rate"] == 16000
+            assert len(norm_wav) > 44
+
+        # Missing ffmpeg branch
+        with patch("core.media.transcode.shutil.which", return_value=None):
+            with pytest.raises(ValueError, match="without ffmpeg"):
+                await normalize_audio_to_wav16k(b"OggSfake", "audio/ogg")
+            frames, track, vmeta = await extract_video_preview(b"fake-video")
+            assert frames == [] and track is None and vmeta["keyframes_extracted"] == 0
+
+        # Mocked ffmpeg subprocess branch for audio transcode + video preview extraction
+        valid_16k_wav = _make_wav_bytes(sample_rate=16000, channels=1, duration_ms=100)
+        valid_jpg = io.BytesIO()
+        Image.new("RGB", (16, 16), color=(90, 90, 90)).save(valid_jpg, format="JPEG")
+        jpg_bytes = valid_jpg.getvalue()
+
+        async def _fake_exec(*args: Any, **_kwargs: Any) -> Any:
+            out_arg = str(args[-1])
+            if out_arg.endswith(".wav"):
+                Path(out_arg).write_bytes(valid_16k_wav)
+            elif "frame_" in out_arg:
+                parent = Path(out_arg).parent
+                (parent / "frame_01.jpg").write_bytes(jpg_bytes)
+            proc = MagicMock()
+            proc.returncode = 0
+            proc.communicate = AsyncMock(return_value=(b"", b""))
+            return proc
+
+        with (
+            patch("core.media.transcode.shutil.which", return_value="/usr/bin/ffmpeg"),
+            patch("core.media.transcode.asyncio.create_subprocess_exec", side_effect=_fake_exec),
+        ):
+            out_wav, ameta = await normalize_audio_to_wav16k(b"OggSfake", "audio/ogg")
+            assert ameta["sample_rate"] == 16000 and len(out_wav) > 44
+
+            vframes, vtrack, vmeta2 = await extract_video_preview(b"fake-mp4", max_frames=2)
+            assert len(vframes) == 1
+            assert vtrack is not None
+            assert vmeta2["has_audio_track"] is True
+
+    @pytest.mark.asyncio
+    async def test_gcs_backend_and_malware_scan_branches(self, monkeypatch) -> None:
+        from core.config import settings
+        from core.media.vault import GCSMediaBackend, MediaVaultError, _run_malware_scan
+
+        # GCSMediaBackend put/get/delete via mocked google.cloud.storage
+        fake_blobs: dict[str, bytes] = {}
+
+        class _FakeBlob:
+            def __init__(self, key: str) -> None:
+                self.key = key
+
+            def upload_from_string(self, data: bytes, content_type: str = "") -> None:
+                fake_blobs[self.key] = data
+
+            def exists(self) -> bool:
+                return self.key in fake_blobs
+
+            def download_as_bytes(self) -> bytes:
+                return fake_blobs[self.key]
+
+            def delete(self) -> None:
+                fake_blobs.pop(self.key, None)
+
+        class _FakeBucket:
+            def blob(self, key: str) -> _FakeBlob:
+                return _FakeBlob(key)
+
+        fake_storage_mod = MagicMock()
+        fake_storage_mod.Client.return_value.bucket.return_value = _FakeBucket()
+        fake_cloud_mod = MagicMock(storage=fake_storage_mod)
+        fake_google_mod = MagicMock(cloud=fake_cloud_mod)
+
+        with pytest.raises(MediaVaultError):
+            GCSMediaBackend(bucket_name="   ")
+
+        gcs = GCSMediaBackend(bucket_name="test-vault-bucket")
+        with patch.dict(
+            "sys.modules",
+            {"google": fake_google_mod, "google.cloud": fake_cloud_mod, "google.cloud.storage": fake_storage_mod},
+        ):
+            uri = await gcs.put_ciphertext("t1/a1.enc", b"cipher-123")
+            assert uri == "gs://test-vault-bucket/t1/a1.enc"
+            assert await gcs.get_ciphertext(uri) == b"cipher-123"
+            await gcs.delete_ciphertext(uri)
+            with pytest.raises(MediaAssetNotFoundError):
+                await gcs.get_ciphertext(uri)
+
+        # Malware scan hook clean vs quarantined
+        monkeypatch.setattr(settings, "media_malware_scan_enabled", True)
+        monkeypatch.setattr(settings, "media_malware_scan_url", "https://scanner.example/scan")
+
+        class _CleanScanClient:
+            def __init__(self, **_kw: Any) -> None:
+                pass
+
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *_a: Any) -> None:
+                return None
+
+            async def post(self, *_a: Any, **_kw: Any) -> Any:
+                r = MagicMock()
+                r.raise_for_status = MagicMock()
+                r.json.return_value = {"status": "clean", "clean": True}
+                return r
+
+        class _InfectedScanClient(_CleanScanClient):
+            async def post(self, *_a: Any, **_kw: Any) -> Any:
+                r = MagicMock()
+                r.raise_for_status = MagicMock()
+                r.json.return_value = {"status": "infected", "clean": False}
+                return r
+
+        with patch("core.media.vault.httpx.AsyncClient", _CleanScanClient):
+            assert await _run_malware_scan(b"ok", mime_type="text/plain", filename="a.txt") == "clean"
+
+        with (
+            patch("core.media.vault.httpx.AsyncClient", _InfectedScanClient),
+            pytest.raises(MediaQuarantinedError),
+        ):
+            await _run_malware_scan(b"bad", mime_type="text/plain", filename="bad.txt")
+
+    @pytest.mark.asyncio
+    async def test_blocks_audio_video_pdf_and_streaming_redis_replay(self, monkeypatch) -> None:
+        from core.config import settings
+        from core.langgraph.streaming import _persist_replay_event, load_replay_events
+        from core.llm.blocks import parse_content_block, resolve_model_capabilities
+
+        # ContentBlock discriminator validation
+        b_aud = parse_content_block({"type": "audio", "asset_id": "a1", "transcript": "hi"})
+        b_vid = parse_content_block({"type": "video", "asset_id": "v1"})
+        b_doc = parse_content_block({"type": "document", "asset_id": "d1", "filename": "f.pdf"})
+        b_art = parse_content_block({"type": "artifact", "artifact_type": "chart", "title": "Sales"})
+        assert b_aud.type == "audio" and b_vid.type == "video" and b_doc.type == "document" and b_art.type == "artifact"
+        assert resolve_model_capabilities("gpt-4o") is not None
+
+        uid1 = uuid.uuid4()
+        extracted_ids = extract_attachment_asset_ids(
+            {
+                "attachments": [uid1, {"asset_id": str(uid1)}, "not-a-uuid"],
+                "inputs": {"content_blocks": [{"id": str(uid1)}]},
+            }
+        )
+        assert extracted_ids == [uid1]
+        assert await build_multimodal_human_content(base_text="hello", asset_ids=[], tenant_id=str(uid1)) == "hello"
+
+        # Audio, Video, and PDF assets through build_multimodal_human_content
+        vault, _backend, _rows = _make_fake_db_vault()
+        tid = uuid.uuid4()
+        jpg_buf = io.BytesIO()
+        Image.new("RGB", (12, 12), color=(100, 120, 140)).save(jpg_buf, format="JPEG")
+
+        with (
+            patch("core.media.vault.get_tenant_session", vault._test_session_patch),  # type: ignore[attr-defined]
+            patch("core.media.vault.resolve_tenant_kek", AsyncMock(return_value="")),
+            patch(
+                "core.llm.blocks.extract_video_preview",
+                AsyncMock(return_value=([jpg_buf.getvalue()], None, {"keyframes_extracted": 1})),
+            ),
+        ):
+            aud_asset = await vault.store_bytes(
+                tenant_id=tid,
+                data=_make_wav_bytes(sample_rate=16000, channels=1, duration_ms=100),
+                filename="note.wav",
+                extracted_text="Quarterly tax confirmed",
+            )
+            vid_asset = await vault.store_bytes(
+                tenant_id=tid,
+                data=b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00video",
+                filename="clip.mp4",
+                extracted_text="Screen recording summary",
+            )
+            pdf_asset = await vault.store_bytes(
+                tenant_id=tid,
+                data=b"%PDF-1.4\n%synthetic pdf\n",
+                filename="report.pdf",
+                extracted_text="Balance sheet total",
+            )
+            blocks = await build_multimodal_human_content(
+                base_text="Summarize all media",
+                asset_ids=[aud_asset.id, vid_asset.id, pdf_asset.id],
+                tenant_id=str(tid),
+                model="gemini-3.5-flash-lite",
+                provider="gemini",
+                pii_mode="before_log",
+                vault=vault,
+            )
+            assert isinstance(blocks, list)
+            block_types = [b["type"] for b in blocks]
+            assert "media" in block_types
+            assert "image_url" in block_types
+
+        # Streaming list chunks (thinking + text + additional_kwargs) and Redis replay buffer
+        sink = RunStreamSink(tenant_id=str(tid), stream_run_id="srun_cov", agent_id="ag", thread_id="thr_9")
+        fake_chunk = MagicMock()
+        fake_chunk.content = [
+            "Hello ",
+            {"type": "thinking", "thinking": "checking policy"},
+            {"type": "text", "text": "world"},
+        ]
+        fake_chunk.additional_kwargs = {"reasoning_content": " extra thought"}
+        with patch("core.langgraph.streaming._persist_replay_event", AsyncMock()):
+            await sink.on_llm_chunk(fake_chunk)
+            await sink.close()
+            # Emit after close is a safe no-op
+            assert sink.emit_nowait("text.delta", {"delta": "ignored"}) is None
+
+        evs = [e async for e in sink.iter_events()]
+        assert any(e["event"] == "thinking.delta" for e in evs)
+        assert any(e["event"] == "text.delta" for e in evs)
+
+        # Redis replay write + read
+        monkeypatch.setattr(settings, "streaming_redis_replay_enabled", True)
+        stored_list: list[bytes] = []
+        fake_redis = MagicMock()
+        fake_redis.rpush = AsyncMock(side_effect=lambda _k, v: stored_list.append(v.encode("utf-8")))
+        fake_redis.expire = AsyncMock()
+        fake_redis.lrange = AsyncMock(side_effect=lambda _k, _s, _e: list(stored_list))
+
+        with patch("core.auth_state.get_auth_redis", AsyncMock(return_value=fake_redis)):
+            await _persist_replay_event(str(tid), "srun_cov", {"seq": 1, "event": "text.delta", "data": {"delta": "a"}})
+            await _persist_replay_event(str(tid), "srun_cov", {"seq": 2, "event": "run.completed", "data": {}})
+            replayed = await load_replay_events(str(tid), "srun_cov", after_seq=1)
+            assert len(replayed) == 1 and replayed[0]["seq"] == 2
+
+
