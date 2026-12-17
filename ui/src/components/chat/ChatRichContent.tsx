@@ -24,13 +24,24 @@ import {
 
 const CHART_PALETTE = ["#14b8a6", "#38bdf8", "#f59e0b", "#10b981", "#f43f5e"];
 
-function sanitizeHref(raw: string): string | null {
+function sanitizeHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
   const trimmed = raw.trim();
-  if (trimmed.startsWith("/")) return trimmed;
+  if (!trimmed || trimmed.startsWith("//")) return null;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
-      return parsed.toString();
+    const sameOriginBase =
+      trimmed.startsWith("/")
+        ? (typeof window !== "undefined" && window.location?.origin
+            ? window.location.origin
+            : "https://app.agenticorg.ai")
+        : undefined;
+    const parsed = sameOriginBase ? new URL(trimmed, sameOriginBase) : new URL(trimmed);
+    if (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "mailto:"
+    ) {
+      return parsed.href;
     }
   } catch {
     return null;
@@ -70,13 +81,14 @@ function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[
       const label = token.slice(1, splitIdx);
       const rawUrl = token.slice(splitIdx + 2, -1);
       const safeUrl = sanitizeHref(rawUrl);
+      const isInternal = rawUrl.trim().startsWith("/") && !rawUrl.trim().startsWith("//");
       if (safeUrl) {
         nodes.push(
           <a
             key={`${keyPrefix}-a-${idx}`}
             href={safeUrl}
-            target={safeUrl.startsWith("/") ? undefined : "_blank"}
-            rel={safeUrl.startsWith("/") ? undefined : "noopener noreferrer"}
+            target={isInternal ? undefined : "_blank"}
+            rel={isInternal ? undefined : "noopener noreferrer"}
             className="text-sky-300 underline decoration-sky-400/60 underline-offset-2 hover:text-sky-200"
           >
             {label}
@@ -378,15 +390,15 @@ export function AttachmentChipList({
               >
                 ×
               </button>
-            ) : (
+            ) : sanitizeHref(att.content_url) ? (
               <a
-                href={att.content_url}
+                href={sanitizeHref(att.content_url) ?? undefined}
                 download={att.filename}
                 className="rounded px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-slate-800 hover:text-sky-200"
               >
                 Open
               </a>
-            )}
+            ) : null}
           </div>
         );
       })}
@@ -591,8 +603,9 @@ export function ArtifactCardList({ artifacts }: { artifacts: ChatArtifactItem[] 
           );
         }
 
-        const downloadHref =
-          art.content_url || (art.asset_id ? `/api/v1/media/${art.asset_id}/content` : null);
+        const downloadHref = sanitizeHref(
+          art.content_url || (art.asset_id ? `/api/v1/media/${encodeURIComponent(art.asset_id)}/content` : null),
+        );
         return (
           <div
             key={art.id}
