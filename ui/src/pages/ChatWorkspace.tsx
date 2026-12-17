@@ -759,7 +759,11 @@ export default function ChatWorkspace() {
         </div>
 
         {/* Multimedia Composer */}
-        <footer className="border-t border-slate-800 bg-slate-900/90 p-3 space-y-2.5">
+        <div
+          role="region"
+          aria-label="Chat composer"
+          className="border-t border-slate-800 bg-slate-900/90 p-3 space-y-2.5"
+        >
           {pendingAttachments.length > 0 && (
             <AttachmentChipList
               attachments={pendingAttachments}
@@ -854,7 +858,7 @@ export default function ChatWorkspace() {
               </button>
             )}
           </div>
-        </footer>
+        </div>
       </div>
 
       <CitationPreviewDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />

@@ -1176,11 +1176,8 @@ async def chat_query(
             from core.chat.service import extract_artifacts_from_output, extract_citations_from_result
             from core.langgraph.runner import run_agent as langgraph_run
 
-            chat_task_input: dict[str, Any] = {
-                "action": "query",
-                "inputs": {"query": body.query},
-                "context": run_context,
-            }
+            chat_task_input: dict[str, Any]
+            chat_task_input = {"action": "query", "inputs": {"query": body.query}, "context": run_context}
             if body.attachments:
                 chat_task_input["attachments"] = list(body.attachments)
             if body.content_blocks:
@@ -1906,4 +1903,3 @@ async def stream_chat_thread_message(
                 driver.cancel()
 
     return StreamingResponse(_sse_generator(), media_type="text/event-stream", headers=sse_headers)
-

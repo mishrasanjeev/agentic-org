@@ -3164,7 +3164,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.history.sensitive.read",
-    "source_line": 1416,
+    "source_line": 1413,
     "tenant_required": true
   },
   {
@@ -3200,7 +3200,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.status.read",
-    "source_line": 1464,
+    "source_line": 1461,
     "tenant_required": true
   },
   {
@@ -3218,7 +3218,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.threads.sensitive.read",
-    "source_line": 1485,
+    "source_line": 1482,
     "tenant_required": true
   },
   {
@@ -3236,7 +3236,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1530,
+    "source_line": 1527,
     "tenant_required": true
   },
   {
@@ -3254,7 +3254,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1658,
+    "source_line": 1655,
     "tenant_required": true
   },
   {
@@ -3272,7 +3272,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.threads.sensitive.read",
-    "source_line": 1590,
+    "source_line": 1587,
     "tenant_required": true
   },
   {
@@ -3290,7 +3290,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1623,
+    "source_line": 1620,
     "tenant_required": true
   },
   {
@@ -3308,7 +3308,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.agent_execution.external_tool_sensitive.write",
-    "source_line": 1689,
+    "source_line": 1686,
     "tenant_required": true
   },
   {
