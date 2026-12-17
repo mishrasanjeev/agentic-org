@@ -215,6 +215,7 @@ from core.models.txn_finding import TxnFinding as TxnFinding
 from core.models.txn_record import TxnRecord as TxnRecord
 from core.models.user import User as User
 from core.models.voice_call import VoiceCall as VoiceCall
+from core.models.voice_session import VoiceSessionRecord as VoiceSessionRecord
 from core.models.weekly_report_pilot_proof import (
     WeeklyReportPilotProof as WeeklyReportPilotProof,
 )

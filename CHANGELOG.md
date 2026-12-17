@@ -2,6 +2,19 @@
 
 ## Unreleased - Release integration fixes
 
+- Add full-duplex real-time voice-to-voice sessions (`voice_sessions` under forced row-level
+  security with tenant-KEK encrypted `transcript_ciphertext` at `/api/v1/voice/sessions*`,
+  `WS /api/v1/ws/voice/session/{session_id}`, and opt-in Twilio Media Streams
+  `WS /api/v1/ws/voice/twilio-stream/{tenant_id}/{agent_id}` behind
+  `AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED=false`), supporting both governed cascaded
+  (`cascaded_governed` 20 ms VAD + semantic end-of-turn + pre-LLM spoken PII redaction +
+  LangGraph + sentence-chunked TTS) and native Speech-to-Speech Realtime (`s2s_realtime` OpenAI
+  Realtime and Gemini Live routing tool calls through `ToolGateway` and Grantex), `<80 ms` 5-stage
+  barge-in with `text_spoken` history truncation, isolated DTMF keypad verification and mid-call
+  Grantex step-up, graceful `hitl_triggered` warm transfer, LiveKit room JWT minting and opt-in
+  SIP trunk readiness (`AGENTICORG_LIVEKIT_SIP_ENABLED=false`), Hindi/Indic spoken-digit +
+  Aadhaar/account/PAN/GSTIN redaction (`core/speech/redaction.py`), and `LiveVoiceOrb` + unified
+  `Calls` / `LiveAssist` UI controls.
 - Add pluggable async Speech-to-Text (`stt_sarvam`, `stt_deepgram` with keyterm vocabulary
   boosting, `stt_azure`, `stt_google`, and `whisper_local`) and sentence-chunked streaming
   Text-to-Speech (`tts_sarvam`, `tts_cartesia`, `tts_elevenlabs`, `tts_azure`, `tts_openai`, and

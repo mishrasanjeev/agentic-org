@@ -227,6 +227,8 @@ RATE_LIMIT_CLASSES: dict[str, tuple[int, int]] = {
     "voice-call-create": (30, 60),
     "voice-config-read": (120, 60),
     "voice-config-write": (30, 60),
+    "voice-session-read": (120, 60),
+    "voice-session-write": (30, 60),
     "voice-synthesize": (60, 60),
     "voice-test-connection": (20, 60),
     "voice-transcribe": (60, 60),

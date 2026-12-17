@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
-import { useState } from "react";
+import { useRef, useState } from "react";
 import api, { extractApiError } from "@/lib/api";
 
 /**
@@ -64,6 +64,9 @@ export default function LiveAssist() {
   const [flags, setFlags] = useState<Flag[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [micRecording, setMicRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   const start = async () => {
     setBusy(true);
@@ -80,13 +83,17 @@ export default function LiveAssist() {
     }
   };
 
-  const send = async () => {
-    if (!session || !text.trim()) return;
+  const submitTurnText = async (turnText: string) => {
+    if (!session || !turnText.trim()) return;
     setBusy(true);
     setError(null);
     try {
       const at = seconds.trim() ? Number(seconds) : undefined;
-      const { data } = await api.post(`/speech/live/sessions/${session.id}/turns`, { speaker, text: text.trim(), ...(at !== undefined ? { at } : {}) });
+      const { data } = await api.post(`/speech/live/sessions/${session.id}/turns`, {
+        speaker,
+        text: turnText.trim(),
+        ...(at !== undefined ? { at } : {}),
+      });
       const next = data as TurnView;
       setView(next);
       setFlags((prev) => [...prev, ...next.new_flags]);
@@ -98,8 +105,60 @@ export default function LiveAssist() {
     }
   };
 
+  const send = async () => {
+    await submitTurnText(text);
+  };
+
+  const toggleLiveMic = async () => {
+    if (!session) return;
+    if (micRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      setMicRecording(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Live microphone capture is unavailable in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      chunksRef.current = [];
+      const rec = new MediaRecorder(stream);
+      recorderRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        if (blob.size === 0) return;
+        const form = new FormData();
+        form.append("file", blob, "live-assist-turn.webm");
+        form.append("language", "auto_detect");
+        try {
+          const { data } = await api.post("/voice/transcribe", form);
+          const spoken = String(data?.transcript?.text || "").trim();
+          if (spoken) {
+            await submitTurnText(spoken);
+          }
+        } catch (err) {
+          setError(extractApiError(err, "Live microphone turn could not be transcribed."));
+        }
+      };
+      rec.start();
+      setMicRecording(true);
+    } catch {
+      setError("Microphone permission denied.");
+    }
+  };
+
   const close = async () => {
     if (!session) return;
+    if (micRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      setMicRecording(false);
+    }
     setBusy(true);
     setError(null);
     try {
@@ -206,6 +265,19 @@ export default function LiveAssist() {
                 </label>
                 <button type="button" className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50" disabled={busy || !text.trim()} onClick={() => void send()} data-testid="live-send">
                   Add turn
+                </button>
+                <button
+                  type="button"
+                  className={`rounded-md border px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
+                    micRecording
+                      ? "border-rose-400 bg-rose-50 text-rose-800"
+                      : "border-teal-300 bg-teal-50 text-teal-900"
+                  }`}
+                  disabled={busy}
+                  onClick={() => void toggleLiveMic()}
+                  data-testid="live-mic-toggle"
+                >
+                  {micRecording ? "Stop & transcribe" : "Record turn"}
                 </button>
                 <button type="button" className="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-700 disabled:opacity-50" disabled={busy} onClick={() => void close()} data-testid="live-close">
                   Close call

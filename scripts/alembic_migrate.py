@@ -89,6 +89,8 @@ REQUIRED_RUNTIME_TABLES = frozenset(
         # Multimedia chat threads and encrypted messages (v6z126).
         "chat_threads",
         "chat_messages",
+        # Unified duplex voice sessions (v6z127).
+        "voice_sessions",
     }
 )
 

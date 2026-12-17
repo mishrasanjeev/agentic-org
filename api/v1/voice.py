@@ -664,6 +664,8 @@ async def get_voice_status(
     """Return tenant-safe setup state without loading any credentials."""
     import uuid as _uuid
 
+    from core.config import settings
+
     try:
         tenant_uuid = _uuid.UUID(tenant_id)
         if agent_id:
@@ -688,9 +690,17 @@ async def get_voice_status(
         tts_engine=str(record.get("tts_engine") or "") or None,
         runtime_status=(
             "ready"
-            if record.get("sip_provider") == "twilio"
-            and record.get("stt_engine") == "provider_managed"
-            and record.get("tts_engine") == "provider_managed"
+            if (
+                record.get("sip_provider") == "twilio"
+                and (
+                    (record.get("stt_engine") == "provider_managed" and record.get("tts_engine") == "provider_managed")
+                    or bool(getattr(settings, "voice_streaming_telephony_enabled", False))
+                )
+            )
+            or (
+                record.get("sip_provider") in {"vonage", "custom"}
+                and bool(getattr(settings, "livekit_sip_enabled", False))
+            )
             else "configuration_only"
         ),
     )

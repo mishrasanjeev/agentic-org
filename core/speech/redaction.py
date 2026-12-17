@@ -24,7 +24,7 @@ import numpy as np
 
 from core.speech.audio import Recording
 
-KINDS: tuple[str, ...] = ("card", "otp", "cvv", "pin")
+KINDS: tuple[str, ...] = ("card", "otp", "cvv", "pin", "aadhaar", "account")
 DEFAULT_KINDS: tuple[str, ...] = KINDS
 PADDING_SECONDS = 0.15
 NUMBER_WORDS = {
@@ -41,8 +41,37 @@ NUMBER_WORDS = {
     "seven": "7",
     "eight": "8",
     "nine": "9",
+    # Hindi / Indic transliterated spoken digits
+    "shunya": "0",
+    "sunya": "0",
+    "ek": "1",
+    "do": "2",
+    "teen": "3",
+    "chaar": "4",
+    "char": "4",
+    "paanch": "5",
+    "panch": "5",
+    "chhah": "6",
+    "chhe": "6",
+    "che": "6",
+    "saat": "7",
+    "aath": "8",
+    "nau": "9",
+    # Devanagari spoken digit words
+    "शून्य": "0",
+    "एक": "1",
+    "दो": "2",
+    "तीन": "3",
+    "चार": "4",
+    "पाँच": "5",
+    "पांच": "5",
+    "छह": "6",
+    "सात": "7",
+    "आठ": "8",
+    "नौ": "9",
 }
-MULTIPLIERS = {"double": 2, "triple": 3}
+_DEVANAGARI_DIGIT_TRANS = str.maketrans("०१२३४५६७८९", "0123456789")
+MULTIPLIERS = {"double": 2, "triple": 3, "dugna": 2, "tiguna": 3, "डबल": 2, "ट्रिपल": 3}
 # Spoken or transcribed separators that may sit between the digits of one number.
 SEPARATORS = frozenset({"dash", "hyphen", "space", "slash", "dot", "-", "–", "—", "/", ".", ",", ":"})
 OTP_CUES = (
@@ -57,12 +86,66 @@ OTP_CUES = (
     "passcode",
     "security code sent",
     "sms code",
+    "ओटीपी",
 )
-CVV_CUES = ("cvv", "cvc", "security code", "three digits on the back", "card verification")
-PIN_CUES = ("pin", "pin is", "pin number", "atm pin", "mpin", "tpin")
-CARD_CUES = ("card number", "debit card", "credit card", "card ending", "sixteen digit", "16 digit", "card is")
+CVV_CUES = ("cvv", "cvc", "security code", "three digits on the back", "card verification", "सीवीवी")
+PIN_CUES = ("pin", "pin is", "pin number", "atm pin", "mpin", "tpin", "upi pin", "पिन")
+CARD_CUES = (
+    "card number",
+    "debit card",
+    "credit card",
+    "card ending",
+    "sixteen digit",
+    "16 digit",
+    "card is",
+    "कार्ड नंबर",
+)
+AADHAAR_CUES = ("aadhaar", "aadhar", "uidai", "uid number", "आधार", "आधार नंबर")
+ACCOUNT_CUES = (
+    "account number",
+    "bank account",
+    "a/c number",
+    "khata number",
+    "खाता संख्या",
+    "खाता नंबर",
+)
 CUE_WINDOW_WORDS = 8
 _DIGITS_RE = re.compile(r"^\d+$")
+_PAN_INLINE_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", re.IGNORECASE)
+_GSTIN_INLINE_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b", re.IGNORECASE)
+
+_VERHOEFF_D = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 2, 3, 4, 0, 6, 7, 8, 9, 5),
+    (2, 3, 4, 0, 1, 7, 8, 9, 5, 6),
+    (3, 4, 0, 1, 2, 8, 9, 5, 6, 7),
+    (4, 0, 1, 2, 3, 9, 5, 6, 7, 8),
+    (5, 9, 8, 7, 6, 0, 4, 3, 2, 1),
+    (6, 5, 9, 8, 7, 1, 0, 4, 3, 2),
+    (7, 6, 5, 9, 8, 2, 1, 0, 4, 3),
+    (8, 7, 6, 5, 9, 3, 2, 1, 0, 4),
+    (9, 8, 7, 6, 5, 4, 3, 2, 1, 0),
+)
+_VERHOEFF_P = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 5, 7, 6, 2, 8, 3, 0, 9, 4),
+    (5, 8, 0, 3, 7, 9, 6, 1, 4, 2),
+    (8, 9, 1, 6, 0, 4, 3, 5, 2, 7),
+    (9, 4, 5, 3, 1, 2, 6, 8, 7, 0),
+    (4, 2, 8, 6, 5, 7, 3, 9, 0, 1),
+    (2, 7, 9, 3, 8, 0, 6, 4, 1, 5),
+    (7, 0, 4, 6, 9, 1, 3, 2, 5, 8),
+)
+
+
+def verhoeff(digits: str) -> bool:
+    """Validate a numeric string against the Verhoeff checksum (used by 12-digit Aadhaar IDs)."""
+    if not digits or not digits.isdigit():
+        return False
+    checksum = 0
+    for idx, ch in enumerate(reversed(digits)):
+        checksum = _VERHOEFF_D[checksum][_VERHOEFF_P[idx % 8][int(ch)]]
+    return checksum == 0
 
 
 @dataclass
@@ -102,7 +185,7 @@ def luhn(digits: str) -> bool:
 
 def spoken_digits(token: str, *, multiplier: int = 1) -> str | None:
     """The digits a spoken token stands for, or None when it is not a digit, a number word or a digit group."""
-    cleaned = token.strip().lower().strip(".,;:!?\"'()")
+    cleaned = token.strip().lower().strip(".,;:!?\"'()।").translate(_DEVANAGARI_DIGIT_TRANS)
     if not cleaned:
         return None
     compact = cleaned.replace("-", "").replace(" ", "")
@@ -128,7 +211,7 @@ def digit_runs(words: list[dict[str, Any]]) -> list[tuple[int, int, str]]:
     index = 0
     while index < len(words):
         text = str(words[index].get("text") or "")
-        lowered = text.strip().lower().strip(".,;:!?\"'()")
+        lowered = text.strip().lower().strip(".,;:!?\"'()।")
         multiplier = MULTIPLIERS.get(lowered)
         if multiplier and index + 1 < len(words):
             following = spoken_digits(str(words[index + 1].get("text") or ""), multiplier=multiplier)
@@ -204,6 +287,15 @@ def find_spans(words: list[dict[str, Any]], *, kinds: tuple[str, ...] | list[str
         length = len(digits)
         if "card" in wanted and 13 <= length <= 19 and (luhn(digits) or _cued(context, CARD_CUES)):
             kind, keep_last = "card", 4
+        elif (
+            "aadhaar" in wanted
+            and length == 12
+            and digits[0] in "23456789"
+            and (verhoeff(digits) or _cued(context, AADHAAR_CUES))
+        ):
+            kind, keep_last = "aadhaar", 4
+        elif "account" in wanted and 9 <= length <= 18 and _cued(context, ACCOUNT_CUES):
+            kind, keep_last = "account", 4
         elif "otp" in wanted and 4 <= length <= 8 and _cued(context, OTP_CUES):
             kind = "otp"
         elif "cvv" in wanted and 3 <= length <= 4 and _cued(context, CVV_CUES):
@@ -228,9 +320,9 @@ def find_spans(words: list[dict[str, Any]], *, kinds: tuple[str, ...] | list[str
 
 
 def marker(span: Span) -> str:
-    if span.kind == "card" and span.keep_last:
+    if span.keep_last:
         tail = "".join(spoken_digits(w) or "" for w in span.words)[-span.keep_last :]
-        return f"[CARD ****{tail}]"
+        return f"[{span.kind.upper()} ****{tail}]"
     return f"[{span.kind.upper()} REDACTED]"
 
 
@@ -298,11 +390,24 @@ def redact_text(text: str, *, kinds: tuple[str, ...] | list[str] = DEFAULT_KINDS
     tokens = text.split()
     words = [{"text": token, "start": float(i), "end": float(i)} for i, token in enumerate(tokens)]
     spans = find_spans(words, kinds=kinds)
-    if not spans:
+    cut: list[dict[str, Any]] = [{"kind": s.kind, "digits": s.digits} for s in spans]
+    out_text = " ".join(str(w["text"]) for w in redact_words(words, spans)) if spans else text
+
+    wanted = set(kinds)
+    if "gstin" in wanted or kinds is DEFAULT_KINDS:
+        gstin_matches = list(_GSTIN_INLINE_RE.finditer(out_text))
+        if gstin_matches:
+            out_text = _GSTIN_INLINE_RE.sub("[GSTIN REDACTED]", out_text)
+            cut.extend({"kind": "gstin", "digits": 15} for _ in gstin_matches)
+    if "pan" in wanted or kinds is DEFAULT_KINDS:
+        pan_matches = list(_PAN_INLINE_RE.finditer(out_text))
+        if pan_matches:
+            out_text = _PAN_INLINE_RE.sub("[PAN REDACTED]", out_text)
+            cut.extend({"kind": "pan", "digits": 10} for _ in pan_matches)
+
+    if not cut:
         return text, []
-    return " ".join(str(w["text"]) for w in redact_words(words, spans)), [
-        {"kind": s.kind, "digits": s.digits} for s in spans
-    ]
+    return out_text, cut
 
 
 def silence(recording: Recording, spans: list[Span], *, padding: float = PADDING_SECONDS) -> Recording:

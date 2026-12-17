@@ -260,6 +260,22 @@ async def twilio_incoming(tenant_id: uuid.UUID, agent_id: uuid.UUID, request: Re
     )
     action_url = _voice_url(tenant_id, agent_id, "incoming")
     speech = params.get("SpeechResult", "").strip()[:4000]
+    if getattr(settings, "voice_streaming_telephony_enabled", False) and not speech:
+        from core.voice.runtime import build_stream_twiml
+        from core.voice.session import build_twilio_stream_token
+
+        ws_base = _public_api_base().replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+        stream_ws_url = f"{ws_base}/api/v1/ws/voice/twilio-stream/{tenant_id}/{agent_id}"
+        stream_token = build_twilio_stream_token(tenant_id=tenant_id, agent_id=agent_id, call_sid=call_sid)
+        return Response(
+            build_stream_twiml(
+                stream_ws_url=stream_ws_url,
+                welcome_prompt=_WELCOME,
+                language=str(_config.get("language") or "en-IN"),
+                custom_parameters={"call_sid": call_sid, "stream_token": stream_token},
+            ),
+            media_type="application/xml",
+        )
     if not speech:
         return Response(
             build_conversation_twiml(

@@ -26,6 +26,7 @@ import {
   ToolCallsAccordion,
 } from "@/components/chat/ChatRichContent";
 import { ReadAloudButton, VoiceComposerControls } from "@/components/chat/VoiceControls";
+import LiveVoiceOrb from "@/components/chat/LiveVoiceOrb";
 
 interface AgentOption {
   id: string;
@@ -81,6 +82,7 @@ export default function ChatWorkspace() {
   const [dragActive, setDragActive] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<ChatCitationItem | null>(null);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -630,8 +632,35 @@ export default function ChatWorkspace() {
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              data-testid="workspace-live-voice-toggle"
+              onClick={() => setLiveVoiceOpen((v) => !v)}
+              aria-pressed={liveVoiceOpen}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                liveVoiceOpen
+                  ? "border-teal-400 bg-teal-950/70 text-teal-200"
+                  : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+              }`}
+            >
+              <span aria-hidden="true">◉</span>
+              <span>{liveVoiceOpen ? "Live Voice Active" : "Live Voice"}</span>
+            </button>
           </div>
         </header>
+
+        <LiveVoiceOrb
+          open={liveVoiceOpen}
+          threadId={activeThreadId}
+          agentId={selectedAgentId || null}
+          companyId={companyId || null}
+          onClose={() => setLiveVoiceOpen(false)}
+          onTurnCompleted={() => {
+            if (activeThreadId) {
+              void selectThread(activeThreadId);
+            }
+          }}
+        />
 
         {errorBanner && (
           <div
