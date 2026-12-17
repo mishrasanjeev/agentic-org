@@ -37,6 +37,7 @@ const ALL_NAV: Array<{ path: string; labelKey: string; label: string; roles: rea
   { path: "/dashboard/ca-billing", labelKey: "nav.caBilling", label: "CA Billing", roles: ["admin", "cfo", "coo", "auditor"] },
   { path: "/dashboard/marketing-ops", labelKey: "nav.marketingOps", label: "Marketing operations", roles: ["admin", "cmo"] },
   { path: "/dashboard/agents", labelKey: "nav.agents", label: "Agents", roles: AGENT_CREATOR_ROLES },
+  { path: "/dashboard/chat", labelKey: "nav.chatWorkspace", label: "Chat Workspace", roles: CHAT_ROLES },
   { path: "/dashboard/org-chart", labelKey: "nav.orgChart", label: "Org Chart", roles: AGENT_CREATOR_ROLES },
   { path: "/dashboard/workflows", labelKey: "nav.workflows", label: "Workflows", roles: ["admin", "cfo", "chro", "cmo", "coo"] },
   { path: "/dashboard/approvals", labelKey: "nav.approvals", label: "Approvals", roles: APPROVAL_ROLES },

@@ -281,7 +281,11 @@ def test_mistake_5_localstorage_auth_bypass_count_below_cap() -> None:
 # it sets deleted_at on the tenant's media_assets row while keeping both the row
 # (dek_ciphertext) and its encrypted object-storage ciphertext for audit and retention
 # disposition; 44 -> 45.
-DELETE_HANDLER_CAP = 45
+# Reviewed addition: DELETE /chat/threads/{thread_id} (api/v1/chat.py) is a soft
+# delete: it sets deleted_at on the owner's chat_threads row while retaining
+# encrypted title_ciphertext and chat_messages.content_ciphertext rows for audit
+# and retention; 45 -> 46.
+DELETE_HANDLER_CAP = 46
 
 DELETE_DECORATOR = re.compile(r'^@router\.delete\(', re.MULTILINE)
 

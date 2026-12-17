@@ -101,6 +101,11 @@ class RunStreamSink:
         self._closed = False
         self._history: list[dict[str, Any]] = []
 
+    @property
+    def seq(self) -> int:
+        """Current monotonic sequence counter of emitted events."""
+        return self._seq
+
     def configure_restorer(self, restore_fn: Callable[[str], str] | None) -> None:
         """Bind the run's PII / pseudonym restoration callable once initialized."""
         self._text_restorer.set_restorer(restore_fn)

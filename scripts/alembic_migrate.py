@@ -86,6 +86,9 @@ REQUIRED_RUNTIME_TABLES = frozenset(
         "merchant_custom_domains",
         # MediaVault tenant-isolated multimodal assets (v6z125).
         "media_assets",
+        # Multimedia chat threads and encrypted messages (v6z126).
+        "chat_threads",
+        "chat_messages",
     }
 )
 
