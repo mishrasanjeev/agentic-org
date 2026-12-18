@@ -62,22 +62,22 @@ const VOICE_LOCALES = [
   { code: "zh-CN", label: "Mandarin Chinese", group: "Global" },
 ] as const;
 
-const STT_OPTIONS: ReadonlyArray<{ id: SttEngine; label: string; keyLabel?: string }> = [
+const STT_OPTIONS: ReadonlyArray<{ id: SttEngine; label: string; keyLabel?: string; keyPlaceholder?: string }> = [
   { id: "provider_managed", label: "Provider speech recognition (production)" },
-  { id: "sarvam", label: "Sarvam Saaras v2 (Indic & Hinglish)", keyLabel: "Sarvam API Key" },
-  { id: "deepgram", label: "Deepgram Nova-3 (keyterm boosted)", keyLabel: "Deepgram API Key" },
-  { id: "azure", label: "Azure Speech STT (cloud)", keyLabel: "Azure Speech API Key" },
-  { id: "google", label: "Google Cloud Speech STT", keyLabel: "Google Speech API Key" },
+  { id: "sarvam", label: "Sarvam Saaras v2 (Indic & Hinglish)", keyLabel: "Sarvam API Key", keyPlaceholder: "Enter Sarvam API key" },
+  { id: "deepgram", label: "Deepgram Nova-3 (keyterm boosted)", keyLabel: "Deepgram API Key", keyPlaceholder: "Enter Deepgram API key" },
+  { id: "azure", label: "Azure Speech STT (cloud)", keyLabel: "Azure Speech API Key", keyPlaceholder: "Enter Azure Speech API key" },
+  { id: "google", label: "Google Cloud Speech STT", keyLabel: "Google Speech API Key", keyPlaceholder: "Enter Google Speech API key" },
   { id: "whisper_local", label: "Whisper Local (self-hosted worker)" },
 ];
 
-const TTS_OPTIONS: ReadonlyArray<{ id: TtsEngine; label: string; keyLabel?: string }> = [
+const TTS_OPTIONS: ReadonlyArray<{ id: TtsEngine; label: string; keyLabel?: string; keyPlaceholder?: string }> = [
   { id: "provider_managed", label: "Provider text-to-speech (production)" },
-  { id: "sarvam", label: "Sarvam Bulbul v2 (Indic & Indian English)", keyLabel: "Sarvam API Key" },
-  { id: "cartesia", label: "Cartesia Sonic (ultra-low latency)", keyLabel: "Cartesia API Key" },
-  { id: "elevenlabs", label: "ElevenLabs Flash v2.5", keyLabel: "ElevenLabs API Key" },
-  { id: "azure", label: "Azure Neural Speech TTS", keyLabel: "Azure Speech API Key" },
-  { id: "openai", label: "OpenAI Audio Speech", keyLabel: "OpenAI API Key" },
+  { id: "sarvam", label: "Sarvam Bulbul v2 (Indic & Indian English)", keyLabel: "Sarvam API Key", keyPlaceholder: "Enter Sarvam API key" },
+  { id: "cartesia", label: "Cartesia Sonic (ultra-low latency)", keyLabel: "Cartesia API Key", keyPlaceholder: "Enter Cartesia API key" },
+  { id: "elevenlabs", label: "ElevenLabs Flash v2.5", keyLabel: "ElevenLabs API Key", keyPlaceholder: "Enter ElevenLabs API key" },
+  { id: "azure", label: "Azure Speech TTS (cloud)", keyLabel: "Azure Speech API Key", keyPlaceholder: "Enter Azure Speech API key" },
+  { id: "openai", label: "OpenAI Audio Speech", keyLabel: "OpenAI API Key", keyPlaceholder: "Enter OpenAI API key" },
   { id: "piper_local", label: "Piper Local (self-hosted worker)" },
 ];
 
@@ -468,7 +468,7 @@ export default function VoiceSetup() {
                     </label>
                     <input
                       type="password"
-                      placeholder="Enter STT provider API key"
+                      placeholder={STT_OPTIONS.find((o) => o.id === config.stt_engine)?.keyPlaceholder || "Enter STT provider API key"}
                       value={config.stt_api_key}
                       onChange={(e) => setConfig((c) => ({ ...c, stt_api_key: e.target.value }))}
                       className={fieldClass("stt_api_key")}
@@ -500,7 +500,7 @@ export default function VoiceSetup() {
                     </label>
                     <input
                       type="password"
-                      placeholder="Enter TTS provider API key"
+                      placeholder={TTS_OPTIONS.find((o) => o.id === config.tts_engine)?.keyPlaceholder || "Enter TTS provider API key"}
                       value={config.tts_api_key}
                       onChange={(e) => setConfig((c) => ({ ...c, tts_api_key: e.target.value }))}
                       className={fieldClass("tts_api_key")}
