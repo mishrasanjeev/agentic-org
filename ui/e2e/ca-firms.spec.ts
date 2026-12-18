@@ -787,8 +787,9 @@ test.describe("Partner Dashboard", () => {
   });
 
   test("shows aggregate KPI cards", async ({ page }) => {
-    // Sync on the partner view's data so we don't assert against the
-    // loading skeleton.
+    // Sync on the partner view's data and wait for any follow-up company-scoped
+    // refetch (triggered once CompanySwitcher hydrates the active company) so
+    // we never assert against the Loading Insights skeleton.
     const viewLoaded = page.waitForResponse(
       (r) =>
         r.url().includes("/api/v1/insights/views/partner") &&
@@ -800,12 +801,21 @@ test.describe("Partner Dashboard", () => {
     });
     await viewLoaded;
     await expect(page).toHaveURL(PARTNER_VIEW_URL);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await expect(
+      page.getByRole("status", { name: "Loading Insights" }),
+    ).toBeHidden({ timeout: 30000 });
 
     // The partner view shows a tile per client, deadline, filing and billing figure
     let foundKPIs = 0;
     for (const label of PARTNER_TILES) {
       const el = page.getByText(label, { exact: false }).first();
-      if (await el.isVisible({ timeout: 5000 }).catch(() => false)) {
+      if (
+        await el
+          .waitFor({ state: "visible", timeout: 5000 })
+          .then(() => true)
+          .catch(() => false)
+      ) {
         foundKPIs++;
       }
     }

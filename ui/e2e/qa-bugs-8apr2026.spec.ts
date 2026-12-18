@@ -155,11 +155,13 @@ test.describe("Ramesh Backend Regression", () => {
     await authenticate(page);
     await goTo(page, "/dashboard/agents");
 
-    // Click the first agent card/link
+    // Click the first agent card inside <main> (never the sidebar /agents/from-sop link)
     const agentLink = page
-      .locator('a[href*="/dashboard/agents/"], [data-testid="agent-card"]')
+      .locator(
+        'main [data-testid="agent-card"], main a[href*="/dashboard/agents/"]:not([href$="/from-sop"]):not([href$="/new"])',
+      )
       .first();
-    if (await agentLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await agentLink.waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false)) {
       await agentLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
@@ -178,9 +180,11 @@ test.describe("Ramesh Backend Regression", () => {
     await goTo(page, "/dashboard/agents");
 
     const agentLink = page
-      .locator('a[href*="/dashboard/agents/"], [data-testid="agent-card"]')
+      .locator(
+        'main [data-testid="agent-card"], main a[href*="/dashboard/agents/"]:not([href$="/from-sop"]):not([href$="/new"])',
+      )
       .first();
-    if (await agentLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await agentLink.waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false)) {
       await agentLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
@@ -202,13 +206,13 @@ test.describe("Ramesh Backend Regression", () => {
           'button:has-text("Chat"), button:has-text("chat"), [data-testid="chat-button"]',
         )
         .first();
-      if (await chatBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      if (await chatBtn.waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false)) {
         await chatBtn.click();
 
         const chatInput = page.locator(
           'input[placeholder*="message" i], textarea[placeholder*="message" i], input[placeholder*="chat" i], textarea[placeholder*="chat" i]',
         ).first();
-        if (await chatInput.isVisible({ timeout: 5000 }).catch(() => false)) {
+        if (await chatInput.waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false)) {
           await chatInput.fill("Hello test");
           await chatInput.press("Enter");
           // Wait briefly for request
@@ -462,10 +466,12 @@ test.describe("Aishwarya Regression", () => {
     expect(body.length).toBeGreaterThan(50);
 
     const agentLink = page
-      .locator('a[href*="/dashboard/agents/"], [data-testid="agent-card"]')
+      .locator(
+        'main [data-testid="agent-card"], main a[href*="/dashboard/agents/"]:not([href$="/from-sop"]):not([href$="/new"])',
+      )
       .first();
 
-    if (await agentLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await agentLink.waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false)) {
       await agentLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
@@ -497,10 +503,12 @@ test.describe("Aishwarya Regression", () => {
     await goTo(page, "/dashboard/agents");
 
     const agentLink = page
-      .locator('a[href*="/dashboard/agents/"], [data-testid="agent-card"]')
+      .locator(
+        'main [data-testid="agent-card"], main a[href*="/dashboard/agents/"]:not([href$="/from-sop"]):not([href$="/new"])',
+      )
       .first();
 
-    if (await agentLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await agentLink.waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false)) {
       await agentLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
@@ -535,10 +543,12 @@ test.describe("Aishwarya Regression", () => {
     await goTo(page, "/dashboard/agents");
 
     const agentLink = page
-      .locator('a[href*="/dashboard/agents/"], [data-testid="agent-card"]')
+      .locator(
+        'main [data-testid="agent-card"], main a[href*="/dashboard/agents/"]:not([href$="/from-sop"]):not([href$="/new"])',
+      )
       .first();
 
-    if (await agentLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await agentLink.waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false)) {
       await agentLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
@@ -618,10 +628,12 @@ test.describe("Aishwarya Regression", () => {
     await goTo(page, "/dashboard/connectors");
 
     const connectorLink = page
-      .locator('a[href*="/dashboard/connectors/"], [data-testid="connector-card"]')
+      .locator(
+        'main [data-testid="connector-card"], main a[href*="/dashboard/connectors/"]:not([href$="/new"]):not([href$="/remote-mcp"]):not([href$="/cmo-vendor-sandbox"])',
+      )
       .first();
 
-    if (await connectorLink.isVisible({ timeout: 10000 }).catch(() => false)) {
+    if (await connectorLink.waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false)) {
       await connectorLink.click();
       await page.waitForLoadState("networkidle").catch(() => {});
 
