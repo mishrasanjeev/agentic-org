@@ -84,7 +84,7 @@ langchain-openai==1.8.9
 # Exact pins, kept in step with pyproject: the sealed checkpoint saver
 # (core/langgraph/checkpoint_postgres.py) is verified against these versions.
 langgraph-checkpoint-postgres==3.3.0
-langgraph-checkpoint==4.3.2
+langgraph-checkpoint==4.4.0
 langsmith==0.16.12
 
 # ─── Google Cloud Platform ───────────────────────────────────────────────────
