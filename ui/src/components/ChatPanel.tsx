@@ -307,16 +307,16 @@ export default function ChatPanel({
     }
   };
 
+  if (!open) return null;
+
   return (
     <>
-      {open && <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />}
+      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
 
       <div
         role="dialog"
         aria-label={agentName ? `Chat with ${agentName}` : agentId ? "Agent Chat" : "Ask Anything"}
-        aria-modal={open ? "true" : undefined}
-        aria-hidden={!open}
-        inert={open ? undefined : true}
+        aria-modal="true"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -324,9 +324,7 @@ export default function ChatPanel({
             void handleUploadFiles(e.dataTransfer.files);
           }
         }}
-        className={`fixed top-0 right-0 h-full w-full sm:w-[440px] bg-slate-950 border-l border-slate-800 z-50 flex flex-col transform transition-transform duration-300 ease-out ${
-          open ? "translate-x-0" : "pointer-events-none translate-x-full"
-        }`}
+        className="fixed top-0 right-0 h-full w-full sm:w-[440px] bg-slate-950 border-l border-slate-800 z-50 flex flex-col transform transition-transform duration-300 ease-out translate-x-0"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 bg-slate-900/80">
@@ -480,7 +478,7 @@ export default function ChatPanel({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={uploading ? "Uploading attachment…" : "Type or dictate a message…"}
+              placeholder={uploading ? "Uploading attachment…" : "Type a message..."}
               disabled={sending}
               className="min-h-[40px] max-h-28 min-w-0 flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 disabled:opacity-50"
             />
