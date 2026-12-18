@@ -27,7 +27,11 @@ export default function AgentCard({ agent, onClick }: Props) {
     shadowAccuracy != null ? `${(shadowAccuracy * 100).toFixed(1)}%` : "N/A";
 
   return (
-    <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={onClick}>
+    <Card
+      data-testid="agent-card"
+      className="cursor-pointer hover:shadow-md transition-shadow"
+      onClick={onClick}
+    >
       <CardHeader>
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-3">
