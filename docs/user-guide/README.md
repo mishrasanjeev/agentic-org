@@ -32,6 +32,8 @@ Cloud DNS/managed HTTPS checks. The canonical manual is
 - [Create and operate workflows](workflows.md)
 - [Voice, speech to text and text to speech](voice.md)
 - [Browser automation and RPA](rpa.md)
+- [Agent OS sandbox, browser and custom HTTP tools (off by default)](agent-os-tools.md)
+- [Cognitive memory, compaction and attenuated swarms (off by default)](cognitive-memory-and-swarms.md)
 - [Industry packs](industry-packs.md)
 
 ## Govern And Operate

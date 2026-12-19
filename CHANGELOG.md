@@ -79,6 +79,16 @@
   envelopes, move dynamic workflow replanning (`workflows/replanner.py`) onto tenant-scoped async
   chat models with pre-LLM PII redaction and guardrails, and dispatch `browser_rpa_execute`
   natively under `rpa` without polluting Composio tool routing.
+- Harden multi-tenant isolation, runtime resilience, and deployment security across the platform:
+  savepoint-safe RLS rollbacks, strict connector credential isolation, session revocation and SSO
+  branding/CORS enforcement, WebSocket proxy and CSP auth-shell controls, RBAC/workflow domain RLS
+  and vault key rotation, async hot-path singleton/Redis pool cleanup, opt-in durable Celery
+  workflow dispatch (`AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED`), opt-in log PII scrubbing
+  (`AGENTICORG_LOG_SCRUB_PII_ENABLED`) and Redis health enforcement
+  (`AGENTICORG_HEALTH_ENFORCE_REDIS_DEFAULT_ON`), database statement/idle-in-tx/migration lock
+  timeouts (`AGENTICORG_DB_STATEMENT_TIMEOUT_MS`, `AGENTICORG_DB_IDLE_IN_TX_TIMEOUT_MS`,
+  `AGENTICORG_MIGRATION_LOCK_TIMEOUT_S`), RPA/MCP/SDK layer boundary guards, frontend bundle
+  slimming, and Cloud Run digest-pinned deployment hygiene.
 - Use a digest-pinned minimal Debian 13 Node.js runtime for the hosted MCP
   endpoint, omitting unneeded login, mount, terminal and package-manager
   components. Check the actual retained security-fixed library versions,

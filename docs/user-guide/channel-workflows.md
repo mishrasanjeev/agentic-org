@@ -210,9 +210,11 @@ For inbound email, create a Mailgun receiving domain, configure the DNS records 
 
 For outbound email, configure the existing email connector with your own OAuth or provider credential, bind it to the agent and review tool permissions. Inbound receipt does not automatically grant an agent permission to send mail. Start with a dedicated test mailbox and consented recipients.
 
-## Voice and telephone calls
+## Voice, voice notes and telephone calls
 
 Open **Voice and calls** as an administrator and select the existing voice-enabled agent setup. Create a Twilio account, obtain a voice-capable number, and configure its inbound Voice URL as shown by the voice setup. Save the account credential and configure the supported speech-to-text and text-to-speech providers. Use trial/test destinations first. AgenticOrg's voice path checks signed callbacks and preserves outbound-call approval controls.
+
+For WhatsApp, Telegram and Messenger channels, inbound voice notes and spoken replies ship behind the opt-in `AGENTICORG_CHANNEL_MEDIA_ENABLED` flag (off by default): when enabled, incoming audio is stored in MediaVault, transcribed through the configured STT adapter and routed through the same agent, approval and redaction boundaries as text turns. Full-duplex Twilio Media Streams (`AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`) and LiveKit SIP (`AGENTICORG_LIVEKIT_SIP_ENABLED`) likewise remain off by default; see [Voice, speech-to-text and text-to-speech](/docs/voice).
 
 Telephony, speech recognition and speech synthesis have separate permissions, quotas and charges. Do not assume that saving a credential proves recognition accuracy or call delivery. Arrange a test number you own or are authorized to call, approve the destination explicitly and run the voice test with that account. No paid call should be made to an unapproved destination. See [Twilio Voice](https://www.twilio.com/docs/voice).
 

@@ -22,6 +22,13 @@ Workload refreshes about every 15 seconds. Its run, model-call and guardrail sum
 
 Use the panel's stated time window and generated time when comparing it with another report. This is not a durable event stream, full audit export, cross-tenant dashboard or service-level guarantee. Do not use it as the sole evidence for a financial, compliance or customer-impact decision.
 
+## Trace Payload Vault and live cost circuit breaker (off by default)
+
+Two additional opt-in controls protect diagnostics and per-run budgets (both default off):
+
+- **Trace Payload Vault** (`AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED=true`): exposes administrator-only encrypted diagnostic payload storage at `POST /api/v1/traces/vault`, `GET /api/v1/traces/vault/{run_id}` and `DELETE /api/v1/traces/vault/{run_id}` (hard purge of diagnostic snapshots). Payloads are encrypted under tenant key custody with forced row-level security and kept separate from the immutable audit log.
+- **Live cost circuit breaker** (`AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=true`): evaluates exact catalog unit pricing mid-run and halts further model or tool steps once an agent reaches its configured `max_cost_usd` or `max_total_tokens` ceiling. Operators can also inspect tenant spend status and rollups on [Spend Operations](https://app.agenticorg.ai/dashboard/spend).
+
 ## A practical investigation
 
 1. Capture the run ID, correlation ID, company, agent and approximate time.

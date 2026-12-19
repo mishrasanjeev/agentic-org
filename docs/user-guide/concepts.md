@@ -32,7 +32,14 @@ Recorded outcome | Inspect the result and authoritative downstream confirmation.
 | Artifact | Source-linked, bounded evidence or capability metadata | Not transaction authority by itself |
 | TTL / freshness | How long evidence may be reused and how current it is | A valid signature does not make old inventory current |
 | OACP | Agentic commerce trust and interoperability work | Not a claim of adopted public standardization |
-| MCP / A2A | Integration and discovery surfaces for agents/tools | Not automatic inclusion in every AI marketplace |
+| MCP / A2A | Integration and discovery surfaces for agents/tools (including opt-in streaming) | Not automatic inclusion in every AI marketplace |
+| MediaVault | Tenant-isolated encrypted upload store (per-asset AES-256-GCM key wrapped under tenant KEK, EXIF stripping, magic-byte checks) | Not an unauthenticated public file bucket |
+| Chat Workspace | Multi-thread encrypted multimedia chat (`/dashboard/chat`) with SSE streaming, attachments, citations and inline HITL cards | Separate from public sample Playground turns |
+| Full-duplex voice session | Bidirectional speech conversation (`cascaded_governed` or `s2s_realtime`) with barge-in, spoken PII redaction and DTMF step-up | Provider telephony or S2S keys still require explicit configuration |
+| Cognitive memory | Opt-in 4-tier tenant-scoped memory with hybrid recall, temporal superseding and untrusted-content quarantine | Does not bypass tenant isolation or write-scope permissions |
+| Attenuated swarm | Opt-in multi-agent delegation where each specialist receives intersected Grantex scopes, carved budget and bounded depth | A child agent can never escalate beyond its parent grant |
+| Trace Payload Vault | Opt-in admin-only encrypted diagnostic trace store (`/api/v1/traces/vault`) with hard purge | Separate from the immutable audit log |
+| Live cost circuit breaker | Opt-in mid-run guard enforcing per-run USD and token ceilings before further model or tool steps | Not a substitute for provider-side billing alerts |
 
 ## Who owns what in commerce
 

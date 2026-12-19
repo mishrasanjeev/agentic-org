@@ -798,6 +798,14 @@ export default function HowGrantexWorks() {
               token-level case purpose or a per-case cap. The local purpose check is not a substitute for
               those future controls.
             </p>
+            <h3 className="mt-8 text-lg font-semibold text-slate-900">What about multi-agent swarms and live voice calls?</h3>
+            <p className="mt-2 max-w-3xl text-slate-700 leading-relaxed">
+              When opt-in specialist swarm delegation is enabled, a parent agent delegates only an
+              attenuated subset of its Grantex grant scopes to sub-agents, so a delegated specialist
+              cannot widen authority or bypass tool boundaries. In full-duplex voice sessions, high-risk
+              actions stay paused until the caller completes isolated DTMF keypad verification and
+              mid-call Grantex step-up, with keypad digits kept out of the language model context.
+            </p>
             <a
               href="https://github.com/mishrasanjeev/agentic-org/blob/main/docs/governance/case-lifecycle.md"
               className="mt-6 inline-block text-sm font-semibold text-blue-700 underline underline-offset-4 hover:text-blue-900"

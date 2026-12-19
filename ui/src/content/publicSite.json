@@ -452,6 +452,14 @@
       "answer": "Yes. The platform is licensed under the Orchestrum Personal Use License 1.0 and the repository includes Docker and deployment assets. Only an individual's personal use is free; self-hosting by any organisation needs a signed agreement with Orchestrum Technologies LLP. The current managed production path uses Google Cloud Run with commit-pinned images, health verification, explicit traffic movement, and rollback-aware deployment tooling."
     },
     {
+      "question": "Does AgenticOrg support multimedia chat and full-duplex voice?",
+      "answer": "Yes. The authenticated Chat Workspace provides encrypted multi-thread chat with Server-Sent Events streaming, per-asset AES-256-GCM MediaVault uploads (PDFs, spreadsheets, images and audio), visual OCR PII masking, inline voice dictation and read-aloud playback. Full-duplex voice sessions run across 24 locales in cascaded governed or speech-to-speech modes with barge-in truncation, isolated DTMF step-up, and signed Twilio or opt-in LiveKit SIP telephony when provider credentials are configured."
+    },
+    {
+      "question": "How do cognitive memory, sandboxes and multi-agent swarms stay governed?",
+      "answer": "Isolated Python and read-only SQL sandboxes, interactive Agentic Browser co-browse tools, custom OpenAPI and HMAC HTTP tools, 4-tier hybrid cognitive memory, context compaction, Grantex-attenuated specialist swarms, semantic guardrails, encrypted Trace Payload Vault and live cost circuit breakers all ship off by default behind operator flags. Once enabled, every execution stays bound to tenant row-level security, SSRF egress guards, Grantex scope intersection and configured spend ceilings."
+    },
+    {
       "question": "Who is AgenticOrg for?",
       "answer": "AgenticOrg is designed for engineering and operations teams that need governed agent workflows across finance, HR, marketing, operations, back office, communications, multi-company accounting, and buyer-seller commerce integrations."
     }

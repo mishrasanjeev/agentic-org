@@ -2531,3 +2531,50 @@ procedure.
 ```
 
 Source: PR #209 (PR-B4).
+
+---
+
+## Multimedia, Voice, Agent OS, Streaming, and Trace Vault Routes
+
+The following routes are mounted in the current FastAPI runtime (verify exact
+request/response schemas in live OpenAPI and [route_inventory.json](route_inventory.json);
+routes marked **opt-in** return `404` or remain disabled until their feature
+flag is turned on):
+
+### MediaVault and Multimedia Chat Threads
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/media/uploads` | Upload an image, PDF, document, or audio asset into tenant-RLS `MediaVault` (per-asset AES-256-GCM DEK wrapped under tenant KEK, magic-byte MIME check, EXIF stripping, 16 kHz mono WAV normalization) |
+| `GET /api/v1/media/{asset_id}` | Fetch media metadata for the authenticated tenant |
+| `GET /api/v1/media/{asset_id}/content` | Stream decrypted media bytes for authorized tenant viewers |
+| `DELETE /api/v1/media/{asset_id}` | Delete a tenant-owned media asset |
+| `POST /api/v1/agents/{agent_id}/run:stream` | Server-Sent Events live stream of agent run tokens, tool calls, and terminal result |
+| `GET /api/v1/chat/threads`, `POST /api/v1/chat/threads` | List or create durable, owner-isolated encrypted chat threads |
+| `GET /api/v1/chat/threads/{thread_id}`, `PATCH /api/v1/chat/threads/{thread_id}`, `DELETE /api/v1/chat/threads/{thread_id}` | Inspect, rename/archive, or delete an owner's chat thread |
+| `POST /api/v1/chat/threads/{thread_id}/messages:stream` | Stream an assistant turn over SSE with verified `MediaVault` attachment bindings, citations, artifacts, and inline HITL cards |
+
+### Streaming STT/TTS and Full-Duplex Voice Sessions
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/voice/engines` | List configured STT, TTS, and realtime engines and 24 supported locales |
+| `POST /api/v1/voice/transcribe` | Transcribe an audio upload via configured STT provider |
+| `POST /api/v1/voice/synthesize:stream` | Stream sentence-chunked TTS audio |
+| `WS /api/v1/ws/voice/stt` | Streaming audio-chunk speech-to-text WebSocket |
+| `POST /api/v1/voice/sessions` | Create a full-duplex `VoiceSession` (`cascaded_governed` or `s2s_realtime`) |
+| `GET /api/v1/voice/sessions`, `GET /api/v1/voice/sessions/{session_id}` | List and inspect tenant-scoped voice sessions |
+| `POST /api/v1/voice/sessions/{session_id}/step-up` | Submit isolated DTMF keypad verification for mid-call Grantex step-up |
+| `POST /api/v1/voice/sessions/{session_id}/close` | Close an active full-duplex voice session |
+| `WS /api/v1/ws/voice/session/{session_id}` | Full-duplex browser/SDK audio and control WebSocket |
+| `WS /api/v1/ws/voice/twilio-stream/{tenant_id}/{agent_id}` | Opt-in Twilio Media Streams WebSocket (`AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`) |
+
+### Custom HTTP Tools, Protocol Streaming, and Trace Payload Vault
+
+| Route | Purpose |
+| --- | --- |
+| `PUT /api/v1/tools/registry-http/{name}`, `GET /api/v1/tools/registry-http/{name}`, `POST /api/v1/tools/registry-http/{name}/invoke` | Opt-in tenant-admin custom HTTPS/HMAC webhook tool definitions (`AGENTICORG_TOOL_REGISTRY_ENABLED` + `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED`) |
+| `POST /api/v1/tools/registry-openapi/import` | Opt-in OpenAPI 3.1 tool importer into the custom HTTP tool registry |
+| `POST /api/v1/a2a/message:stream` | Opt-in A2A v1.0 SSE streaming with `FilePart`, `DataPart`, and `taskId` continuation (`AGENTICORG_A2A_STREAMING_ENABLED`) |
+| `POST /api/v1/mcp/stream` | Opt-in native MCP Streamable HTTP (`2025-03-26`) JSON-RPC endpoint (`AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED`) |
+| `POST /api/v1/traces/vault`, `GET /api/v1/traces/vault/{run_id}`, `DELETE /api/v1/traces/vault/{run_id}` | Opt-in tenant-admin encrypted Trace Payload Vault (`AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED`) |

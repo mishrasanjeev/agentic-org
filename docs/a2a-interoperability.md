@@ -136,11 +136,17 @@ and recorded, never acted on. AgenticOrg's own scheme agent ids appear in the Ag
 
 ## Limits and rollout
 
-- Synchronous `message:send` text only. No JSON-RPC, gRPC, streaming, push
-  notifications, file parts, task continuation, or durable A2A conversation
-  state is claimed. `contextId` is echoed, not stored.
-- Requests to `message:send` and `extendedAgentCard` must declare
-  `A2A-Version: 1.0`; unsupported or omitted versions receive a version error.
+- Default traffic uses synchronous `message:send` text responses. With
+  `AGENTICORG_A2A_STREAMING_ENABLED=true` (off by default),
+  `POST /api/v1/a2a/message:stream` provides Server-Sent Events streaming with
+  `FilePart`, `DataPart`, and `taskId` continuation, and `OutboundA2AClient`
+  allows authorized outbound calls to external A2A peers subject to SSRF egress
+  guards. No JSON-RPC, gRPC, or push-notification transport is claimed.
+  `contextId` is echoed on synchronous requests, not stored as durable A2A
+  state.
+- Requests to `message:send`, `message:stream`, and `extendedAgentCard` must
+  declare `A2A-Version: 1.0`; unsupported or omitted versions receive a version
+  error.
 - This is a protocol endpoint, not automatic distribution into ChatGPT,
   Claude, Gemini, Perplexity, Codex, Muse, Instinct, Dots, or any marketplace.
   Each client still needs configuration, permission to use the endpoint, and

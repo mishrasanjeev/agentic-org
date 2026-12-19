@@ -38,7 +38,7 @@ functional capabilities are covered, 97 are partial and 29 remain gaps.
 
 **Implemented** means a runtime path exists. **Configuration-dependent** means it also needs credentials, permissions, worker infrastructure or tenant settings. **Example** means a teaching scenario, not a pre-integrated solution. A listed connector, agent template, voice provider or channel is not proof of successful live execution in your workspace.
 
-Shopify read-only commerce sync and the signed Twilio voice runtime have specific implemented paths. Other commerce sources and voice-provider options do not automatically have equivalent runtime support. OACP buyer answers and prepared handoffs do not themselves create orders or collect money. Jev advisory integration is access-gated and is not an active production decision authority.
+Shopify read-only commerce sync, the signed Twilio voice runtime, streaming STT/TTS adapters and authenticated duplex voice sessions have implemented paths; provider-specific telephony, S2S realtime and opt-in Agent OS tools remain configuration- and flag-dependent. OACP buyer answers and prepared handoffs do not themselves create orders or collect money. Jev advisory integration is access-gated and is not an active production decision authority.
 
 ## Find the right screen
 
@@ -50,11 +50,14 @@ bypass permissions.
 | I want to... | Screen | Read first |
 | --- | --- | --- |
 | Choose a company | [Companies](https://app.agenticorg.ai/dashboard/companies) | [Workspace and roles](/docs/workspace-and-roles) |
-| Connect a model | [AI Credentials](https://app.agenticorg.ai/dashboard/settings/ai-credentials) | [Model setup](/docs/model-setup) |
+| Connect a model or voice provider | [AI Credentials](https://app.agenticorg.ai/dashboard/settings/ai-credentials) | [Model setup](/docs/model-setup) |
 | Find or create an agent | [Agents](https://app.agenticorg.ai/dashboard/agents) | [Create agents](/docs/create-agents) |
+| Chat with files, voice and threads | [Chat Workspace](https://app.agenticorg.ai/dashboard/chat) | [Run and chat](/docs/run-and-chat) |
 | Build from a procedure | [Create from SOP](https://app.agenticorg.ai/dashboard/agents/from-sop) | [Create agents](/docs/create-agents) |
 | Upload a document | [Knowledge Base](https://app.agenticorg.ai/dashboard/knowledge) | [Knowledge and OCR](/docs/knowledge-and-ocr) |
 | Connect a business service | [Connectors](https://app.agenticorg.ai/dashboard/connectors) | [Connectors](/docs/connectors) |
+| Manage custom HTTP/OpenAPI tools (off by default) | [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry) | [Agent OS tools](/docs/agent-os-tools) |
+| Browse or erase cognitive memories (off by default) | [Memory Console](https://app.agenticorg.ai/dashboard/memory) | [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms) |
 | Coordinate several steps | [Workflows](https://app.agenticorg.ai/dashboard/workflows) | [Workflows](/docs/workflows) |
 | Review proposed actions | [Approvals](https://app.agenticorg.ai/dashboard/approvals) | [Human review](/docs/approvals) |
 | Review business onboarding | [Governed cases](https://app.agenticorg.ai/dashboard/approvals/cases) | [Governed cases](/docs/governed-cases) |
@@ -74,6 +77,7 @@ bypass permissions.
 | Connect an external agent client | [A2A / MCP](https://app.agenticorg.ai/dashboard/integrations) | [API and clients](/docs/api-sdk-mcp) |
 | Create an API key | [Settings](https://app.agenticorg.ai/dashboard/settings) | [API and clients](/docs/api-sdk-mcp) |
 | Review subscription or usage | [Billing](https://app.agenticorg.ai/dashboard/billing) | [Billing and support](/docs/billing-and-support) |
+| Review spend operations (off by default) | [Spend Operations](https://app.agenticorg.ai/dashboard/spend) | [AI spend intelligence](/docs/ai-spend-intelligence) |
 | Review recorded agent cost | [Insights Finance view](https://app.agenticorg.ai/dashboard/insights?view=finance) | [Billing and support](/docs/billing-and-support) |
 
 ## When you get stuck

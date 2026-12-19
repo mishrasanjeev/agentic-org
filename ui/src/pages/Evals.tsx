@@ -663,6 +663,12 @@ export default function Evals() {
                   <span>Token spend per task, cost-per-resolution, and budget adherence relative to baselines.</span>
                 </li>
               </ul>
+              <p className="mt-4 text-sm text-slate-600">
+                When opt-in promotion gates are enabled, evaluation datasets pin the full{" "}
+                <code className="font-mono text-xs text-slate-800">agent_spec_hash</code> (prompt, model,
+                tools and behavior) and support tool-trajectory matching, HITL boundary assertions, speech
+                word-error-rate and voice-turn threshold checks, and multimodal extraction scoring.
+              </p>
             </div>
 
             <div>

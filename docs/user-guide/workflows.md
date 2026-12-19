@@ -41,10 +41,15 @@ Open the definition/detail page, supply the expected payload and start a run. In
 
 Test condition branches and review rejection as deliberately as the happy path. Use a missing document, unavailable connector, duplicate event and rejected approval. Check that no unauthorized next step runs after a refusal.
 
-## Schedules and recovery
+## Schedules, durable dispatch and parallel wavefronts
 
 Only schedule a workflow when the operator has confirmed worker/scheduler availability, timezone, frequency, permissions, retries and duplicate handling. A saved cron string is not proof that a background worker is deployed. Begin with a low-frequency schedule and inspect actual runs.
 
+Two opt-in runtime switches control multi-step execution behavior (both default off):
+
+- `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=true` routes workflow starts, HITL approval resumes and governed-case actions through Celery workers, carrying encrypted Grantex caller grant envelopes across async boundaries so delegated tool authority survives worker restarts.
+- `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED=true` executes independent steps in the same DAG wavefront concurrently under the tenant's authorization and budget caps. Adaptive replanning runs asynchronously within tenant scope with pre-LLM PII redaction and guardrails.
+
 Before rerunning, inspect whether any external step already completed. Resume at the documented safe step rather than replaying a money-moving or communication action blindly. Pause schedules during provider outages, schema changes and credential rotation where needed.
 
-Next: [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring), [Evaluation](/docs/evaluate-and-rollout).
+Next: [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms), [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring), [Evaluation](/docs/evaluate-and-rollout).

@@ -148,7 +148,7 @@ the [A2A guide](../docs/a2a-interoperability.md).
 
 | Resource | Methods |
 |----------|---------|
-| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `create(data)`, `generate(description, opts?)` |
+| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `stream(agentId, opts)` *(source)*, `create(data)`, `generate(description, opts?)` |
 | `client.connectors` | `list(category?)`, `get(id)` |
 | `client.sop` | `parseText(text, domain?)`, `deploy(config)` |
 | `client.a2a` | `agentCard()`, `agents()`, `standardAgentCard()`, `extendedAgentCard()`, `sendMessage()`, `createBuyerAccess()`, `revokeBuyerAccess()` |
@@ -156,10 +156,17 @@ the [A2A guide](../docs/a2a-interoperability.md).
 | `client.cases` | `submit(application, purpose, policyId?)`, `list({state?, limit?})`, `get(caseRef)`, `investigate(caseRef)` |
 | `client.workflows` | `templates()`, `list()`, `generate(description)`, `create(opts)`, `get(id)`, `run(id, opts?)`, `getRun(id)` |
 | `client.knowledge` | `search()`, `supportedTypes()`, `upload()`, `documents()`, `delete()`, `health()`, `stats()` |
-| `client.voice` | `status()`, `saveConfig()`, `testConnection()`, `runtimeHealth()`, `calls()`, `placeOutboundCall()` |
+| `client.voice` | `status()`, `saveConfig()`, `testConnection()`, `runtimeHealth()`, `calls()`, `placeOutboundCall()`, `createSession()` *(source)* |
 | `client.rpa` | `scripts()`, `history()`, `run()` |
 | `client.bridges` | `register()`, `list()`, `status()`, `route()`, `deregister()` |
 | `client.commerce` | seller onboarding, Shopify sync, artifact cache, buyer ask, protocol adapters, mandate evidence, purchase/POS preparation |
+| `client.media` *(source)* | `upload(file, filename?)`, `get(assetId)` |
+| `client.memory` *(source)* | `recall(subject, query?, limit?)`, `remember(data)`, `erase(subject)` |
+| `client.evals` *(source)* | `listDatasets()` |
+| `client.guardrails` *(source)* | `check(text, direction?)` |
+| `client.approvals` *(source)* | `listPending()` |
+| `client.toolRegistry` *(source)* | `list()`, `importOpenApi(spec, namePrefix?)` |
+| `client.spend` *(source)* | `status()`, `coverage()` |
 
 ```typescript
 const types = await client.knowledge.supportedTypes();
@@ -173,12 +180,21 @@ const answer = await client.commerce.ask({
   question: "Which variants are fresh and in stock?",
 });
 const voiceRuntime = await client.voice.runtimeHealth("agent-uuid");
+
+// Streaming agent run (repository source)
+for await (const event of client.agents.stream("agent-uuid", {
+  inputs: { prompt: "Summarize open exceptions" },
+})) {
+  console.log(event);
+}
 ```
 
 `placeOutboundCall`, `rpa.run`, `bridges.route`, Shopify sync, and provider
 verification are intentionally explicit because they may contact external
 systems or incur charges. Purchase/POS helpers prepare handoffs; provider and
-POS systems remain transaction authorities.
+POS systems remain transaction authorities. Resources marked *(source)* are in
+repository source; verify the installed npm version and target deployment
+feature flags before calling opt-in endpoints.
 
 ## Governed cases
 
