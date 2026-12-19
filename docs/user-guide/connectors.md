@@ -100,10 +100,14 @@ Open the agent configuration and select the appropriate connector and **Authoriz
 
 Health freshness and credential presence are readiness signals, not an error-budget or sustained-sync guarantee. Run representative volume tests before relying on a connection operationally.
 
+## Custom HTTP tools and semantic tool search (off by default)
+
+When a deployment enables both `AGENTICORG_TOOL_REGISTRY_ENABLED=true` and `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED=true` (both default off), tenant administrators can register tenant-KEK encrypted custom HTTPS/HMAC webhook tools or import OpenAPI 3.1 specifications on the [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry) screen (`/api/v1/tools/registry-http*` and `/api/v1/tools/registry-openapi/import`). For Remote MCP connections configured with OAuth 2.1 PKCE S256 credentials, the transport refreshes expiring access tokens before dispatch. For agents authorized on large toolsets, `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED=true` (off by default) exposes `discover_authorized_tools` to retrieve the top-K authorized tools per turn without widening permissions. See [Agent OS tools](/docs/agent-os-tools).
+
 ## Maintain and troubleshoot
 
 Rotate credentials through the approved secret path. Re-test after provider API, schema, scopes or tenant-binding changes. Monitor latency, failures and rate limits. Disable dependent schedules when the source contract changes.
 
 If company A works and company B does not, inspect binding before changing the code or copying IDs. If a custom URL is rejected by network policy, have security approve the legitimate endpoint; do not turn off SSRF or private-network protections.
 
-Next: [Workflows](/docs/workflows), [Model setup](/docs/model-setup), [BFSI reconciliation](/docs/bfsi-reconciliation).
+Next: [Agent OS tools](/docs/agent-os-tools), [Workflows](/docs/workflows), [Model setup](/docs/model-setup), [BFSI reconciliation](/docs/bfsi-reconciliation).

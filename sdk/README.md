@@ -163,6 +163,42 @@ or external actions.
 | `client.bridges` | register, list, status, route, deregister | Routes only to an authorized registered local bridge. |
 | `client.commerce` | seller onboarding, Shopify sync, artifact/cache, buyer ask, adapters, mandate evidence, purchase/POS preparation | Purchase and POS helpers prepare handoffs; provider/POS systems remain transaction authorities. |
 
+## Async client (`AsyncAgenticOrg`, repository source)
+
+Repository source includes an `httpx.AsyncClient`-backed `AsyncAgenticOrg`
+client with SSE run streaming and resources for MediaVault, duplex voice
+sessions, cognitive memory, evals, guardrails, HITL approvals, custom HTTP
+tool registry, and AI spend intelligence:
+
+```python
+from agenticorg import AsyncAgenticOrg
+
+async with AsyncAgenticOrg(
+    api_key="your-key",
+    base_url="https://your-reviewed-endpoint.example",
+) as client:
+    async for event in client.agents.stream(
+        agent_id="00000000-0000-0000-0000-000000000001",
+        inputs={"prompt": "Summarize open exceptions"},
+    ):
+        print(event)
+```
+
+| Async resource | Methods |
+|---|---|
+| `client.agents` | `list`, `run`, `stream` |
+| `client.media` | `upload`, `get` |
+| `client.voice` | `create_session` |
+| `client.memory` | `recall`, `remember`, `erase` |
+| `client.evals` | `list_datasets` |
+| `client.guardrails` | `check` |
+| `client.approvals` | `list_pending` |
+| `client.tool_registry` | `list`, `upsert_http_tool` |
+| `client.spend` | `status`, `coverage` |
+
+Confirm the installed wheel revision and backend feature flags before calling
+opt-in endpoints (`memory`, `tool_registry`, `spend`).
+
 ## Runtime examples
 
 ```python

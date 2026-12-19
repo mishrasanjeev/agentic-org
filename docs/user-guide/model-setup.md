@@ -12,13 +12,13 @@ Ask IT/security which providers, endpoints, regions and data classes are allowed
 
 1. Open **AI Provider Credentials** as an administrator.
 2. Choose **New Credential**.
-3. Select the provider and kind (for example LLM or embedding).
+3. Select the provider and kind: LLM, embedding, speech-to-text (`stt_sarvam`, `stt_deepgram`, `stt_azure`, `stt_google`), text-to-speech (`tts_sarvam`, `tts_cartesia`, `tts_elevenlabs`, `tts_azure`, `tts_openai`), or speech-to-speech realtime (`realtime_openai`, `realtime_gemini`).
 4. Enter the provider-issued key through the credential form, not an agent prompt or document.
 5. Use a meaningful label that identifies its purpose without revealing customer information.
 6. Supply the reviewed base URL where the provider requires it, such as Azure or an OpenAI-compatible endpoint.
-7. Save and use the supported credential test. Verify the response and scope instead of assuming save means ready.
+7. Save and use the supported credential test. Voice and realtime providers run DNS-pinned health probes against their configured endpoint; verify the response and scope instead of assuming save means ready.
 
-Credentials are stored through the platform's protected credential path. The form does not display the raw key again. Treat a masked entry as evidence of storage, not proof that every requested model is available.
+Credentials are stored through the platform's protected credential path. The form does not display the raw key again. Treat a masked entry as evidence of storage, not proof that every requested model or voice engine is available.
 
 ## Select a model and routing
 

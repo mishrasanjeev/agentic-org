@@ -22,13 +22,16 @@ The product facts endpoint is authoritative for the deployed version and current
 
 ## What AgenticOrg does
 
-- Runs built-in and tenant-created agents through authenticated APIs and a web application.
-- Orchestrates workflows, schedules, scoped tool calls, approvals, evaluations, and audit records.
-- Connects to native provider adapters and optional integration gateways when credentials and scopes are configured.
-- Provides REST, Python, TypeScript, CLI, MCP, and A2A interfaces.
-- Supports knowledge, reporting, notifications, voice, RPA, and local models when their services are configured.
+- Runs built-in and tenant-created agents through authenticated APIs, SSE streams, and a web application.
+- Provides an encrypted multi-thread multimedia Chat Workspace (/dashboard/chat) backed by per-asset AES-256-GCM MediaVault uploads, visual OCR PII masking, rich citations, and inline HITL cards.
+- Supports streaming STT/TTS across 24 locales, full-duplex voice sessions (cascaded governed and S2S realtime) with barge-in and DTMF step-up, plus signed Twilio and opt-in LiveKit SIP telephony when configured.
+- Orchestrates workflows, schedules, scoped tool calls, approvals, trajectory evaluations, and audit records.
+- Connects to native provider adapters, Remote MCP servers, and opt-in Agent OS tools (isolated Python/SQL sandbox, interactive Agentic Browser co-browse, semantic tool discovery, and encrypted custom OpenAPI/HMAC HTTP tools).
+- Ships opt-in 4-tier hybrid cognitive memory, context compaction, Grantex-attenuated specialist swarms, parallel workflow DAG wavefronts, semantic prompt-injection and NLI faithfulness guardrails, an encrypted Trace Payload Vault, and a live per-run cost circuit breaker (all off by default).
+- Provides REST, SSE, sync and async Python, TypeScript, CLI, MCP (stdio and opt-in Streamable HTTP), and A2A v1 (sync and opt-in SSE streaming) interfaces.
+- Supports knowledge, OCR, opt-in audio/video/VLM RAG extraction, reporting, notifications, RPA, and local models when their services are configured.
 - Supports Shopify read-only sync, OACP artifact caching, buyer-safe answers, public commerce surfaces, and non-executing handoff preparation.
-- Records AI spend per organisation unit when AI spend intelligence is enabled (off by default, API-only): usage records with server-side attribution, priced from rate cards and converted to INR, invoice reconciliation per billing month and a Gate 1 status.
+- Records AI spend per organisation unit when AI spend intelligence is enabled (off by default): usage records with server-side attribution, priced from rate cards and converted to INR, invoice reconciliation per billing month, Spend Operations status view, and a Gate 1 status.
 
 ## Boundaries
 
@@ -73,7 +76,11 @@ Pricing comes from core/billing/catalog.py. Infrastructure, model, provider, and
 - [Licensing and commercial use](https://agenticorg.ai/docs/licensing): the platform is under the Orchestrum Personal Use License 1.0, so only an individual's own personal use is free and any organisation needs a signed agreement with Orchestrum Technologies LLP; the SDKs and MCP server are Apache-2.0.
 - [User manual](https://agenticorg.ai/docs): task-based setup and operating guides, glossary, troubleshooting and five BFSI playbooks.
 - [Your first useful agent](https://agenticorg.ai/docs/first-agent): a bounded document-review exercise.
-- [Knowledge and OCR](https://agenticorg.ai/docs/knowledge-and-ocr): supported documents, extraction quality and source verification.
+- [Run agents and use chat](https://agenticorg.ai/docs/run-and-chat): encrypted multi-thread Chat Workspace, MediaVault uploads, SSE streaming and inline voice controls.
+- [Voice, speech-to-text and text-to-speech](https://agenticorg.ai/docs/voice): streaming STT/TTS across 24 locales, full-duplex voice sessions, barge-in, DTMF step-up, and Twilio or LiveKit telephony.
+- [Agent OS tools](https://agenticorg.ai/docs/agent-os-tools): opt-in isolated Python/SQL sandbox, interactive Agentic Browser co-browse, semantic tool search and custom OpenAPI/HMAC HTTP tools.
+- [Cognitive memory and attenuated swarms](https://agenticorg.ai/docs/cognitive-memory-and-swarms): opt-in 4-tier hybrid memory, context compaction, Grantex-attenuated swarms and parallel DAG wavefronts.
+- [Knowledge and OCR](https://agenticorg.ai/docs/knowledge-and-ocr): supported documents, extraction quality, opt-in multimodal RAG and source verification.
 - [BFSI business onboarding](https://agenticorg.ai/docs/bfsi-business-onboarding): evidence, screening review, human decision and signed handoff.
 - [BFSI reconciliation](https://agenticorg.ai/docs/bfsi-reconciliation): synthetic bank/ledger examples and reviewed exceptions.
 - [BFSI customer service](https://agenticorg.ai/docs/bfsi-customer-service): procedural support across chat and configured voice.

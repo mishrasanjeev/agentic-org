@@ -16,7 +16,7 @@ Open **Knowledge Base** in the authenticated workspace. The deployed supported-t
 | Other | RTF | Text parsing |
 | Images/scans | PNG, JPG/JPEG, TIF/TIFF, BMP, WEBP | OCR with confidence and page provenance |
 
-Audio and video are not document uploads. File size, pages, decompressed pixels and archive expansion are bounded. Do not bypass limits by renaming an unsupported file.
+By default, audio and video are not accepted as standard Knowledge Base document uploads. Operators can opt into multimodal ingestion and retrieval stages with separate switches (all default off): `AGENTICORG_RAG_AUDIO_ENABLED` (timed audio transcripts), `AGENTICORG_RAG_VIDEO_ENABLED` (timed video transcripts), `AGENTICORG_RAG_VLM_CAPTIONING_ENABLED` (vision-language chart and diagram captioning) and `AGENTICORG_RAG_CROSS_ENCODER_RERANK_ENABLED` (cross-encoder passage reranking). Agents can also query tenant knowledge directly through the built-in `knowledge_search` and `knowledge_get_excerpt` tools, and incremental connector sync keeps linked sources current. File size, pages, decompressed pixels and archive expansion are bounded. Do not bypass limits by renaming an unsupported file.
 
 ## Upload and verify
 

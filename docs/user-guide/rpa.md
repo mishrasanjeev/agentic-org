@@ -33,10 +33,14 @@ Confirm a worker/browser runtime is installed, reviewed schedule frequency and t
 
 Test a selector change, expired session, missing field, blocked destination, timeout and duplicate request. Keep screenshots and logs free of unnecessary customer data and secrets. Use protected credential custody, not source-code constants.
 
+## Interactive Agentic Browser (off by default)
+
+Where the platform operator turns on `AGENTICORG_AGENTIC_BROWSER_ENABLED=true` (off by default), authorized agents can also use interactive browser tools (`browser_navigate`, `browser_snapshot_dom`, `browser_act`, `browser_extract`, `browser_download`) instead of a static script. Every navigation enforces the SSRF egress guard, session storage-state is encrypted under tenant key custody, and login challenges, MFA prompts or CAPTCHAs halt the run with `status="human_cobrowse_required"` so a signed-in person completes the step rather than attempting evasion. See [Agent OS tools](/docs/agent-os-tools) for configuration and boundaries.
+
 ## Recover safely
 
 When a site changes, pause dependent schedules and inspect the changed contract. Do not blindly replay a possibly completed submit. Verify whether the target system already changed and use its documented recovery/idempotency path. A CAPTCHA or MFA step should move to an authorized human process, not an evasion mechanism.
 
 For BFSI, first use a read-only internal/test portal task with approved network and data access. A core banking or payments portal is not an appropriate target merely because it is reachable from a browser.
 
-Next: [Connectors](/docs/connectors), [Security and data](/docs/security-and-data), [Evaluation](/docs/evaluate-and-rollout).
+Next: [Agent OS tools](/docs/agent-os-tools), [Connectors](/docs/connectors), [Security and data](/docs/security-and-data), [Evaluation](/docs/evaluate-and-rollout).

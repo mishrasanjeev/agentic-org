@@ -66,6 +66,17 @@ The main feature switches that default to off are listed below; `core/config.py`
 | `AGENTICORG_PERSONALISATION_ENABLED` | Consent-checked personalisation |
 | `AGENTICORG_PAUSED_AGENTS_REFUSED` | Refusing runs, chats and workflow steps for paused agents |
 | `AGENTICORG_ROUTE_SCOPE_A2A_MCP` | Scope checks on the A2A task and MCP call routes |
+| `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED` | Routing workflow runs, HITL resumes and governed cases through Celery workers with Grantex caller grant envelopes |
+| `AGENTICORG_HEALTH_READINESS_503_ENABLED` | Returning HTTP 503 on `/api/v1/health` when PostgreSQL or Redis is unhealthy |
+| `AGENTICORG_DB_SESSION_TIMEOUTS_ENABLED` | Applying asyncpg statement, lock and idle-in-transaction timeouts (`AGENTICORG_DB_*_TIMEOUT_MS`) |
+| `AGENTICORG_MEDIA_MALWARE_SCAN_ENABLED`, `AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED` | External malware scanning on MediaVault uploads and Redis SSE event replay buffers (note: `AGENTICORG_MEDIA_VAULT_ENABLED`, `AGENTICORG_MULTIMODAL_INPUTS_ENABLED`, `AGENTICORG_STREAMING_RUNS_ENABLED`, `AGENTICORG_MULTIMEDIA_CHAT_ENABLED`, `AGENTICORG_VOICE_STREAMING_STT_ENABLED`, `AGENTICORG_VOICE_STREAMING_TTS_ENABLED` and `AGENTICORG_VOICE_DUPLEX_ENABLED` default to on for authenticated surfaces) |
+| `AGENTICORG_CHANNEL_MEDIA_ENABLED`, `AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`, `AGENTICORG_LIVEKIT_SIP_ENABLED` | Inbound/outbound voice notes on WhatsApp/Telegram/Messenger, Twilio Media Streams duplex WebSockets and LiveKit SIP trunk readiness |
+| `AGENTICORG_CODE_SANDBOX_ENABLED`, `AGENTICORG_AGENTIC_BROWSER_ENABLED`, `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED`, `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED` | Isolated Python/SQL sandbox, interactive Agentic Browser tools, semantic top-K tool discovery and custom OpenAPI/HMAC HTTP tools (custom HTTP tools also require `AGENTICORG_TOOL_REGISTRY_ENABLED`) — see [Agent OS tools](/docs/agent-os-tools) |
+| `AGENTICORG_RAG_AUDIO_ENABLED`, `AGENTICORG_RAG_VIDEO_ENABLED`, `AGENTICORG_RAG_VLM_CAPTIONING_ENABLED`, `AGENTICORG_RAG_CROSS_ENCODER_RERANK_ENABLED` | Timed audio/video transcript extraction, VLM chart/diagram captioning and cross-encoder reranking in Knowledge Base |
+| `AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED`, `AGENTICORG_MEMORY_REFLECTOR_ENABLED`, `AGENTICORG_CONTEXT_COMPACTION_ENABLED` | 4-tier hybrid cognitive memory, async post-run memory reflection (also requires `AGENTICORG_RUNTIME_MEMORY_ENABLED`) and rolling context compaction — see [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms) |
+| `AGENTICORG_AGENT_SWARM_DELEGATION_ENABLED`, `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED` | Attenuated Grantex specialist sub-agent delegation and concurrent workflow DAG wavefront execution |
+| `AGENTICORG_A2A_STREAMING_ENABLED`, `AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED` | A2A v1.0 `POST /api/v1/a2a/message:stream` SSE and native MCP Streamable HTTP `POST /api/v1/mcp/stream` |
+| `AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED`, `AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED`, `AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED` | Multilingual/base64 prompt-injection and NLI faithfulness guardrails, admin-only encrypted Trace Payload Vault and live mid-run USD/token cost circuit breaker |
 
 ## Release handoff
 

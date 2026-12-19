@@ -32,7 +32,7 @@ Administrators manage prompt templates on **Prompt Templates**. Three panels on 
 | Evaluation datasets | `AGENTICORG_EVALS_V2_ENABLED` | Versioned tenant datasets that can be run and compared run by run |
 | Compare models | `AGENTICORG_PROMPT_COMPARE_ENABLED` | One prompt run against several models side by side; these are real, billed model calls |
 
-With `AGENTICORG_EVAL_PROMOTION_GATE_ENABLED` on (off by default), an agent that declares an evaluation gate is not promoted or resumed to active until its prompt has a stored run on the gate's dataset version that meets the gate's pass rate without regressing beyond its allowance. The **Agent Catalogue** screen lists each agent's registry card and lifecycle state when the agent registry is on (`AGENTICORG_AGENT_REGISTRY_ENABLED`, off by default); otherwise it says the registry is off in this deployment.
+With `AGENTICORG_EVAL_PROMOTION_GATE_ENABLED` on (off by default), an agent that declares an evaluation gate is not promoted or resumed to active until its prompt and full `agent_spec_hash` (model, tools, prompt and behavior configuration) have a stored run on the gate's dataset version that meets the gate's pass rate without regressing beyond its allowance. Beyond single-turn output checks, the evaluation scorers (`core/evals/trajectory.py`) cover tool-trajectory matching, HITL boundary assertions, speech word-error-rate and voice-turn threshold checks, and multimodal extraction accuracy against reference fixtures. The **Agent Catalogue** screen lists each agent's registry card and lifecycle state when the agent registry is on (`AGENTICORG_AGENT_REGISTRY_ENABLED`, off by default); otherwise it says the registry is off in this deployment.
 
 ## Move to a limited pilot
 

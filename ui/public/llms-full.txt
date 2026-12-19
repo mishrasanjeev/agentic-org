@@ -144,16 +144,18 @@ results independently and preserve PII protections while diagnosing it. See the
 [bounded production acceptance runbook](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/runbooks/production_smoke.md#bounded-real-reasoning-acceptance).
 
 The production platform currently includes governed agent/workflow execution,
-document ingestion with scanned-document OCR, signed Twilio voice with
-provider-managed STT/TTS, tenant-scoped browser RPA, Python and TypeScript SDKs,
-MCP/A2A surfaces, and the bounded Shopify-to-OACP commerce runtime. See the
-[current product status](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/PRODUCT_STATUS.md) for the exact shipped,
+durable multimedia chat threads with tenant-isolated MediaVault uploads and
+Server-Sent Events streaming, document ingestion with scanned-document OCR,
+signed Twilio voice with provider-managed STT/TTS plus opt-in streaming STT/TTS
+and full-duplex voice sessions, tenant-scoped browser RPA, Python and TypeScript
+SDKs, MCP/A2A surfaces, and the bounded Shopify-to-OACP commerce runtime. See
+the [current product status](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/PRODUCT_STATUS.md) for the exact shipped,
 configuration-dependent, and not-shipped boundaries.
 
 External actions remain explicit. A voice provider, connector, browser script,
-buyer channel, payment rail, merchant system, or POS path is usable only when
-the target tenant has the required credentials, scopes, configuration, and
-provider approval.
+sandbox, buyer channel, payment rail, merchant system, or POS path is usable
+only when the target tenant has the required credentials, scopes,
+configuration, and provider approval.
 
 ### Governed business cases
 
@@ -266,16 +268,18 @@ the [feature reference](https://github.com/mishrasanjeev/agentic-org/blob/main/d
 
 | Area | Current implementation |
 | --- | --- |
-| Agent runtime | FastAPI and LangGraph runtime with model routing, tool invocation, confidence handling, retry policy, and persisted execution state |
+| Agent runtime | FastAPI and LangGraph runtime with model routing, capability-aware multimodal `ContentBlock` routing, SSE run streaming, tool invocation, confidence handling, retry policy, and persisted execution state |
+| Multimedia chat and MediaVault | Durable, owner-isolated encrypted chat threads (`/dashboard/chat`), tenant-isolated `MediaVault` uploads with per-asset AES-256-GCM DEKs and visual OCR PII masking, Markdown/charts/citations, and inline HITL review cards |
 | Agent authoring | Built-in agent definitions, custom agents, prompt templates, organization hierarchy, and a no-code UI |
-| Workflows | Workflow definitions, runs, schedules, conditions, approvals, and audit events |
-| Governance | Tenant and role boundaries, scoped tools, human-in-the-loop queues, shadow evaluation, policy checks, and kill-switch patterns |
-| Integrations | Native connector registry plus optional integration gateways; actual availability depends on credentials, scopes, provider access, and tenant configuration |
-| Knowledge and channels | Native and OCR document ingestion/search, reports, notifications, signed Twilio voice calls, RPA, and other configured channels |
-| Developer access | REST API, Python SDK and CLI, TypeScript SDK, MCP server, legacy A2A-shaped task APIs, and source-implemented A2A v1 HTTP+JSON synchronous text |
+| Workflows | Workflow definitions, durable runs, schedules, conditions, approvals, async tenant-scoped replanner, opt-in durable Celery workflow dispatch, opt-in concurrent DAG wavefronts, and audit events |
+| Governance | Tenant and role boundaries, scoped tools, human-in-the-loop queues, shadow evaluation with `agent_spec_hash` pinning and trajectory/voice/multimodal scorers, opt-in semantic guardrails, encrypted Trace Payload Vault, live cost circuit breaking, policy checks, and operator override patterns |
+| Agent OS and memory | Opt-in isolated Python/SQL analytics sandbox, interactive agentic browser with co-browse handoff, semantic tool discovery, custom OpenAPI 3.1 / HMAC HTTPS tool registry (`/dashboard/tool-registry`), 4-tier hybrid cognitive memory (`/dashboard/memory`), rolling context compaction, and Grantex-attenuated specialist swarms |
+| Integrations | Native connector registry plus optional integration gateways and Remote MCP Streamable HTTP with OAuth 2.1 PKCE refresh; actual availability depends on credentials, scopes, provider access, and tenant configuration |
+| Knowledge and channels | Native and OCR document ingestion/search with built-in RAG tools, opt-in audio/video/VLM/reranker RAG, reports, notifications, signed Twilio voice plus streaming STT/TTS (24 locales) and full-duplex voice sessions, RPA, and other configured channels |
+| Developer access | REST API, Python SDK (`AgenticOrg` + `AsyncAgenticOrg`) and CLI, TypeScript SDK, MCP server, legacy A2A-shaped task APIs, A2A v1 HTTP+JSON synchronous text plus opt-in A2A SSE streaming and opt-in native MCP Streamable HTTP |
 | Commerce | Merchant-scoped Shopify read-only sync, OACP artifact intake/cache, buyer-safe answers, public catalog surfaces, prepared provider or POS handoffs, and flag-gated UCP and ACP surfaces (ACP feed, checkout sessions and order events) |
 | Operations | PostgreSQL, Redis, object storage, observability hooks, migrations, security checks, and Cloud Run deployment tooling |
-| AI spend intelligence | Off by default; API-only organisation tree, source mappings, rate cards, FX to INR, commitments, attributed usage records for model calls and non-token usage, daily rollups, coverage, invoice reconciliation, maker-checker acceptance, and the Gate 1 status |
+| AI spend intelligence | Off by default; API-only Phase 1 organisation tree, source mappings, rate cards, FX to INR, commitments, attributed usage records for model calls and non-token usage, daily rollups, coverage, invoice reconciliation, maker-checker acceptance, and Gate 1 status; opt-in `/dashboard/spend` Spend Operations view and live cost circuit breaker |
 
 A source definition is not evidence that a specific tenant has connected the provider or enabled write access. The Connectors page now separates registration from configured credentials and a recent, stale, failed, or missing health check. That evidence does not verify provider scopes, API contract coverage, sustained sync, or an error budget. Connector actions still require approved credentials, scopes, policies, and provider availability.
 
@@ -284,13 +288,14 @@ A source definition is not evidence that a specific tenant has connected the pro
 ### Implemented in the platform
 
 - Agent definitions and tenant-created agents
-- Agent and workflow execution through authenticated APIs
+- Agent and workflow execution through authenticated APIs, including Server-Sent Events run and chat streaming
+- Durable, owner-isolated multimedia chat threads (`/dashboard/chat`) and tenant-isolated `MediaVault` uploads
 - Human approval queues and configurable escalation conditions
 - Audit records for governed runtime activity
 - Prompt templates, organization structure, and role-aware application views
 - Native connector definitions and a scoped tool gateway
 - Public A2A and MCP discovery with authenticated execution paths
-- Python and TypeScript client packages plus an MCP server package
+- Python (`AgenticOrg` and `AsyncAgenticOrg`) and TypeScript client packages plus an MCP server package
 - Hosted billing limits and checkout integration
 - OACP commerce configuration, Shopify read-only sync, artifact caching, buyer channels, and safe handoff preparation
 
@@ -299,14 +304,30 @@ A source definition is not evidence that a specific tenant has connected the pro
 - LLM calls require a configured supported model provider or a local model runtime.
 - Each connector requires provider credentials, tenant authorization, and the relevant scopes. Follow the [connector setup guide](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/user-guide/connectors.md) for native registry names, credential fields, health checks, and the rollout-gated catalog prefill. A registered row is not proof of a live provider connection.
 - Composio is an optional integration gateway; its catalog is not the same as the native connector registry.
-- Document OCR ships with Tesseract, Poppler, and LibreOffice in the production image. See [Knowledge ingestion](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/knowledge-ingestion.md).
-- The production voice path uses signed Twilio webhooks with provider-managed STT/TTS and encrypted transcript storage. See [Voice runtime](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/voice-runtime.md).
+- Document OCR ships with Tesseract, Poppler, and LibreOffice in the production image. Opt-in audio/video transcript ingestion, VLM chart captioning, and cross-encoder reranking remain off by default (`AGENTICORG_RAG_*`). See [Knowledge ingestion](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/knowledge-ingestion.md).
+- The production voice path uses signed Twilio webhooks with provider-managed STT/TTS and encrypted transcript storage, alongside pluggable async STT/TTS across 24 locales and full-duplex voice-to-voice sessions (`cascaded_governed` and `s2s_realtime` with DTMF step-up and Hindi/Indic spoken PII redaction). Bidirectional Twilio Media Streams (`AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`), LiveKit SIP (`AGENTICORG_LIVEKIT_SIP_ENABLED`), and channel voice notes (`AGENTICORG_CHANNEL_MEDIA_ENABLED`) are off by default. See [Voice runtime](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/voice-runtime.md).
 - Jev/System One support is implemented as an advisory, shadow-ready integration, but TypeSafe enrollment is currently closed to new users. Production remains `off` until TypeSafe access is granted and a measured evaluation is approved. See [Jev integration](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/jev-agenticorg-integration.md).
 - The public [evaluation page](https://agenticorg.ai/evals) exposes a read-only Jev shadow plan: synthetic corpus coverage, bounded sampling and budget controls, and explicit review gates. It does not call Jev or enable active routing.
 - The measured Jev shadow runner is explicit and local: `python scripts/run_jev_shadow_evaluation.py --dry-run`; `--live` requires a TypeSafe-issued `TYPESAFE_API_KEY`, bounded gates, and an operator-approved output path. Do not invent, commit, or paste a key into the repository.
 - Browser automation includes tenant-scoped scripts, schedules, durable history,
-  and approved-domain egress controls. A run remains an explicit external
+  and approved-domain egress controls. Interactive agentic browser tools with
+  human co-browse handoff ship off by default
+  (`AGENTICORG_AGENTIC_BROWSER_ENABLED`). A run remains an explicit external
   action. See [RPA runtime](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/rpa-runtime.md).
+- Agent OS tools (isolated Python/SQL sandbox `AGENTICORG_CODE_SANDBOX_ENABLED`,
+  semantic tool discovery `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED`, custom
+  OpenAPI 3.1 / HMAC HTTPS tools `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED`),
+  cognitive memory (`AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED`,
+  `AGENTICORG_MEMORY_REFLECTOR_ENABLED`, `AGENTICORG_CONTEXT_COMPACTION_ENABLED`),
+  attenuated specialist swarms (`AGENTICORG_AGENT_SWARM_DELEGATION_ENABLED`),
+  parallel DAG wavefronts (`AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED`),
+  A2A SSE streaming (`AGENTICORG_A2A_STREAMING_ENABLED`), native MCP Streamable
+  HTTP (`AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED`), semantic guardrails
+  (`AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED`), encrypted Trace Payload Vault
+  (`AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED`), and live cost circuit breaking
+  (`AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED`) ship off by default. See
+  [Agent OS tools](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/user-guide/agent-os-tools.md) and
+  [Cognitive memory and swarms](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/user-guide/cognitive-memory-and-swarms.md).
 - Outbound notifications and local-model profiles require their supporting services.
 - The UCP business profile (`/.well-known/ucp`, UCP 2026-04-08 and 2026-08-25) with catalog search
   and lookup and store locations is off by default (`AGENTICORG_UCP_PROFILE_ENABLED`). It serves a merchant
@@ -468,10 +489,13 @@ A2A Agent Card discovery path.
 | POST /acp/checkout_sessions, GET/POST /acp/checkout_sessions/{id}, /complete, /cancel | ACP checkout sessions on a merchant's verified serving host (off by default) | Tenant API key issued to the agent platform (`acp:read` / `acp:write`) |
 | GET /api/v1/a2a/extendedAgentCard | Merchant-specific seller card | Merchant-issued buyer credential; the agent's RFC 9421 signature is verified (logged, or required in `enforce` mode) |
 | POST /api/v1/a2a/message:send | A2A v1 synchronous text request | Buyer credential for seller Q&A, or scoped tenant credential for non-commerce agents; the agent's RFC 9421 signature is verified (logged, or required in `enforce` mode) |
+| POST /api/v1/a2a/message:stream | Opt-in A2A v1.0 SSE streaming with `FilePart`, `DataPart`, and `taskId` continuation (`AGENTICORG_A2A_STREAMING_ENABLED`, off by default) | Buyer credential or scoped tenant credential; RFC 9421 signature verified |
 | GET /api/v1/public/commerce/sellers/{merchant_id}/... | Public buyer-safe seller page, catalog, product, schema.org, sitemap and llms.txt (merchant opt-in) | Public; the agent's RFC 9421 signature is verified (logged, or required in `enforce` mode) |
 | GET /api/v1/a2a/agent-card | Legacy AgenticOrg discovery card; not A2A v1 | Public |
 | GET /api/v1/a2a/.well-known/agent.json | Legacy discovery alias; not A2A v1 | Public |
 | GET /api/v1/mcp/tools | MCP-compatible agent discovery | Public |
+| POST /api/v1/mcp/stream | Opt-in native MCP Streamable HTTP (`2025-03-26`) endpoint (`AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED`, off by default) | Authenticated and scoped |
+| `/api/v1/media/*`, `/api/v1/chat/threads*`, `/api/v1/agents/{id}/run:stream`, `/api/v1/voice/*`, `WS /api/v1/ws/voice/*`, `/api/v1/tools/registry-http*`, `/api/v1/traces/vault*` | MediaVault, multimedia chat threads, SSE run streaming, streaming STT/TTS and duplex voice sessions, opt-in custom HTTP tools, and opt-in Trace Payload Vault | Authenticated and scoped (tenant-RLS; opt-in routes require their feature flag) |
 | Agent, workflow, tool, billing, and commerce mutations | Tenant operations | Authenticated and scoped |
 
 Interactive OpenAPI documentation is available from the API service when enabled by the deployment. The detailed route inventory is maintained in [docs/route_inventory.json](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/route_inventory.json), and narrative API documentation is in [docs/api-reference.md](https://github.com/mishrasanjeev/agentic-org/blob/main/docs/api-reference.md).
@@ -493,11 +517,14 @@ See [sdk/README.md](https://github.com/mishrasanjeev/agentic-org/blob/main/sdk/R
     agenticorg a2a card
 
 SDK `0.4.0` covers agents, workflows, connector diagnostics, knowledge/OCR,
-voice, RPA, local bridges, and the seller-commerce runtime. External-action
-methods such as outbound calls, RPA runs, connector sync, and bridge routing
-remain explicit calls and still require tenant authorization. Server features
-may require a newer deployment than the installed client, so consumers should
-check package and server release notes.
+voice, RPA, local bridges, and the seller-commerce runtime. Repository source
+also includes `AsyncAgenticOrg` with streaming runs (`agents.stream`) and
+`media`, `voice.create_session`, `memory`, `evals`, `guardrails`, `approvals`,
+`tool_registry`, and `spend` resources. External-action methods such as
+outbound calls, RPA runs, connector sync, and bridge routing remain explicit
+calls and still require tenant authorization. Server features may require a
+newer deployment than the installed client, so relying parties should check
+package and server release notes.
 
 ### TypeScript SDK
 
@@ -506,7 +533,9 @@ See [sdk-ts/README.md](https://github.com/mishrasanjeev/agentic-org/blob/main/sd
     npm install agenticorg-sdk
 
 The TypeScript `0.4.0` resource surface mirrors the Python runtime coverage,
-including knowledge/OCR, voice, RPA, bridges, and commerce preparation APIs.
+including knowledge/OCR, voice, RPA, bridges, and commerce preparation APIs;
+repository source also adds `agents.stream`, `voice.createSession`, `media`,
+`memory`, `evals`, `guardrails`, `approvals`, `toolRegistry`, and `spend`.
 
 ### MCP server
 
@@ -855,12 +884,14 @@ These names are parsed from connectors. A listing does not prove credentials, su
 - [AI providers and model setup](https://agenticorg.ai/docs/model-setup): Configure provider credentials, select models, control routing and costs, and diagnose tenant or company credential problems.
 - [Model Gateway, routing and limits](https://agenticorg.ai/docs/model-gateway): Create scoped routing and access policies, dry-run decisions, manage limits, and interpret model-call records and cost estimates.
 - [Create and manage agents](https://agenticorg.ai/docs/create-agents): Use natural-language drafts or manual setup; configure persona, tools, prompts, behavior, visibility and shadow evaluation.
-- [Run agents and use chat](https://agenticorg.ai/docs/run-and-chat): Supply clear inputs, preserve company context, read run outcomes and handle refusals without assuming an external action happened.
-- [Knowledge Base and scanned documents](https://agenticorg.ai/docs/knowledge-and-ocr): Upload supported documents, understand OCR and extraction quality, handle duplicates, and validate source-grounded search.
+- [Run agents and use chat](https://agenticorg.ai/docs/run-and-chat): Use the encrypted multi-thread Chat Workspace, MediaVault uploads, SSE streaming and inline voice controls while preserving company context and review boundaries.
+- [Knowledge Base and scanned documents](https://agenticorg.ai/docs/knowledge-and-ocr): Upload supported documents, understand OCR and optional multimodal RAG extraction, handle duplicates, and validate source-grounded search.
 - [Connect business systems](https://agenticorg.ai/docs/connectors): Register a connector, bind credentials to the correct scope, verify health and permissions, and grant only the tools your agent needs.
-- [Build and run workflows](https://agenticorg.ai/docs/workflows): Turn a process into reviewed steps, conditions, approvals and durable runs; test failures before enabling schedules.
-- [Voice, speech-to-text and text-to-speech](https://agenticorg.ai/docs/voice): Configure the signed Twilio runtime, validate speech turns and call history, and test calls only with approved destinations.
-- [Browser RPA and schedules](https://agenticorg.ai/docs/rpa): Run reviewed browser scripts with approved domains, inspect durable history, and resume from a reviewed step after target-site changes.
+- [Build and run workflows](https://agenticorg.ai/docs/workflows): Turn a process into reviewed steps, conditions, approvals, durable Celery dispatch and optional parallel DAG wavefronts before enabling schedules.
+- [Voice, speech-to-text and text-to-speech](https://agenticorg.ai/docs/voice): Configure streaming STT and TTS across 24 locales, full-duplex voice-to-voice sessions with barge-in and DTMF step-up, and signed Twilio or LiveKit telephony.
+- [Browser RPA and schedules](https://agenticorg.ai/docs/rpa): Run reviewed browser scripts with approved domains, opt into interactive Agentic Browser co-browse tools, and inspect durable history.
+- [Agent OS tools: sandbox, browser and custom HTTP](https://agenticorg.ai/docs/agent-os-tools): Configure opt-in isolated Python and read-only SQL sandboxes, interactive Agentic Browser co-browse tools, semantic tool discovery and custom OpenAPI or HMAC HTTP tools.
+- [Cognitive memory and attenuated swarms](https://agenticorg.ai/docs/cognitive-memory-and-swarms): Enable opt-in 4-tier hybrid memory with temporal superseding and quarantine, context compaction, Grantex-attenuated specialist swarms and parallel DAG wavefronts.
 - [Industry packs and business dashboards](https://agenticorg.ai/docs/industry-packs): Use available packs as reviewed starting points and understand the finance, HR, marketing, operations and partner workspaces.
 - [Approvals and human review](https://agenticorg.ai/docs/approvals): Review evidence and permissions before a decision, handle escalations, and distinguish workflow approvals from governed-case decisions.
 - [Governed business onboarding cases](https://agenticorg.ai/docs/governed-cases): Investigate a business, inspect cited evidence and deterministic policy scores, review screening proposals, and request a human decision.
@@ -1060,7 +1091,7 @@ functional capabilities are covered, 97 are partial and 29 remain gaps.
 
 **Implemented** means a runtime path exists. **Configuration-dependent** means it also needs credentials, permissions, worker infrastructure or tenant settings. **Example** means a teaching scenario, not a pre-integrated solution. A listed connector, agent template, voice provider or channel is not proof of successful live execution in your workspace.
 
-Shopify read-only commerce sync and the signed Twilio voice runtime have specific implemented paths. Other commerce sources and voice-provider options do not automatically have equivalent runtime support. OACP buyer answers and prepared handoffs do not themselves create orders or collect money. Jev advisory integration is access-gated and is not an active production decision authority.
+Shopify read-only commerce sync, the signed Twilio voice runtime, streaming STT/TTS adapters and authenticated duplex voice sessions have implemented paths; provider-specific telephony, S2S realtime and opt-in Agent OS tools remain configuration- and flag-dependent. OACP buyer answers and prepared handoffs do not themselves create orders or collect money. Jev advisory integration is access-gated and is not an active production decision authority.
 
 #### Find the right screen
 
@@ -1072,11 +1103,14 @@ bypass permissions.
 | I want to... | Screen | Read first |
 | --- | --- | --- |
 | Choose a company | [Companies](https://app.agenticorg.ai/dashboard/companies) | [Workspace and roles](/docs/workspace-and-roles) |
-| Connect a model | [AI Credentials](https://app.agenticorg.ai/dashboard/settings/ai-credentials) | [Model setup](/docs/model-setup) |
+| Connect a model or voice provider | [AI Credentials](https://app.agenticorg.ai/dashboard/settings/ai-credentials) | [Model setup](/docs/model-setup) |
 | Find or create an agent | [Agents](https://app.agenticorg.ai/dashboard/agents) | [Create agents](/docs/create-agents) |
+| Chat with files, voice and threads | [Chat Workspace](https://app.agenticorg.ai/dashboard/chat) | [Run and chat](/docs/run-and-chat) |
 | Build from a procedure | [Create from SOP](https://app.agenticorg.ai/dashboard/agents/from-sop) | [Create agents](/docs/create-agents) |
 | Upload a document | [Knowledge Base](https://app.agenticorg.ai/dashboard/knowledge) | [Knowledge and OCR](/docs/knowledge-and-ocr) |
 | Connect a business service | [Connectors](https://app.agenticorg.ai/dashboard/connectors) | [Connectors](/docs/connectors) |
+| Manage custom HTTP/OpenAPI tools (off by default) | [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry) | [Agent OS tools](/docs/agent-os-tools) |
+| Browse or erase cognitive memories (off by default) | [Memory Console](https://app.agenticorg.ai/dashboard/memory) | [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms) |
 | Coordinate several steps | [Workflows](https://app.agenticorg.ai/dashboard/workflows) | [Workflows](/docs/workflows) |
 | Review proposed actions | [Approvals](https://app.agenticorg.ai/dashboard/approvals) | [Human review](/docs/approvals) |
 | Review business onboarding | [Governed cases](https://app.agenticorg.ai/dashboard/approvals/cases) | [Governed cases](/docs/governed-cases) |
@@ -1096,6 +1130,7 @@ bypass permissions.
 | Connect an external agent client | [A2A / MCP](https://app.agenticorg.ai/dashboard/integrations) | [API and clients](/docs/api-sdk-mcp) |
 | Create an API key | [Settings](https://app.agenticorg.ai/dashboard/settings) | [API and clients](/docs/api-sdk-mcp) |
 | Review subscription or usage | [Billing](https://app.agenticorg.ai/dashboard/billing) | [Billing and support](/docs/billing-and-support) |
+| Review spend operations (off by default) | [Spend Operations](https://app.agenticorg.ai/dashboard/spend) | [AI spend intelligence](/docs/ai-spend-intelligence) |
 | Review recorded agent cost | [Insights Finance view](https://app.agenticorg.ai/dashboard/insights?view=finance) | [Billing and support](/docs/billing-and-support) |
 
 #### When you get stuck
@@ -1463,9 +1498,11 @@ For inbound email, create a Mailgun receiving domain, configure the DNS records 
 
 For outbound email, configure the existing email connector with your own OAuth or provider credential, bind it to the agent and review tool permissions. Inbound receipt does not automatically grant an agent permission to send mail. Start with a dedicated test mailbox and consented recipients.
 
-#### Voice and telephone calls
+#### Voice, voice notes and telephone calls
 
 Open **Voice and calls** as an administrator and select the existing voice-enabled agent setup. Create a Twilio account, obtain a voice-capable number, and configure its inbound Voice URL as shown by the voice setup. Save the account credential and configure the supported speech-to-text and text-to-speech providers. Use trial/test destinations first. AgenticOrg's voice path checks signed callbacks and preserves outbound-call approval controls.
+
+For WhatsApp, Telegram and Messenger channels, inbound voice notes and spoken replies ship behind the opt-in `AGENTICORG_CHANNEL_MEDIA_ENABLED` flag (off by default): when enabled, incoming audio is stored in MediaVault, transcribed through the configured STT adapter and routed through the same agent, approval and redaction boundaries as text turns. Full-duplex Twilio Media Streams (`AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`) and LiveKit SIP (`AGENTICORG_LIVEKIT_SIP_ENABLED`) likewise remain off by default; see [Voice, speech-to-text and text-to-speech](/docs/voice).
 
 Telephony, speech recognition and speech synthesis have separate permissions, quotas and charges. Do not assume that saving a credential proves recognition accuracy or call delivery. Arrange a test number you own or are authorized to call, approve the destination explicitly and run the voice test with that account. No paid call should be made to an unapproved destination. See [Twilio Voice](https://www.twilio.com/docs/voice).
 
@@ -1525,7 +1562,14 @@ Recorded outcome | Inspect the result and authoritative downstream confirmation.
 | Artifact | Source-linked, bounded evidence or capability metadata | Not transaction authority by itself |
 | TTL / freshness | How long evidence may be reused and how current it is | A valid signature does not make old inventory current |
 | OACP | Agentic commerce trust and interoperability work | Not a claim of adopted public standardization |
-| MCP / A2A | Integration and discovery surfaces for agents/tools | Not automatic inclusion in every AI marketplace |
+| MCP / A2A | Integration and discovery surfaces for agents/tools (including opt-in streaming) | Not automatic inclusion in every AI marketplace |
+| MediaVault | Tenant-isolated encrypted upload store (per-asset AES-256-GCM key wrapped under tenant KEK, EXIF stripping, magic-byte checks) | Not an unauthenticated public file bucket |
+| Chat Workspace | Multi-thread encrypted multimedia chat (`/dashboard/chat`) with SSE streaming, attachments, citations and inline HITL cards | Separate from public sample Playground turns |
+| Full-duplex voice session | Bidirectional speech conversation (`cascaded_governed` or `s2s_realtime`) with barge-in, spoken PII redaction and DTMF step-up | Provider telephony or S2S keys still require explicit configuration |
+| Cognitive memory | Opt-in 4-tier tenant-scoped memory with hybrid recall, temporal superseding and untrusted-content quarantine | Does not bypass tenant isolation or write-scope permissions |
+| Attenuated swarm | Opt-in multi-agent delegation where each specialist receives intersected Grantex scopes, carved budget and bounded depth | A child agent can never escalate beyond its parent grant |
+| Trace Payload Vault | Opt-in admin-only encrypted diagnostic trace store (`/api/v1/traces/vault`) with hard purge | Separate from the immutable audit log |
+| Live cost circuit breaker | Opt-in mid-run guard enforcing per-run USD and token ceilings before further model or tool steps | Not a substitute for provider-side billing alerts |
 
 #### Who owns what in commerce
 
@@ -1557,13 +1601,13 @@ Ask IT/security which providers, endpoints, regions and data classes are allowed
 
 1. Open **AI Provider Credentials** as an administrator.
 2. Choose **New Credential**.
-3. Select the provider and kind (for example LLM or embedding).
+3. Select the provider and kind: LLM, embedding, speech-to-text (`stt_sarvam`, `stt_deepgram`, `stt_azure`, `stt_google`), text-to-speech (`tts_sarvam`, `tts_cartesia`, `tts_elevenlabs`, `tts_azure`, `tts_openai`), or speech-to-speech realtime (`realtime_openai`, `realtime_gemini`).
 4. Enter the provider-issued key through the credential form, not an agent prompt or document.
 5. Use a meaningful label that identifies its purpose without revealing customer information.
 6. Supply the reviewed base URL where the provider requires it, such as Azure or an OpenAI-compatible endpoint.
-7. Save and use the supported credential test. Verify the response and scope instead of assuming save means ready.
+7. Save and use the supported credential test. Voice and realtime providers run DNS-pinned health probes against their configured endpoint; verify the response and scope instead of assuming save means ready.
 
-Credentials are stored through the platform's protected credential path. The form does not display the raw key again. Treat a masked entry as evidence of storage, not proof that every requested model is available.
+Credentials are stored through the platform's protected credential path. The form does not display the raw key again. Treat a masked entry as evidence of storage, not proof that every requested model or voice engine is available.
 
 #### Select a model and routing
 
@@ -1750,17 +1794,25 @@ Next: [Run and chat](/docs/run-and-chat), [Workflows](/docs/workflows), [Evaluat
 ### Run agents and use chat
 
 URL: https://agenticorg.ai/docs/run-and-chat
-Audience: Operators. Reviewed: 2026-10-11.
+Audience: Operators. Reviewed: 2026-12-19.
 
 #### Choose the right entry point
 
-Use the agent detail screen for a targeted run, the authenticated chat panel for conversational tasks, or a reviewed workflow for a repeatable multi-step process. The public **Playground** is illustrative sample content; it is not a production customer transaction.
+Use the **Chat Workspace** (`/dashboard/chat`) for multi-thread multimedia conversations, the slide-out chat panel on any dashboard screen for quick questions, the agent detail screen for a targeted run, or a reviewed workflow for a repeatable multi-step process. The public **Playground** is illustrative sample content; it is not a production customer transaction.
 
 Some roles cannot execute chat or agent runs even if they can inspect evidence. If the control is absent, check permissions with your administrator rather than using a colleague's credentials.
 
+#### Multimedia Chat Workspace and MediaVault
+
+The **Chat Workspace** (`/dashboard/chat`) stores owner-isolated encrypted threads (`chat_threads` and `chat_messages` under forced tenant row-level security, with titles and message bodies encrypted under the tenant key). You can create, rename, search and soft-delete threads, bind a thread to a specific agent or automatic domain routing, and receive incremental Server-Sent Events (SSE) token, tool-call and status updates via `POST /api/v1/chat/threads/{thread_id}/messages:stream` (or `POST /api/v1/agents/{agent_id}/run:stream` for direct agent runs).
+
+Attach PDFs, spreadsheets, documents, images or audio clips by file drag, clipboard paste, file picker or camera capture. Uploads go to **MediaVault** (`/api/v1/media/uploads`), which validates magic-byte MIME types, strips EXIF metadata from images, normalizes supported audio to 16 kHz mono WAV, applies visual OCR PII bounding-box masking where configured, and encrypts each asset with a per-asset AES-256-GCM key wrapped under the tenant KEK. Optional external malware scanning (`AGENTICORG_MEDIA_MALWARE_SCAN_ENABLED`, off by default) and Redis SSE replay (`AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED`, off by default) can be enabled by the platform operator.
+
+Assistant replies render safe Markdown tables, structured charts, downloadable artifact cards, source citation drawers, expandable tool-call logs and inline HITL approval cards. The chat composer also includes inline microphone dictation, MediaVault voice notes, a **Read aloud** button on replies and a live full-duplex voice launcher (**LiveVoiceOrb**); see [Voice, speech-to-text and text-to-speech](/docs/voice).
+
 #### Supply an actionable request
 
-Include the task, authorized company, input references, expected output and prohibited side effects. Prefer document/case references over pasting unnecessary personal data.
+Include the task, authorized company, input references, expected output and prohibited side effects. Prefer document/case references or MediaVault attachments over pasting unnecessary personal data.
 
 ```text
 For the selected company, summarize the uploaded synthetic complaint file.
@@ -1777,7 +1829,7 @@ Read the run status and output together. Look for source references, missing fac
 | Result | What it means | What to do |
 | --- | --- | --- |
 | Prepared/draft output | Material is ready for review | Check evidence before distribution |
-| Awaiting approval | A human decision is needed | Open the appropriate review queue |
+| Awaiting approval | A human decision is needed | Open the appropriate review queue or inline HITL card |
 | Refused | Authority, safety or supported capability is missing | Resolve the reason; do not weaken policy to finish |
 | Failed | The run could not complete | Check logs/status and retry only if safe |
 | External action confirmation | A connected system reports an outcome | Validate identity, amount/scope and authoritative reference |
@@ -1808,21 +1860,21 @@ successful tool call or claiming no tools ran. Review decisions remain in
 
 #### Follow-ups and retries
 
-Chat passes earlier turns to a follow-up only when the deployment turns on conversational services (`AGENTICORG_CONVERSATION_V2_ENABLED`, off by default). While it is off, each message runs on its own even though the panel shows the earlier messages, so repeat the document, case and company reference every time. While it is on, recent turns from the same user, company and agent reach the agent as context; another user, company or agent does not share them. Do not ask an agent to "ignore the earlier policy" to unblock a refusal.
+Persistent threads in **Chat Workspace** (`/dashboard/chat`) retain encrypted turn history scoped to the owning user, tenant and company. For the legacy single-turn chat endpoint (`/api/v1/chat/query`), earlier turns pass to a follow-up when conversational services (`AGENTICORG_CONVERSATION_V2_ENABLED`, off by default) are enabled; while off, each single-turn query runs independently, so repeat the document, case and company reference every time. Another user, company or agent does not share private thread context. Do not ask an agent to "ignore the earlier policy" to unblock a refusal.
 
 Before retrying an external action, check whether the provider already accepted it. Use the integration's idempotency and status lookup where available. Blindly rerunning a workflow can duplicate an email, record update or provider request.
 
 #### Prove the path before inviting users
 
-Test a permitted question, a missing-source question, a cross-company reference and a forbidden action. Confirm that an access or model failure is visible, not represented as an empty successful result. For voice, validate the same task boundary through signed speech turns; for commerce, verify artifact freshness and prepared-only semantics.
+Test a permitted question, an uploaded synthetic PDF or image attachment, a missing-source question, a cross-company reference and a forbidden action. Confirm that an access or model failure is visible, not represented as an empty successful result. For voice, validate the same task boundary through speech turns; for commerce, verify artifact freshness and prepared-only semantics.
 
-Next: [Troubleshooting](/docs/troubleshooting), [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring).
+Next: [Voice](/docs/voice), [Troubleshooting](/docs/troubleshooting), [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring).
 
 
 ### Knowledge Base and scanned documents
 
 URL: https://agenticorg.ai/docs/knowledge-and-ocr
-Audience: Content owners and operators. Reviewed: 2026-10-11.
+Audience: Content owners and operators. Reviewed: 2026-12-19.
 
 #### What Knowledge Base does
 
@@ -1842,7 +1894,7 @@ Open **Knowledge Base** in the authenticated workspace. The deployed supported-t
 | Other | RTF | Text parsing |
 | Images/scans | PNG, JPG/JPEG, TIF/TIFF, BMP, WEBP | OCR with confidence and page provenance |
 
-Audio and video are not document uploads. File size, pages, decompressed pixels and archive expansion are bounded. Do not bypass limits by renaming an unsupported file.
+By default, audio and video are not accepted as standard Knowledge Base document uploads. Operators can opt into multimodal ingestion and retrieval stages with separate switches (all default off): `AGENTICORG_RAG_AUDIO_ENABLED` (timed audio transcripts), `AGENTICORG_RAG_VIDEO_ENABLED` (timed video transcripts), `AGENTICORG_RAG_VLM_CAPTIONING_ENABLED` (vision-language chart and diagram captioning) and `AGENTICORG_RAG_CROSS_ENCODER_RERANK_ENABLED` (cross-encoder passage reranking). Agents can also query tenant knowledge directly through the built-in `knowledge_search` and `knowledge_get_excerpt` tools, and incremental connector sync keeps linked sources current. File size, pages, decompressed pixels and archive expansion are bounded. Do not bypass limits by renaming an unsupported file.
 
 #### Upload and verify
 
@@ -1896,7 +1948,7 @@ Next: [First agent](/docs/first-agent), [Insurance assistance](/docs/bfsi-insura
 ### Connect business systems
 
 URL: https://agenticorg.ai/docs/connectors
-Audience: Administrators and integration owners. Reviewed: 2026-10-11.
+Audience: Administrators and integration owners. Reviewed: 2026-12-19.
 
 #### Connector readiness is more than a green badge
 
@@ -2000,19 +2052,23 @@ Open the agent configuration and select the appropriate connector and **Authoriz
 
 Health freshness and credential presence are readiness signals, not an error-budget or sustained-sync guarantee. Run representative volume tests before relying on a connection operationally.
 
+#### Custom HTTP tools and semantic tool search (off by default)
+
+When a deployment enables both `AGENTICORG_TOOL_REGISTRY_ENABLED=true` and `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED=true` (both default off), tenant administrators can register tenant-KEK encrypted custom HTTPS/HMAC webhook tools or import OpenAPI 3.1 specifications on the [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry) screen (`/api/v1/tools/registry-http*` and `/api/v1/tools/registry-openapi/import`). For Remote MCP connections configured with OAuth 2.1 PKCE S256 credentials, the transport refreshes expiring access tokens before dispatch. For agents authorized on large toolsets, `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED=true` (off by default) exposes `discover_authorized_tools` to retrieve the top-K authorized tools per turn without widening permissions. See [Agent OS tools](/docs/agent-os-tools).
+
 #### Maintain and troubleshoot
 
 Rotate credentials through the approved secret path. Re-test after provider API, schema, scopes or tenant-binding changes. Monitor latency, failures and rate limits. Disable dependent schedules when the source contract changes.
 
 If company A works and company B does not, inspect binding before changing the code or copying IDs. If a custom URL is rejected by network policy, have security approve the legitimate endpoint; do not turn off SSRF or private-network protections.
 
-Next: [Workflows](/docs/workflows), [Model setup](/docs/model-setup), [BFSI reconciliation](/docs/bfsi-reconciliation).
+Next: [Agent OS tools](/docs/agent-os-tools), [Workflows](/docs/workflows), [Model setup](/docs/model-setup), [BFSI reconciliation](/docs/bfsi-reconciliation).
 
 
 ### Build and run workflows
 
 URL: https://agenticorg.ai/docs/workflows
-Audience: Process owners. Reviewed: 2026-10-11.
+Audience: Process owners. Reviewed: 2026-12-19.
 
 #### Turn a process into explicit steps
 
@@ -2057,67 +2113,76 @@ Open the definition/detail page, supply the expected payload and start a run. In
 
 Test condition branches and review rejection as deliberately as the happy path. Use a missing document, unavailable connector, duplicate event and rejected approval. Check that no unauthorized next step runs after a refusal.
 
-#### Schedules and recovery
+#### Schedules, durable dispatch and parallel wavefronts
 
 Only schedule a workflow when the operator has confirmed worker/scheduler availability, timezone, frequency, permissions, retries and duplicate handling. A saved cron string is not proof that a background worker is deployed. Begin with a low-frequency schedule and inspect actual runs.
 
+Two opt-in runtime switches control multi-step execution behavior (both default off):
+
+- `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=true` routes workflow starts, HITL approval resumes and governed-case actions through Celery workers, carrying encrypted Grantex caller grant envelopes across async boundaries so delegated tool authority survives worker restarts.
+- `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED=true` executes independent steps in the same DAG wavefront concurrently under the tenant's authorization and budget caps. Adaptive replanning runs asynchronously within tenant scope with pre-LLM PII redaction and guardrails.
+
 Before rerunning, inspect whether any external step already completed. Resume at the documented safe step rather than replaying a money-moving or communication action blindly. Pause schedules during provider outages, schema changes and credential rotation where needed.
 
-Next: [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring), [Evaluation](/docs/evaluate-and-rollout).
+Next: [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms), [Approvals](/docs/approvals), [Audit and monitoring](/docs/audit-and-monitoring), [Evaluation](/docs/evaluate-and-rollout).
 
 
 ### Voice, speech-to-text and text-to-speech
 
 URL: https://agenticorg.ai/docs/voice
-Audience: Voice administrators. Reviewed: 2026-10-11.
+Audience: Voice administrators. Reviewed: 2026-12-19.
 
-#### Shipped voice path
+#### Shipped voice paths
 
-The implemented voice runtime is a signed Twilio webhook loop using provider-managed speech recognition and text-to-speech. It uses the agent's instructions, tools and tenant boundaries. Selecting another voice/STT/TTS option in configuration does not prove that its runtime worker is shipped or ready.
+AgenticOrg ships three voice layers under the same tenant, agent, guardrail and Grantex tool-authority boundaries:
 
-The administrator accesses **Voice Agents / Voice Setup**. You need a Twilio account, approved number, credentials, active mapped agent, reachable callback URLs and a budget owner. Phone calls may incur charges.
+1. **Streaming STT and TTS (24 locales plus `auto_detect`)**: authenticated endpoints `/api/v1/voice/engines`, `/api/v1/voice/transcribe`, `/api/v1/voice/synthesize:stream` and `WS /api/v1/ws/voice/stt` back inline chat microphone dictation, MediaVault voice notes and **Read aloud** playback in the Chat Workspace and chat panel. Supported STT adapters are `stt_sarvam`, `stt_deepgram` (with domain keyterms), `stt_azure`, `stt_google` and `whisper_local`. Supported sentence-chunked TTS adapters are `tts_sarvam`, `tts_cartesia`, `tts_elevenlabs`, `tts_azure`, `tts_openai` and `piper_local`, with Markdown stripping and Devanagari danda sentence splitting.
+2. **Full-duplex voice-to-voice sessions**: authenticated `/api/v1/voice/sessions` and `WS /api/v1/ws/voice/session/{id}` (plus the browser **LiveVoiceOrb** control) run in two modes:
+   - `cascaded_governed`: adaptive voice-activity detection, semantic end-of-turn checks, pre-LLM spoken PII redaction (including Hindi and Indic spoken digits, Aadhaar, PAN, GSTIN and account numbers), LangGraph agent execution with filler speech on slower turns, and sentence-chunked TTS playback.
+   - `s2s_realtime`: OpenAI Realtime (`realtime_openai`) and Gemini Live (`realtime_gemini`) adapters that intercept every tool call through AgenticOrg's `ToolGateway` and Grantex authorization checks and fall back to `cascaded_governed` when a provider session is unavailable.
+   Both modes implement 5-stage barge-in with spoken-text truncation, isolated DTMF keypad capture for mid-call Grantex step-up (`/api/v1/voice/sessions/{id}/step-up`), and `hitl_triggered` warm transfer when human escalation fires.
+3. **Telephony (Twilio and LiveKit SIP)**: signed Twilio TwiML (`Say` + `Gather`) webhook turns remain active for configured Twilio numbers. Opt-in HMAC-verified Twilio Media Streams duplex WebSockets (`AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`, off by default) and LiveKit room JWT / SIP trunk integration (`AGENTICORG_LIVEKIT_SIP_ENABLED`, off by default) extend full-duplex sessions to phone lines. Opt-in messaging voice-note intake and replies for WhatsApp, Telegram and Messenger ship behind `AGENTICORG_CHANNEL_MEDIA_ENABLED` (off by default).
+
+Each cloud STT, TTS, realtime or telephony adapter requires valid tenant credentials in **AI Credentials** or **Voice Agents**; saving a configuration does not prove provider quota or PSTN reachability until tested.
 
 #### Configure and validate
 
-1. Select the target agent and Twilio provider.
-2. Enter the account SID, auth token and provider number through the protected form.
-3. Test provider credentials.
-4. Select **Provider speech recognition** and **Provider text-to-speech**.
-5. Choose the call language and save.
-6. Configure the displayed inbound/status callback URLs in the provider console where provisioning is not automated.
-7. Check runtime health for the exact agent, not merely credential storage.
+1. Open **AI Credentials** (`/dashboard/settings/ai-credentials`) and save keys for the chosen STT, TTS or realtime provider (`stt_*`, `tts_*`, `realtime_*`), then run the DNS-pinned health probe.
+2. Open **Voice Agents** (`/dashboard/voice-setup`) and select the target agent, voice engines, language (one of the 24 supported locales or `auto_detect`) and duplex mode (`cascaded_governed` or `s2s_realtime`).
+3. For Twilio telephony, enter the account SID, auth token and approved phone number through the protected form, test credentials, and configure the displayed inbound/status callback URLs (or Media Streams URL when `AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED=true`).
+4. Check runtime health for the exact agent and engine binding, not merely credential storage.
 
 ```flow
-Caller speaks | Twilio collects a speech turn for the configured number.
-Signed callback | AgenticOrg verifies the signature and tenant/agent binding.
-Bounded agent turn | Approved model/tools prepare a safe text response.
-Spoken reply | Escaped TwiML returns speech and the next input prompt.
-Call evidence | Status and encrypted bounded text are recorded; history is masked.
+Audio turn arrives | Browser WebSocket, MediaVault voice note, Twilio Media Stream or signed TwiML callback.
+Verify and redact | Tenant/agent binding, HMAC or JWT checks, VAD/EOT and spoken PII redaction run before the model.
+Bounded agent turn | Approved model, guardrails and ToolGateway with Grantex grants prepare a safe response or request DTMF step-up.
+Spoken reply and barge-in | Sentence-chunked TTS or S2S audio streams back; caller interruption truncates spoken history cleanly.
+Encrypted evidence | Voice session metadata and encrypted transcripts are stored under forced tenant RLS; call history stays masked.
 ```
 
 #### Run a safe end-to-end test
 
-Agree a test phone destination and time window with the owner. Use a synthetic script: ask a supported question, stay silent, ask an ambiguous question and ask for a prohibited account/payment action. Verify recognition, spoken reply, escalation wording, actual provider call status and masked call history.
+Start with browser microphone dictation, **Read aloud**, and a browser duplex session against a synthetic prompt before enabling PSTN calling. For telephony, agree a test phone destination and time window with the owner. Use a synthetic script: ask a supported question, interrupt mid-sentence to test barge-in, stay silent, ask an ambiguous question and ask for a prohibited account/payment action. Verify recognition, spoken reply, escalation wording, provider call status and masked history.
 
-Never place a paid outbound call to an unapproved number. A local signed-webhook simulation tests software behavior but not the PSTN connection, acoustic quality or provider routing. Both forms of evidence have different purposes.
+Never place a paid outbound call to an unapproved number. A local signed-webhook or WebSocket simulation tests software behavior but not the PSTN connection, acoustic quality or provider routing. Both forms of evidence have different purposes.
 
 #### Privacy and service boundaries
 
-AgenticOrg does not store call audio in this path or expose full transcripts in the call-history API. Bounded conversation text is encrypted. The separate **Calls** screen (speech intelligence, off by default) keeps uploaded recordings and their transcripts encrypted; see [Calls](/docs/review-and-operations-screens#calls-recordings-transcripts-and-summaries). The provider's recording, retention and regional settings are separate and must be reviewed with your data owner.
+Full-duplex sessions persist encrypted transcripts in `voice_sessions` (`transcript_ciphertext` under tenant KEK and forced RLS); optional audio artifacts stored in MediaVault follow per-asset encryption and soft-delete rules. In the legacy TwiML path, AgenticOrg does not store raw call audio and masks call history. The separate **Calls** screen (speech intelligence, off by default) keeps uploaded recordings and their transcripts encrypted; see [Calls](/docs/review-and-operations-screens#calls-recordings-transcripts-and-summaries). Provider-side recording, retention and regional settings are separate and must be reviewed with your data owner.
 
-For BFSI, general policy answers and complaint-routing assistance are appropriate starting points. Voice identity, balance disclosure, account access, transfer instructions and card actions need institution-approved authentication and integrations. A caller saying an account number is not identity verification.
+For BFSI, general policy answers and complaint-routing assistance are appropriate starting points. Voice identity, balance disclosure, account access, transfer instructions and card actions need institution-approved authentication, isolated DTMF step-up and integrations. A caller saying an account number is not identity verification.
 
 #### Troubleshoot
 
-No callback: verify provider URLs and routing. Signature rejection: inspect canonical URL/signing configuration; do not disable validation. Provider-ready but no answer: test model/agent activity and tool permissions. Bad transcription: inspect language, microphone/network and a representative test set. Business failure: return a safe spoken error, never claim the action succeeded.
+No callback or WebSocket disconnect: verify provider URLs, HMAC token and TLS/WebSocket proxy routing. Signature rejection: inspect canonical URL/signing configuration; do not disable validation. Provider-ready but no spoken reply: test the configured STT/TTS/realtime credential probe in **AI Credentials** and check agent activity and tool permissions. Bad transcription: verify the chosen locale (or `auto_detect`), microphone/network quality and domain keyterms. Business failure: return a safe spoken error, never claim the action succeeded.
 
-Next: [BFSI customer service](/docs/bfsi-customer-service), [Troubleshooting](/docs/troubleshooting).
+Next: [Run and chat](/docs/run-and-chat), [BFSI customer service](/docs/bfsi-customer-service), [Troubleshooting](/docs/troubleshooting).
 
 
 ### Browser RPA and schedules
 
 URL: https://agenticorg.ai/docs/rpa
-Audience: Automation administrators. Reviewed: 2026-10-02.
+Audience: Automation administrators. Reviewed: 2026-12-19.
 
 #### When to use browser automation
 
@@ -2154,13 +2219,112 @@ Confirm a worker/browser runtime is installed, reviewed schedule frequency and t
 
 Test a selector change, expired session, missing field, blocked destination, timeout and duplicate request. Keep screenshots and logs free of unnecessary customer data and secrets. Use protected credential custody, not source-code constants.
 
+#### Interactive Agentic Browser (off by default)
+
+Where the platform operator turns on `AGENTICORG_AGENTIC_BROWSER_ENABLED=true` (off by default), authorized agents can also use interactive browser tools (`browser_navigate`, `browser_snapshot_dom`, `browser_act`, `browser_extract`, `browser_download`) instead of a static script. Every navigation enforces the SSRF egress guard, session storage-state is encrypted under tenant key custody, and login challenges, MFA prompts or CAPTCHAs halt the run with `status="human_cobrowse_required"` so a signed-in person completes the step rather than attempting evasion. See [Agent OS tools](/docs/agent-os-tools) for configuration and boundaries.
+
 #### Recover safely
 
 When a site changes, pause dependent schedules and inspect the changed contract. Do not blindly replay a possibly completed submit. Verify whether the target system already changed and use its documented recovery/idempotency path. A CAPTCHA or MFA step should move to an authorized human process, not an evasion mechanism.
 
 For BFSI, first use a read-only internal/test portal task with approved network and data access. A core banking or payments portal is not an appropriate target merely because it is reachable from a browser.
 
-Next: [Connectors](/docs/connectors), [Security and data](/docs/security-and-data), [Evaluation](/docs/evaluate-and-rollout).
+Next: [Agent OS tools](/docs/agent-os-tools), [Connectors](/docs/connectors), [Security and data](/docs/security-and-data), [Evaluation](/docs/evaluate-and-rollout).
+
+
+### Agent OS tools: sandbox, browser and custom HTTP
+
+URL: https://agenticorg.ai/docs/agent-os-tools
+Audience: Administrators and agent builders. Reviewed: 2026-12-19.
+
+#### Opt-in Agent OS tools
+
+Beyond native business connectors and Remote MCP servers, AgenticOrg ships four built-in tool families for analytical computation, interactive browser work, large-catalog tool selection and tenant-owned HTTP endpoints. Every family ships off by default behind an explicit operator flag so deployments opt in only after reviewing security, egress and budget boundaries.
+
+| Tool family | Operator flag (all default off) | Tools and UI surface |
+| --- | --- | --- |
+| Isolated Python and SQL sandbox | `AGENTICORG_CODE_SANDBOX_ENABLED` | `python_sandbox_run`, `sql_readonly_query` |
+| Interactive Agentic Browser | `AGENTICORG_AGENTIC_BROWSER_ENABLED` | `browser_navigate`, `browser_snapshot_dom`, `browser_act`, `browser_extract`, `browser_download` |
+| Semantic tool discovery | `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED` | `discover_authorized_tools` (configured via `AGENTICORG_DYNAMIC_TOOL_SEARCH_TOP_K`) |
+| Custom HTTP and OpenAPI schema tools | `AGENTICORG_TOOL_REGISTRY_ENABLED` + `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED` | [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry), `/api/v1/tools/registry-http*`, `/api/v1/tools/registry-openapi/import` |
+
+```flow
+Operator enables flag | Each capability remains inactive until the platform operator turns on its switch.
+Admin binds tool or policy | Custom HTTP tools and browser egress rules are configured by a tenant administrator.
+Agent requests tool call | ToolGateway checks agent bindings, scopes, Grantex grants and egress guards.
+Isolated execution | Code, SQL, browser or signed HTTPS calls run within explicit memory, time and size caps.
+Governed outcome | Outputs, downloadable artifacts or co-browse halts return to the caller and audit trail.
+```
+
+#### Isolated Python and read-only SQL sandbox
+
+When `AGENTICORG_CODE_SANDBOX_ENABLED=true`, authorized agents can call `python_sandbox_run` for tabular analysis, chart generation and verification math, or `sql_readonly_query` for read-only analytical queries scoped under tenant row-level security. Execution runs out of process (or against an operator-configured remote worker via `AGENTICORG_SANDBOX_URL`) within explicit resource bounds (`AGENTICORG_SANDBOX_TIMEOUT_SECONDS`, default 30, and `AGENTICORG_SANDBOX_MAX_MEMORY_MB`, default 512). Generated files return through MediaVault rather than arbitrary filesystem paths.
+
+Do not pass raw secrets or unapproved customer identifiers into ad-hoc sandbox scripts. Treat sandbox output as computed evidence that still needs domain verification for financial or regulatory reporting.
+
+#### Interactive Agentic Browser and co-browse handoff
+
+Static scripts live under [Browser RPA and schedules](/docs/rpa). When `AGENTICORG_AGENTIC_BROWSER_ENABLED=true`, authorized agents can instead inspect live DOM snapshots and step through approved web interfaces using `browser_navigate`, `browser_snapshot_dom`, `browser_act`, `browser_extract` and `browser_download`.
+
+Every request enforces the SSRF egress guard (blocking private, loopback, link-local and metadata destinations). Browser storage state is encrypted under the tenant key rather than written in plaintext. Whenever a target site presents a login challenge, MFA prompt or CAPTCHA, the tool halts with `status="human_cobrowse_required"` so an authorized human completes the step directly rather than attempting to bypass site controls.
+
+#### Semantic tool discovery and custom HTTP tools
+
+When an agent has access to a wide catalog of connectors, turning on `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED=true` exposes `discover_authorized_tools`. It retrieves the most relevant tools from the agent's already-authorized set (bounded by `AGENTICORG_DYNAMIC_TOOL_SEARCH_TOP_K`) without granting any tool outside the agent's configured permissions.
+
+To bind internal REST endpoints or webhooks without waiting for a new connector release, enable both `AGENTICORG_TOOL_REGISTRY_ENABLED=true` and `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED=true`. Tenant administrators open [Tool Registry](https://app.agenticorg.ai/dashboard/tool-registry) (or call `PUT /api/v1/tools/registry-http/{name}` and `POST /api/v1/tools/registry-openapi/import`) to register HTTPS tools or import OpenAPI 3.1 specifications. Endpoint secrets and HMAC signing keys are stored encrypted under tenant key custody (`endpoint_config_ciphertext`), every outbound call checks SSRF egress rules, and administrators can run bounded test invocations via `POST /api/v1/tools/registry-http/{name}/invoke` before attaching the tool to an agent.
+
+Next: [Connectors](/docs/connectors), [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms), [Self-hosting](/docs/self-hosting).
+
+
+### Cognitive memory and attenuated swarms
+
+URL: https://agenticorg.ai/docs/cognitive-memory-and-swarms
+Audience: Administrators and agent architects. Reviewed: 2026-12-19.
+
+#### 4-tier cognitive memory (off by default)
+
+AgenticOrg's cognitive memory layer adds structured, tenant-isolated recall across runs while keeping every switch off by default until an operator opts in:
+
+1. **Working turn context and compaction** (`AGENTICORG_CONTEXT_COMPACTION_ENABLED`, off by default): offloads oversized tool outputs and compacts older turns so long investigations stay within the model's context window while preserving recent decisions.
+2. **Hybrid long-term memory** (`AGENTICORG_RUNTIME_MEMORY_ENABLED` + `AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED`, both off by default): scores stored memories by vector similarity, lexical match, recency and importance under forced tenant row-level security. Agents read and manage authorized entries with the built-in `memory_recall`, `memory_store` and `memory_forget` tools.
+3. **Temporal invalidation and provenance quarantine**: when a newer fact replaces an earlier one, `supersedes_id` and `invalidated_at` mark the older record superseded while preserving history. Facts extracted from untrusted external inputs carry `provenance="untrusted_external"` and stay quarantined from authoritative operational instructions unless reviewed.
+4. **Async post-run reflection** (`AGENTICORG_RUNTIME_MEMORY_ENABLED` + `AGENTICORG_MEMORY_REFLECTOR_ENABLED`, both off by default): distills durable procedural lessons after completed runs without blocking the user's reply.
+
+Tenant administrators inspect, search, create and erase memories by subject and provenance on the [Memory Console](https://app.agenticorg.ai/dashboard/memory).
+
+```flow
+Run completes or recalls | Working context stays bounded through optional compaction.
+Hybrid recall checks scope | Tenant, company, subject and provenance filters run before scoring.
+Quarantine guards trust | Untrusted external snippets cannot silently become system instructions.
+Reflector updates facts | Newer facts supersede older entries with explicit validity timestamps.
+Admin retains control | Operators inspect or erase entries from the Memory Console at any time.
+```
+
+#### Grantex-attenuated agent swarms (off by default)
+
+For multi-specialist work where a lead agent delegates sub-tasks to domain specialists, operators can turn on `AGENTICORG_AGENT_SWARM_DELEGATION_ENABLED=true` (off by default). The lead agent invokes `delegate_to_specialist_agent`, which constructs a strictly attenuated sub-task under Grantex rules:
+
+- **Scope intersection**: the specialist receives only the intersection of its own allowed tools and the caller's delegated Grantex scopes; it can never expand authority beyond the parent grant.
+- **Budget carving**: each child step receives a carved fraction of the remaining run budget, bounded by the parent's cost and token ceilings.
+- **Depth cap and tenant binding**: delegation depth is explicitly capped to prevent recursive fan-out, and tenant/company isolation is enforced on every child run.
+
+Every delegated child run records its parent correlation ID in the audit trail and run timeline so operators can trace which agent initiated each tool call.
+
+#### Parallel workflow DAG wavefronts (off by default)
+
+When a workflow definition contains independent branches that do not depend on one another's outputs, turning on `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED=true` (off by default) executes nodes in the same DAG wavefront concurrently while preserving step-level permissions, approval gates and failure routing. Combine this with `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=true` when running multi-step workflows across Celery workers with Grantex caller grant envelopes.
+
+#### Rollout and safety checks
+
+Before turning on cognitive memory or swarm delegation in a tenant:
+
+1. Verify `AGENTICORG_RUNTIME_MEMORY_ENABLED` and `AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED` against synthetic subjects, then confirm `memory_forget` and the [Memory Console](https://app.agenticorg.ai/dashboard/memory) remove erased entries from subsequent recall.
+2. Confirm that an `untrusted_external` memory does not override system policy or authorize a forbidden tool call.
+3. For swarms, test a lead agent delegating to a specialist with a broader tool list and verify the child run is refused any scope absent from the parent grant.
+4. Pair swarm delegation with `AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=true` so runaway multi-step token consumption halts cleanly at the configured ceiling.
+
+Next: [Agent OS tools](/docs/agent-os-tools), [Workflows](/docs/workflows), [Run observability](/docs/run-observability), [Self-hosting](/docs/self-hosting).
 
 
 ### Industry packs and business dashboards
@@ -2462,7 +2626,9 @@ Enforcement is a separate setting. When active, a matching transform changes the
 
 Rules match one of four stages: `input`, `retrieval`, `output` or `action`. Optional `agent_id`, `use_case` and `risk_tier` fields narrow a rule. Without those fields, the rule can apply to every call at that stage. Rules run in priority order, and a block takes precedence over a transform. Pattern rules are bounded and reject known unsafe regular-expression shapes; keep patterns short, specific and reviewed.
 
-Sensitive-data recognition includes configured patterns for common identifiers such as payment cards, Aadhaar, PAN, GSTIN, email, UPI and phone. Recognition quality depends on the active analyzer and fallback recognizers. Toxicity and prompt-injection detection are signals, not proof of intent or a complete security boundary. A `grounding` rule (output stage; flag or block) compares each sentence of an answer with what the run retrieved and reports claims, and figures, that the retrieved text does not carry. It is a word-level check, not a judgement of meaning: it catches answers written without the retrieved material, and it can flag a faithful paraphrase. In the dry run, paste the retrieved text as the context. Test representative languages, formats, OCR noise and adversarial inputs. Retain a human review path for high-impact decisions.
+Sensitive-data recognition includes configured patterns for common identifiers such as payment cards, Aadhaar, PAN, GSTIN, email, UPI and phone. Recognition quality depends on the active analyzer and fallback recognizers. Toxicity and prompt-injection detection are signals, not proof of intent or a complete security boundary. A `grounding` rule (output stage; flag or block) compares each sentence of an answer with what the run retrieved and reports claims, and figures, that the retrieved text does not carry. It is a word-level check, not a judgement of meaning: it catches answers written without the retrieved material, and it can flag a faithful paraphrase.
+
+When operators enable `AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED=true` (off by default), semantic detectors add multilingual and base64-encoded prompt-injection screening alongside NLI-style faithfulness checks (entailment and contradiction scoring against retrieved evidence). Semantic detectors complement pattern and grounding checks; they remain probabilistic signals rather than a standalone authorization control. In the dry run, paste the retrieved text as the context. Test representative languages, formats, OCR noise and adversarial inputs. Retain a human review path for high-impact decisions.
 
 #### Operational checklist
 
@@ -2507,6 +2673,13 @@ Before a platform owner changes `AGENTICORG_TRACING_ENABLED` or `AGENTICORG_TRAC
 Workload refreshes about every 15 seconds. Its run, model-call and guardrail summaries cover the most recent hour. Review counts and deadlines come from the tenant's pending human-review queue. Each panel can report unavailable data independently; a dash or an error means unknown/unavailable, not zero. Model-call summaries depend on model-gateway record capture, and guardrail block/transform counts depend on persisted guardrail audit outcomes.
 
 Use the panel's stated time window and generated time when comparing it with another report. This is not a durable event stream, full audit export, cross-tenant dashboard or service-level guarantee. Do not use it as the sole evidence for a financial, compliance or customer-impact decision.
+
+#### Trace Payload Vault and live cost circuit breaker (off by default)
+
+Two additional opt-in controls protect diagnostics and per-run budgets (both default off):
+
+- **Trace Payload Vault** (`AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED=true`): exposes administrator-only encrypted diagnostic payload storage at `POST /api/v1/traces/vault`, `GET /api/v1/traces/vault/{run_id}` and `DELETE /api/v1/traces/vault/{run_id}` (hard purge of diagnostic snapshots). Payloads are encrypted under tenant key custody with forced row-level security and kept separate from the immutable audit log.
+- **Live cost circuit breaker** (`AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=true`): evaluates exact catalog unit pricing mid-run and halts further model or tool steps once an agent reaches its configured `max_cost_usd` or `max_total_tokens` ceiling. Operators can also inspect tenant spend status and rollups on [Spend Operations](https://app.agenticorg.ai/dashboard/spend).
 
 #### A practical investigation
 
@@ -2559,7 +2732,7 @@ Administrators manage prompt templates on **Prompt Templates**. Three panels on 
 | Evaluation datasets | `AGENTICORG_EVALS_V2_ENABLED` | Versioned tenant datasets that can be run and compared run by run |
 | Compare models | `AGENTICORG_PROMPT_COMPARE_ENABLED` | One prompt run against several models side by side; these are real, billed model calls |
 
-With `AGENTICORG_EVAL_PROMOTION_GATE_ENABLED` on (off by default), an agent that declares an evaluation gate is not promoted or resumed to active until its prompt has a stored run on the gate's dataset version that meets the gate's pass rate without regressing beyond its allowance. The **Agent Catalogue** screen lists each agent's registry card and lifecycle state when the agent registry is on (`AGENTICORG_AGENT_REGISTRY_ENABLED`, off by default); otherwise it says the registry is off in this deployment.
+With `AGENTICORG_EVAL_PROMOTION_GATE_ENABLED` on (off by default), an agent that declares an evaluation gate is not promoted or resumed to active until its prompt and full `agent_spec_hash` (model, tools, prompt and behavior configuration) have a stored run on the gate's dataset version that meets the gate's pass rate without regressing beyond its allowance. Beyond single-turn output checks, the evaluation scorers (`core/evals/trajectory.py`) cover tool-trajectory matching, HITL boundary assertions, speech word-error-rate and voice-turn threshold checks, and multimodal extraction accuracy against reference fixtures. The **Agent Catalogue** screen lists each agent's registry card and lifecycle state when the agent registry is on (`AGENTICORG_AGENT_REGISTRY_ENABLED`, off by default); otherwise it says the registry is off in this deployment.
 
 #### Move to a limited pilot
 
@@ -3540,21 +3713,21 @@ Audience: Developers and integration owners. Reviewed: 2026-10-11.
 
 #### Choose an integration surface
 
-Use REST/OpenAPI for application contracts, the repository SDKs for client access, MCP for compatible tool clients, and A2A v1 HTTP+JSON for synchronous text between agents after merchant or tenant authorization. Older AgenticOrg A2A-shaped card/task routes are proprietary; they are not the v1 wire contract. The authenticated **A2A / MCP** screen shows integration material. Public discovery does not grant access to business data or actions. See [external A2A buyer access](/docs/seller-a2a-commerce-journey).
+Use REST/OpenAPI for application contracts, the repository SDKs for client access, MCP for compatible tool clients, and A2A v1 HTTP+JSON for agent-to-agent exchanges after merchant or tenant authorization. Older AgenticOrg A2A-shaped card/task routes are proprietary; they are not the v1 wire contract. The authenticated **A2A / MCP** screen shows integration material. Public discovery does not grant access to business data or actions. See [external A2A buyer access](/docs/seller-a2a-commerce-journey).
 
 | Surface | Suitable first task | Boundary |
 | --- | --- | --- |
-| REST/OpenAPI | Inspect a resource with an approved credential | Deployed API/schema is the contract |
-| Python/TypeScript SDK | Company-scoped read or bounded agent run | Installed client version may differ from repository source |
-| MCP stdio adapter | List agents/tools in a compatible local client | Client transport support and scopes are still required |
-| A2A v1 HTTP+JSON | Read generic card, obtain scoped credential, send synchronous text | Merchant buyer credential permits non-binding seller Q&A only |
+| REST/OpenAPI & SSE | Inspect a resource or stream a bounded run (`run:stream`, `messages:stream`) | Deployed API/schema is the contract |
+| Python/TypeScript SDK | Company-scoped read, async SSE streaming (`AsyncAgenticOrg` / TS SDK), media, voice, memory or spend calls | Installed client version may differ from repository source |
+| MCP stdio & Streamable HTTP | List or call tools via local stdio adapter or opt-in `POST /api/v1/mcp/stream` (MCP `2025-03-26`) | Client transport support, opt-in flag and scopes are required |
+| A2A v1 HTTP+JSON & SSE | Read generic card, obtain scoped credential, send synchronous or opt-in `POST /api/v1/a2a/message:stream` SSE messages | Merchant buyer credential permits non-binding seller Q&A only |
 | Commerce bridges | Read merchant artifacts and prepare handoffs | Channel approval and provider execution remain separate |
 
 #### Authenticate and preserve context
 
 Use a credential issued for the reviewed deployment and minimum scopes. Keep it in environment/secret storage. Supply authorized company context for execution paths that require it. Never accept a company ID from untrusted model content without server-side authorization.
 
-Route scope checks apply to every credential, Grantex agent tokens included, on the route families that have a scope mapping (`SCOPE_FAMILIES` in `api/route_enforcement.py`), such as agents, chat, workflows, approvals, audit, connectors, documents, speech, transactions, lineage, spend and content; the A2A and MCP families join them only while their switch is on (see below). On a mapped family an agent token needs the family's scope (for example `agents:read` or `audit:read`) or `agenticorg:admin`, or it gets `403`. Other route families, knowledge among them, have no scope mapping yet: there, any authenticated credential of the tenant passes the scope check, API keys and agent tokens are not limited to a domain, and only the route's own checks, such as an administrator requirement, apply. Issue machine credentials with that boundary in mind. A tenant administrator signed in as a person grants an agent route scopes with `PATCH /api/v1/agents/{id}` and `{"route_scopes": [...]}`, on a shared agent registered on Grantex. Only canonical route-family scopes are accepted there, never `agenticorg:admin` (`422`). Administrator access is the exact scope `agenticorg:admin`; a look-alike such as `agenticorg:admin:full` is not an administrator.
+Route scope checks apply to every credential, Grantex agent tokens included, on the route families that have a scope mapping (`SCOPE_FAMILIES` in `api/route_enforcement.py`), such as agents, chat, media, workflows, approvals, audit, connectors, documents, speech, transactions, lineage, spend and content; the A2A and MCP families join them only while their switch is on (see below). On a mapped family an agent token needs the family's scope (for example `agents:read` or `audit:read`) or `agenticorg:admin`, or it gets `403`. Other route families, knowledge among them, have no scope mapping yet: there, any authenticated credential of the tenant passes the scope check, API keys and agent tokens are not limited to a domain, and only the route's own checks, such as an administrator requirement, apply. Issue machine credentials with that boundary in mind. A tenant administrator signed in as a person grants an agent route scopes with `PATCH /api/v1/agents/{id}` and `{"route_scopes": [...]}`, on a shared agent registered on Grantex. Only canonical route-family scopes are accepted there, never `agenticorg:admin` (`422`). Administrator access is the exact scope `agenticorg:admin`; a look-alike such as `agenticorg:admin:full` is not an administrator.
 
 ### Obtain a workspace API key
 
@@ -3572,7 +3745,7 @@ permissions and use the appropriate delegated-grant path when action-level
 authority is required. Human case decisions require the named approver's
 authenticated session; an admin key must not substitute for it.
 
-The Python SDK supports an API key or delegated grant. Example of a read-oriented client:
+The Python SDK supports an API key or delegated grant, with both synchronous (`AgenticOrg`) and asynchronous (`AsyncAgenticOrg`) clients. Example of a read-oriented client:
 
 ```python
 import os
@@ -3585,26 +3758,17 @@ client = AgenticOrg(
 agents = client.agents.list()
 ```
 
-Pin the reviewed Python `agenticorg==0.4.0` or TypeScript
-`agenticorg-sdk@0.4.0` release after checking registry availability. These
-versions include the runtime resources, A2A v1 seller access and machine-safe
-case methods absent from `0.3.0`. The MCP adapter release target is
-`agenticorg-mcp-server@5.0.0`; its execution and SOP submission tools require
-`company_id`. Verify publication, installed version and backend deployment
-separately; a repository merge alone does not update an installed client.
+Repository source for both the Python (`AsyncAgenticOrg`) and TypeScript (`agenticorg-sdk`) SDKs also exposes streaming agent runs (`agents.stream`), media, voice session, cognitive memory, eval dataset, guardrail evaluation, approval, tool-registry and spend helpers. Pin the reviewed Python `agenticorg==0.4.0` or TypeScript `agenticorg-sdk@0.4.0` release after checking registry availability. The MCP adapter release target is `agenticorg-mcp-server@5.0.0`; its execution and SOP submission tools require `company_id`. Verify publication, installed version and backend deployment separately; a repository merge alone does not update an installed client.
 
-#### Connect MCP
+#### Connect MCP and streaming A2A
 
-There are two directions. The repository MCP adapter exposes AgenticOrg to external
-clients. **Connectors > Remote MCP** instead lets an AgenticOrg agent consume a
-tenant-owned external server through authenticated Streamable HTTP. Follow the
-[remote connector setup and verification workflow](/docs/connectors); generic
-connector registration does not discover remote tools. The incoming path supports
-bearer authentication and reviewed read execution, not arbitrary write execution.
+There are two MCP directions. The repository MCP adapter exposes AgenticOrg to external clients over stdio, and operators can also turn on the native Streamable HTTP server endpoint at `POST /api/v1/mcp/stream` (`AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED=true`, off by default, MCP `2025-03-26` JSON-RPC 2.0 / SSE). **Connectors > Remote MCP** instead lets an AgenticOrg agent consume a tenant-owned external server through authenticated Streamable HTTP (including OAuth 2.1 PKCE S256 token refresh where configured). Follow the [remote connector setup and verification workflow](/docs/connectors); generic connector registration does not discover remote tools. The incoming path supports bearer authentication and reviewed read execution, not arbitrary write execution.
 
 Use the repository MCP adapter with a client that supports its stdio transport. Configure `AGENTICORG_BASE_URL` and one accepted authentication value: `AGENTICORG_API_KEY` or `AGENTICORG_GRANTEX_TOKEN`. Use the client's secure configuration mechanism instead of committing a key in JSON.
 
 The adapter's execution/SOP-submission tools require `company_id`. Its `run_agent` path goes through A2A. Scope checks on the A2A and MCP routes are off by default (`AGENTICORG_ROUTE_SCOPE_A2A_MCP`). While the setting is off, any authenticated credential reaches `POST /api/v1/a2a/tasks`, `GET /api/v1/a2a/tasks/{id}` and `POST /api/v1/mcp/call`; when it is on, those routes need `a2a:read`, `a2a:write` or `mcp:write` (or `agenticorg:admin`). Administrators must evaluate and configure it, not assume every discovery route is protected identically.
+
+For A2A v1.0 streaming, turning on `AGENTICORG_A2A_STREAMING_ENABLED=true` (off by default) advertises streaming on the Agent Card and enables `POST /api/v1/a2a/message:stream` with SSE updates, `FilePart`/`DataPart` attachments and `taskId` continuation under RFC 9421 verification. `OutboundA2AClient` lets AgenticOrg call external A2A peers under the platform's SSRF egress guard.
 
 The `seller.*` tools read cached commerce artifacts; they do not authorize payment, orders or holds. Governed-case human decisions have no shortcut through the machine-authenticated MCP adapter.
 
@@ -3623,7 +3787,7 @@ An external A2A buyer agent needs a credential issued by the merchant's tenant
 admin. This is a bearer capability, not proof that the client belongs to a
 named third-party vendor. Revocation, artifact freshness, and tenant/merchant
 binding are checked by the server on each request. No purchase is executed by
-the synchronous A2A message path.
+the synchronous or streaming A2A message paths.
 
 For a working external client and a temporary synthetic seller catalog, follow
 the [local A2A demo](/docs/external-buyer-a2a-demo). The buyer process imports
@@ -3704,6 +3868,17 @@ The main feature switches that default to off are listed below; `core/config.py`
 | `AGENTICORG_PERSONALISATION_ENABLED` | Consent-checked personalisation |
 | `AGENTICORG_PAUSED_AGENTS_REFUSED` | Refusing runs, chats and workflow steps for paused agents |
 | `AGENTICORG_ROUTE_SCOPE_A2A_MCP` | Scope checks on the A2A task and MCP call routes |
+| `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED` | Routing workflow runs, HITL resumes and governed cases through Celery workers with Grantex caller grant envelopes |
+| `AGENTICORG_HEALTH_READINESS_503_ENABLED` | Returning HTTP 503 on `/api/v1/health` when PostgreSQL or Redis is unhealthy |
+| `AGENTICORG_DB_SESSION_TIMEOUTS_ENABLED` | Applying asyncpg statement, lock and idle-in-transaction timeouts (`AGENTICORG_DB_*_TIMEOUT_MS`) |
+| `AGENTICORG_MEDIA_MALWARE_SCAN_ENABLED`, `AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED` | External malware scanning on MediaVault uploads and Redis SSE event replay buffers (note: `AGENTICORG_MEDIA_VAULT_ENABLED`, `AGENTICORG_MULTIMODAL_INPUTS_ENABLED`, `AGENTICORG_STREAMING_RUNS_ENABLED`, `AGENTICORG_MULTIMEDIA_CHAT_ENABLED`, `AGENTICORG_VOICE_STREAMING_STT_ENABLED`, `AGENTICORG_VOICE_STREAMING_TTS_ENABLED` and `AGENTICORG_VOICE_DUPLEX_ENABLED` default to on for authenticated surfaces) |
+| `AGENTICORG_CHANNEL_MEDIA_ENABLED`, `AGENTICORG_VOICE_STREAMING_TELEPHONY_ENABLED`, `AGENTICORG_LIVEKIT_SIP_ENABLED` | Inbound/outbound voice notes on WhatsApp/Telegram/Messenger, Twilio Media Streams duplex WebSockets and LiveKit SIP trunk readiness |
+| `AGENTICORG_CODE_SANDBOX_ENABLED`, `AGENTICORG_AGENTIC_BROWSER_ENABLED`, `AGENTICORG_DYNAMIC_TOOL_SEARCH_ENABLED`, `AGENTICORG_CUSTOM_HTTP_TOOLS_ENABLED` | Isolated Python/SQL sandbox, interactive Agentic Browser tools, semantic top-K tool discovery and custom OpenAPI/HMAC HTTP tools (custom HTTP tools also require `AGENTICORG_TOOL_REGISTRY_ENABLED`) — see [Agent OS tools](/docs/agent-os-tools) |
+| `AGENTICORG_RAG_AUDIO_ENABLED`, `AGENTICORG_RAG_VIDEO_ENABLED`, `AGENTICORG_RAG_VLM_CAPTIONING_ENABLED`, `AGENTICORG_RAG_CROSS_ENCODER_RERANK_ENABLED` | Timed audio/video transcript extraction, VLM chart/diagram captioning and cross-encoder reranking in Knowledge Base |
+| `AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED`, `AGENTICORG_MEMORY_REFLECTOR_ENABLED`, `AGENTICORG_CONTEXT_COMPACTION_ENABLED` | 4-tier hybrid cognitive memory, async post-run memory reflection (also requires `AGENTICORG_RUNTIME_MEMORY_ENABLED`) and rolling context compaction — see [Cognitive memory and swarms](/docs/cognitive-memory-and-swarms) |
+| `AGENTICORG_AGENT_SWARM_DELEGATION_ENABLED`, `AGENTICORG_WORKFLOW_PARALLEL_WAVEFRONTS_ENABLED` | Attenuated Grantex specialist sub-agent delegation and concurrent workflow DAG wavefront execution |
+| `AGENTICORG_A2A_STREAMING_ENABLED`, `AGENTICORG_MCP_STREAMABLE_HTTP_ENABLED` | A2A v1.0 `POST /api/v1/a2a/message:stream` SSE and native MCP Streamable HTTP `POST /api/v1/mcp/stream` |
+| `AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED`, `AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED`, `AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED` | Multilingual/base64 prompt-injection and NLI faithfulness guardrails, admin-only encrypted Trace Payload Vault and live mid-run USD/token cost circuit breaker |
 
 #### Release handoff
 

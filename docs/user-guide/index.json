@@ -104,12 +104,13 @@
     {
       "slug": "run-and-chat",
       "title": "Run agents and use chat",
-      "description": "Supply clear inputs, preserve company context, read run outcomes and handle refusals without assuming an external action happened.",
+      "description": "Use the encrypted multi-thread Chat Workspace, MediaVault uploads, SSE streaming and inline voice controls while preserving company context and review boundaries.",
       "group": "Build And Run",
       "audience": "Operators",
-      "reviewed": "2026-10-11",
+      "reviewed": "2026-12-19",
       "sources": [
         "ui/src/pages/AgentDetail.tsx",
+        "ui/src/pages/ChatWorkspace.tsx",
         "ui/src/components/ChatPanel.tsx",
         "ui/src/components/NLQueryBar.tsx"
       ]
@@ -117,10 +118,10 @@
     {
       "slug": "knowledge-and-ocr",
       "title": "Knowledge Base and scanned documents",
-      "description": "Upload supported documents, understand OCR and extraction quality, handle duplicates, and validate source-grounded search.",
+      "description": "Upload supported documents, understand OCR and optional multimodal RAG extraction, handle duplicates, and validate source-grounded search.",
       "group": "Build And Run",
       "audience": "Content owners and operators",
-      "reviewed": "2026-10-11",
+      "reviewed": "2026-12-19",
       "sources": [
         "docs/knowledge-ingestion.md",
         "ui/src/pages/KnowledgeBase.tsx"
@@ -132,7 +133,7 @@
       "description": "Register a connector, bind credentials to the correct scope, verify health and permissions, and grant only the tools your agent needs.",
       "group": "Build And Run",
       "audience": "Administrators and integration owners",
-      "reviewed": "2026-10-11",
+      "reviewed": "2026-12-19",
       "sources": [
         "ui/src/pages/ConnectorCreate.tsx",
         "ui/src/pages/ConnectorDetail.tsx",
@@ -142,10 +143,10 @@
     {
       "slug": "workflows",
       "title": "Build and run workflows",
-      "description": "Turn a process into reviewed steps, conditions, approvals and durable runs; test failures before enabling schedules.",
+      "description": "Turn a process into reviewed steps, conditions, approvals, durable Celery dispatch and optional parallel DAG wavefronts before enabling schedules.",
       "group": "Build And Run",
       "audience": "Process owners",
-      "reviewed": "2026-10-11",
+      "reviewed": "2026-12-19",
       "sources": [
         "ui/src/pages/WorkflowCreate.tsx",
         "ui/src/pages/WorkflowDetail.tsx",
@@ -155,22 +156,54 @@
     {
       "slug": "voice",
       "title": "Voice, speech-to-text and text-to-speech",
-      "description": "Configure the signed Twilio runtime, validate speech turns and call history, and test calls only with approved destinations.",
+      "description": "Configure streaming STT and TTS across 24 locales, full-duplex voice-to-voice sessions with barge-in and DTMF step-up, and signed Twilio or LiveKit telephony.",
       "group": "Build And Run",
       "audience": "Voice administrators",
-      "reviewed": "2026-10-11",
-      "sources": ["docs/voice-runtime.md", "ui/src/pages/VoiceSetup.tsx"]
+      "reviewed": "2026-12-19",
+      "sources": [
+        "docs/voice-runtime.md",
+        "ui/src/pages/VoiceSetup.tsx",
+        "ui/src/components/chat/VoiceControls.tsx",
+        "ui/src/components/chat/LiveVoiceOrb.tsx"
+      ]
     },
     {
       "slug": "rpa",
       "title": "Browser RPA and schedules",
-      "description": "Run reviewed browser scripts with approved domains, inspect durable history, and resume from a reviewed step after target-site changes.",
+      "description": "Run reviewed browser scripts with approved domains, opt into interactive Agentic Browser co-browse tools, and inspect durable history.",
       "group": "Build And Run",
       "audience": "Automation administrators",
+      "reviewed": "2026-12-19",
       "sources": [
         "docs/rpa-runtime.md",
         "ui/src/pages/RPAScripts.tsx",
         "ui/src/pages/RPASchedules.tsx"
+      ]
+    },
+    {
+      "slug": "agent-os-tools",
+      "title": "Agent OS tools: sandbox, browser and custom HTTP",
+      "description": "Configure opt-in isolated Python and read-only SQL sandboxes, interactive Agentic Browser co-browse tools, semantic tool discovery and custom OpenAPI or HMAC HTTP tools.",
+      "group": "Build And Run",
+      "audience": "Administrators and agent builders",
+      "reviewed": "2026-12-19",
+      "sources": [
+        "ui/src/pages/ToolRegistryPage.tsx",
+        "core/config.py",
+        "docs/PRODUCT_STATUS.md"
+      ]
+    },
+    {
+      "slug": "cognitive-memory-and-swarms",
+      "title": "Cognitive memory and attenuated swarms",
+      "description": "Enable opt-in 4-tier hybrid memory with temporal superseding and quarantine, context compaction, Grantex-attenuated specialist swarms and parallel DAG wavefronts.",
+      "group": "Build And Run",
+      "audience": "Administrators and agent architects",
+      "reviewed": "2026-12-19",
+      "sources": [
+        "ui/src/pages/MemoryConsolePage.tsx",
+        "core/config.py",
+        "docs/PRODUCT_STATUS.md"
       ]
     },
     {
