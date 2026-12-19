@@ -6,12 +6,12 @@
     "url": "https://github.com/mishrasanjeev/agentic-org",
     "source": "github"
   },
-  "version": "5.1.0",
+  "version": "5.2.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "agenticorg-mcp-server",
-      "version": "5.1.0",
+      "version": "5.2.0",
       "transport": {
         "type": "stdio"
       },
@@ -115,6 +115,14 @@
     {
       "name": "seller.ask_product_question",
       "description": "Ask buyer-safe product questions from cached artifacts; final commitments are refused."
+    },
+    {
+      "name": "search_catalog",
+      "description": "UCP: search a merchant's verified catalog by free text; shown only when its profile serves catalog search."
+    },
+    {
+      "name": "lookup_catalog",
+      "description": "UCP: look up products by product id, variant id or SKU; shown only when its profile serves catalog lookup."
     },
     {
       "name": "create_checkout",

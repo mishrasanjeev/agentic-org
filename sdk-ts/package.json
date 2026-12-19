@@ -1,7 +1,10 @@
 {
   "name": "agenticorg-sdk",
-  "version": "0.4.0",
-  "description": "TypeScript SDK for AgenticOrg agents, knowledge/OCR, voice, RPA, bridges, and commerce runtime",
+  "version": "0.5.0",
+  "description": "TypeScript SDK for AgenticOrg agents, chat, voice, MediaVault, memory, evals, guardrails, workflows, and commerce runtime",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "author": {
     "name": "Sanjeev Kumar",
     "email": "sanjeev@orchestrum.in"

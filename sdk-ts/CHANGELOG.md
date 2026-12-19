@@ -1,5 +1,24 @@
 # agenticorg-sdk changelog
 
+## 0.5.0 - 2026-12-19
+
+Full Wave 1–6 parity, true incremental SSE streaming, and OpenAPI contract hardening.
+
+### Added
+- Full 22-resource surface matching the Python SDK: `chat`, `agentTeams`, `traces`, `sop.upload`,
+  `agents.delegate`, `a2a.streamMessage`/`getTask`/`listBuyerAccess`, `mcp.stream`,
+  `media.download`/`delete`, `voice.engines`/`transcribe`/`synthesize`/`synthesizeStream`/session lifecycle,
+  `memory.policy`/`prune`, `evals` CRUD/runs/compare, `guardrails.evaluate`/rules/content safety,
+  `approvals.list`/`decide`, `toolRegistry` register/check/HTTP tools, and `spend.rollups`/`gate`.
+- Declared `"engines": { "node": ">=20.0.0" }` and `Last-Event-ID` / `replayRunId` / `afterSeq` streaming options.
+
+### Fixed
+- Replaced full-body `resp.text()` buffering in `HttpClient.streamSse` with incremental `ReadableStream` decoding.
+- Corrected Wave 6 endpoint paths and payloads: `POST /api/v1/media/uploads`, `GET /api/v1/eval-datasets`,
+  `POST /api/v1/guardrails/evaluate` (`stage`), `GET /api/v1/approvals`, `GET /api/v1/spend/coverage` (`start`/`end`),
+  and `POST /api/v1/voice/sessions` (`transport: "websocket"`, `engine_mode`, `language`).
+- Applied `encodeSegment` path-traversal validation to `a2a.revokeBuyerAccess` and all Wave 1–6 endpoints.
+
 ## 0.4.0 - 2026-10-09
 
 Runtime surface release.

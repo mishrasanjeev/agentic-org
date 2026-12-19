@@ -3,7 +3,7 @@
   "name": "io.github.mishrasanjeev/agenticorg-shopping",
   "title": "AgenticOrg shopping network",
   "description": "Search shops on the AgenticOrg network and open a checkout. No tool takes payment.",
-  "version": "5.1.0",
+  "version": "5.2.0",
   "websiteUrl": "https://agenticorg.ai",
   "icons": [
     {

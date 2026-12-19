@@ -1,5 +1,29 @@
 # AgenticOrg Python SDK changelog
 
+## 0.5.0 - 2026-12-19
+
+Full Wave 1–6 parity, sync/async unification, and OpenAPI contract hardening.
+
+### Added
+- Full 22-resource parity across both sync `AgenticOrg` and async `AsyncAgenticOrg`:
+  `media` (upload/get/download/delete), `chat` (threads, query, history, status, SSE streaming),
+  `voice` (engines, transcribe, synthesize, synthesize_stream, full-duplex sessions, step-up, close),
+  `memory` (policy, recall, remember, erase, prune), `evals` (datasets CRUD, versions, runs, model compare),
+  `guardrails` (status, rules, evaluate, content safety), `approvals` (list, list_pending, decide),
+  `tool_registry` (list, register, check, HTTP tool upsert/get/invoke, OpenAPI import),
+  `spend` (status, coverage, rollups, gate), `agent_teams`, and `traces` (encrypted Trace Vault).
+- SSE replay support (`replay_run_id`, `after_seq`, `last_event_id`) and `agents.delegate`,
+  plus `a2a.stream_message`, `a2a.get_task`, `a2a.list_buyer_access`, and `mcp.stream`.
+- Custom `transport` injection on sync `AgenticOrg` for deterministic testing.
+
+### Fixed
+- Corrected Wave 6 endpoint paths and request schemas verified against FastAPI OpenAPI:
+  `POST /api/v1/media/uploads`, `GET /api/v1/eval-datasets`, `POST /api/v1/guardrails/evaluate`
+  (`stage`), `GET /api/v1/approvals`, `GET /api/v1/spend/coverage` (ISO `start`/`end` dates),
+  and `POST /api/v1/voice/sessions` (`transport="websocket"`, `engine_mode`, `language`).
+- Handled `204 No Content` responses safely on delete endpoints and removed unused `grantex` dependency.
+- Hardened path-segment encoding across all interpolated resource IDs.
+
 ## 0.4.0 - 2026-10-09
 
 Runtime surface release.

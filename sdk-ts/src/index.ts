@@ -165,6 +165,25 @@ function encodeSegment(value: string, label: string): string {
   return encodeURIComponent(value);
 }
 
+function defaultDateWindow(start?: string, end?: string, days = 30): { start: string; end: string } {
+  const now = new Date();
+  const endDate = end ?? now.toISOString().slice(0, 10);
+  const startDefault = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { start: start ?? startDefault, end: endDate };
+}
+
+export interface StreamEvent {
+  event: string;
+  id?: string;
+  data: Record<string, unknown>;
+}
+
+export interface AgentStreamOptions extends RunOptions {
+  replayRunId?: string;
+  afterSeq?: number;
+  lastEventId?: string;
+}
+
 class HttpClient {
   private baseUrl: string;
   private headers: Record<string, string>;
@@ -206,19 +225,68 @@ class HttpClient {
     return this.parseJsonResponse(resp);
   }
 
-  async post(path: string, body?: unknown, contentType = "application/json", extraHeaders: Record<string, string> = {}): Promise<unknown> {
-    const resp = await fetch(this.buildUrl(path).toString(), {
+  async getBytes(path: string, params?: Record<string, string>): Promise<ArrayBuffer> {
+    const url = this.buildUrl(path, params);
+    const resp = await fetch(url.toString(), {
+      headers: this.headers,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    return resp.arrayBuffer();
+  }
+
+  async post(
+    path: string,
+    body?: unknown,
+    contentType = "application/json",
+    extraHeaders: Record<string, string> = {},
+    params?: Record<string, string>,
+  ): Promise<unknown> {
+    const resp = await fetch(this.buildUrl(path, params).toString(), {
       method: "POST",
       headers: { ...this.headers, "Content-Type": contentType, ...extraHeaders },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
     return this.parseJsonResponse(resp);
   }
 
-  async delete(path: string): Promise<unknown> {
+  async postBytes(path: string, body?: unknown): Promise<ArrayBuffer> {
     const resp = await fetch(this.buildUrl(path).toString(), {
+      method: "POST",
+      headers: { ...this.headers, "Content-Type": "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    return resp.arrayBuffer();
+  }
+
+  async put(path: string, body?: unknown): Promise<unknown> {
+    const resp = await fetch(this.buildUrl(path).toString(), {
+      method: "PUT",
+      headers: { ...this.headers, "Content-Type": "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    return this.parseJsonResponse(resp);
+  }
+
+  async patch(path: string, body?: unknown): Promise<unknown> {
+    const resp = await fetch(this.buildUrl(path).toString(), {
+      method: "PATCH",
+      headers: { ...this.headers, "Content-Type": "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    return this.parseJsonResponse(resp);
+  }
+
+  async delete(path: string, params?: Record<string, string>): Promise<unknown> {
+    const resp = await fetch(this.buildUrl(path, params).toString(), {
       method: "DELETE",
       headers: this.headers,
       signal: AbortSignal.timeout(this.timeout),
@@ -244,34 +312,90 @@ class HttpClient {
   async *streamSse(
     path: string,
     body?: unknown,
-  ): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
-    const resp = await fetch(this.buildUrl(path).toString(), {
+    options: { params?: Record<string, string>; headers?: Record<string, string> } = {},
+  ): AsyncGenerator<StreamEvent> {
+    const resp = await fetch(this.buildUrl(path, options.params).toString(), {
       method: "POST",
-      headers: { ...this.headers, Accept: "text/event-stream" },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { ...this.headers, Accept: "text/event-stream", ...(options.headers ?? {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(this.timeout),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    const text = await resp.text();
+
     let currentEvent = "message";
-    for (const rawLine of text.split(/\r?\n/)) {
+    let currentId: string | undefined;
+
+    const processLine = (rawLine: string): StreamEvent | null => {
       const line = rawLine.trim();
       if (!line) {
         currentEvent = "message";
-        continue;
+        currentId = undefined;
+        return null;
+      }
+      if (line.startsWith(":")) {
+        return null;
       }
       if (line.startsWith("event:")) {
         currentEvent = line.slice(6).trim() || "message";
-      } else if (line.startsWith("data:")) {
+        return null;
+      }
+      if (line.startsWith("id:")) {
+        currentId = line.slice(3).trim() || undefined;
+        return null;
+      }
+      if (line.startsWith("data:")) {
         const dataRaw = line.slice(5).trim();
+        if (!dataRaw || dataRaw === "[DONE]") return null;
         let parsed: Record<string, unknown> = { raw: dataRaw };
         try {
-          parsed = JSON.parse(dataRaw) as Record<string, unknown>;
+          const decoded = JSON.parse(dataRaw);
+          parsed =
+            decoded && typeof decoded === "object" && !Array.isArray(decoded)
+              ? (decoded as Record<string, unknown>)
+              : { data: decoded };
         } catch {
           parsed = { raw: dataRaw };
         }
-        yield { event: currentEvent, data: parsed };
+        return currentId !== undefined
+          ? { event: currentEvent, id: currentId, data: parsed }
+          : { event: currentEvent, data: parsed };
       }
+      return null;
+    };
+
+    if (resp.body && typeof resp.body.getReader === "function") {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? "";
+          for (const rawLine of lines) {
+            const ev = processLine(rawLine);
+            if (ev) yield ev;
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.length > 0) {
+          for (const rawLine of buffer.split(/\r?\n/)) {
+            const ev = processLine(rawLine);
+            if (ev) yield ev;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return;
+    }
+
+    const text = await resp.text();
+    for (const rawLine of text.split(/\r?\n/)) {
+      const ev = processLine(rawLine);
+      if (ev) yield ev;
     }
   }
 }
@@ -322,8 +446,8 @@ class AgentsResource {
 
   async *stream(
     agentId: string,
-    options: RunOptions = {},
-  ): AsyncGenerator<{ event: string; data: Record<string, unknown> }> {
+    options: AgentStreamOptions = {},
+  ): AsyncGenerator<StreamEvent> {
     const payload: Record<string, unknown> = {
       action: options.action ?? "process",
       inputs: options.inputs ?? {},
@@ -332,9 +456,19 @@ class AgentsResource {
     if (options.companyId) {
       payload.company_id = options.companyId;
     }
+    const params: Record<string, string> = {};
+    if (options.replayRunId) params.replay_run_id = options.replayRunId;
+    if (options.afterSeq !== undefined) params.after_seq = String(options.afterSeq);
+    const headers: Record<string, string> = {};
+    if (options.lastEventId) headers["Last-Event-ID"] = options.lastEventId;
+
     yield* this.http.streamSse(
       `/api/v1/agents/${encodeSegment(agentId, "agentId")}/run:stream`,
       payload,
+      {
+        params: Object.keys(params).length > 0 ? params : undefined,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+      },
     );
   }
 
@@ -352,6 +486,13 @@ class AgentsResource {
     };
     if (options.companyId) payload.company_id = options.companyId;
     return (await this.http.post("/api/v1/agents/generate", payload)) as Record<string, unknown>;
+  }
+
+  async delegate(agentId: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/delegate`,
+      body,
+    )) as Record<string, unknown>;
   }
 }
 
@@ -380,11 +521,20 @@ class ConnectorsResource {
 class SOPResource {
   constructor(private http: HttpClient) {}
 
-  async parseText(text: string, domainHint?: string): Promise<SOPParseResult> {
-    return (await this.http.post("/api/v1/sop/parse-text", {
+  async parseText(text: string, domainHint?: string, llmModel?: string): Promise<SOPParseResult> {
+    const payload: Record<string, unknown> = {
       text,
       domain_hint: domainHint ?? "",
-    })) as SOPParseResult;
+    };
+    if (llmModel) payload.llm_model = llmModel;
+    return (await this.http.post("/api/v1/sop/parse-text", payload)) as SOPParseResult;
+  }
+
+  async upload(file: Blob, filename: string, domainHint = ""): Promise<SOPParseResult> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    form.append("domain_hint", domainHint);
+    return (await this.http.upload("/api/v1/sop/upload", form)) as SOPParseResult;
   }
 
   async deploy(config: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -430,6 +580,34 @@ class A2AResource {
     }, "application/a2a+json", { "A2A-Version": "1.0" })) as Record<string, unknown>;
   }
 
+  async *streamMessage(
+    text: string,
+    options: { agentType?: string; companyId?: string } = {},
+  ): AsyncGenerator<StreamEvent> {
+    if (!!options.agentType !== !!options.companyId) {
+      throw new Error("agentType and companyId must be provided together");
+    }
+    const metadata = options.agentType
+      ? { agentType: options.agentType, companyId: options.companyId }
+      : {};
+    yield* this.http.streamSse(
+      "/api/v1/a2a/message:stream",
+      {
+        message: {
+          messageId: crypto.randomUUID(),
+          role: "ROLE_USER",
+          parts: [{ text }],
+          metadata,
+        },
+      },
+      { headers: { "Content-Type": "application/a2a+json", "A2A-Version": "1.0" } },
+    );
+  }
+
+  async getTask(taskId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/a2a/tasks/${encodeSegment(taskId, "taskId")}`)) as Record<string, unknown>;
+  }
+
   async createBuyerAccess(input: {
     merchantId: string; sellerAgentId: string; buyerAgentId: string; expiresDays?: number;
   }): Promise<Record<string, unknown>> {
@@ -439,8 +617,16 @@ class A2AResource {
     })) as Record<string, unknown>;
   }
 
+  async listBuyerAccess(merchantId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/a2a/commerce/buyer-access", {
+      merchant_id: merchantId,
+    })) as Record<string, unknown>;
+  }
+
   async revokeBuyerAccess(accessId: string): Promise<Record<string, unknown>> {
-    return (await this.http.delete(`/api/v1/a2a/commerce/buyer-access/${encodeURIComponent(accessId)}`)) as Record<string, unknown>;
+    return (await this.http.delete(
+      `/api/v1/a2a/commerce/buyer-access/${encodeSegment(accessId, "accessId")}`,
+    )) as Record<string, unknown>;
   }
 }
 
@@ -457,6 +643,16 @@ class MCPResource {
       name: toolName,
       arguments: args ?? {},
     })) as MCPCallResult;
+  }
+
+  async stream(
+    method: string,
+    params?: Record<string, unknown>,
+    id: string | number = 1,
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { jsonrpc: "2.0", id, method };
+    if (params !== undefined) payload.params = params;
+    return (await this.http.post("/api/v1/mcp/stream", payload)) as Record<string, unknown>;
   }
 }
 
@@ -650,18 +846,136 @@ class VoiceResource {
     })) as Record<string, unknown>;
   }
 
+  async engines(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/voice/engines")) as Record<string, unknown>;
+  }
+
+  async transcribe(
+    file: Blob,
+    filename: string,
+    options: {
+      language?: string;
+      engine?: string;
+      storeInVault?: boolean;
+      companyId?: string;
+      threadId?: string;
+      keyterms?: string;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    const form = new FormData();
+    form.append("file", file, filename);
+    form.append("language", options.language ?? "en-IN");
+    form.append("engine", options.engine ?? "auto");
+    form.append("store_in_vault", String(options.storeInVault ?? false));
+    if (options.companyId) form.append("company_id", options.companyId);
+    if (options.threadId) form.append("thread_id", options.threadId);
+    if (options.keyterms) form.append("keyterms", options.keyterms);
+    return (await this.http.upload("/api/v1/voice/transcribe", form)) as Record<string, unknown>;
+  }
+
+  async synthesize(
+    text: string,
+    options: {
+      language?: string;
+      engine?: string;
+      voice?: string;
+      speakingRate?: number;
+    } = {},
+  ): Promise<ArrayBuffer> {
+    const payload: Record<string, unknown> = {
+      text,
+      language: options.language ?? "en-IN",
+      engine: options.engine ?? "auto",
+      speaking_rate: options.speakingRate ?? 1.0,
+      response_mode: "audio",
+    };
+    if (options.voice !== undefined) payload.voice = options.voice;
+    return this.http.postBytes("/api/v1/voice/synthesize:stream", payload);
+  }
+
+  async *synthesizeStream(
+    text: string,
+    options: {
+      language?: string;
+      engine?: string;
+      voice?: string;
+      speakingRate?: number;
+    } = {},
+  ): AsyncGenerator<StreamEvent> {
+    const payload: Record<string, unknown> = {
+      text,
+      language: options.language ?? "en-IN",
+      engine: options.engine ?? "auto",
+      speaking_rate: options.speakingRate ?? 1.0,
+      response_mode: "sse",
+    };
+    if (options.voice !== undefined) payload.voice = options.voice;
+    yield* this.http.streamSse("/api/v1/voice/synthesize:stream", payload);
+  }
+
   async createSession(options: {
-    agentId: string;
-    transport?: string;
+    agentId?: string;
+    threadId?: string;
+    companyId?: string;
+    engineMode?: string;
+    /** @deprecated Use engineMode. */
     pipelineMode?: string;
+    realtimeProvider?: "realtime_openai" | "realtime_gemini";
+    transport?: string;
+    language?: string;
+    /** @deprecated Use language. */
     locale?: string;
-  }): Promise<Record<string, unknown>> {
-    return (await this.http.post("/api/v1/voice/sessions", {
-      agent_id: options.agentId,
-      transport: options.transport ?? "ws",
-      pipeline_mode: options.pipelineMode ?? "cascaded_governed",
-      locale: options.locale ?? "en-IN",
-    })) as Record<string, unknown>;
+    sttEngine?: string;
+    ttsEngine?: string;
+  } = {}): Promise<Record<string, unknown>> {
+    const resolvedTransport =
+      options.transport === "ws" || !options.transport ? "websocket" : options.transport;
+    const payload: Record<string, unknown> = {
+      engine_mode: options.engineMode ?? options.pipelineMode ?? "cascaded_governed",
+      transport: resolvedTransport,
+      language: options.language ?? options.locale ?? "en-IN",
+      stt_engine: options.sttEngine ?? "auto",
+      tts_engine: options.ttsEngine ?? "auto",
+    };
+    if (options.agentId) payload.agent_id = options.agentId;
+    if (options.threadId) payload.thread_id = options.threadId;
+    if (options.companyId) payload.company_id = options.companyId;
+    if (options.realtimeProvider) payload.realtime_provider = options.realtimeProvider;
+    return (await this.http.post("/api/v1/voice/sessions", payload)) as Record<string, unknown>;
+  }
+
+  async listSessions(options: { agentId?: string; threadId?: string; limit?: number } = {}): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = { limit: String(options.limit ?? 25) };
+    if (options.agentId) params.agent_id = options.agentId;
+    if (options.threadId) params.thread_id = options.threadId;
+    return (await this.http.get("/api/v1/voice/sessions", params)) as Record<string, unknown>;
+  }
+
+  async getSession(sessionId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/voice/sessions/${encodeSegment(sessionId, "sessionId")}`)) as Record<string, unknown>;
+  }
+
+  async stepUp(
+    sessionId: string,
+    options: { action: "initiate_dtmf" | "verify_grant"; expectedDtmfCode?: string; grantToken?: string },
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { action: options.action };
+    if (options.expectedDtmfCode !== undefined) payload.expected_dtmf_code = options.expectedDtmfCode;
+    if (options.grantToken !== undefined) payload.grant_token = options.grantToken;
+    return (await this.http.post(
+      `/api/v1/voice/sessions/${encodeSegment(sessionId, "sessionId")}/step-up`,
+      payload,
+    )) as Record<string, unknown>;
+  }
+
+  async closeSession(
+    sessionId: string,
+    options: { saveRecordingToVault?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/voice/sessions/${encodeSegment(sessionId, "sessionId")}/close`,
+      { save_recording_to_vault: options.saveRecordingToVault ?? false },
+    )) as Record<string, unknown>;
   }
 }
 
@@ -821,61 +1135,404 @@ class CommerceResource {
 class MediaResource {
   constructor(private http: HttpClient) {}
 
-  async upload(file: Blob, filename = "upload.bin"): Promise<Record<string, unknown>> {
+  async upload(
+    file: Blob,
+    filename = "upload.bin",
+    options: {
+      source?: string;
+      companyId?: string;
+      threadId?: string;
+      normalizeAudio?: boolean;
+    } = {},
+  ): Promise<Record<string, unknown>> {
     const form = new FormData();
     form.append("file", file, filename);
-    return (await this.http.upload("/api/v1/media/upload", form)) as Record<string, unknown>;
+    form.append("source", options.source ?? "chat_upload");
+    form.append("normalize_audio", String(options.normalizeAudio ?? false));
+    if (options.companyId) form.append("company_id", options.companyId);
+    if (options.threadId) form.append("thread_id", options.threadId);
+    return (await this.http.upload("/api/v1/media/uploads", form)) as Record<string, unknown>;
   }
 
-  async get(assetId: string): Promise<Record<string, unknown>> {
-    return (await this.http.get(`/api/v1/media/${encodeSegment(assetId, "assetId")}`)) as Record<string, unknown>;
+  async get(assetId: string, options: { companyId?: string } = {}): Promise<Record<string, unknown>> {
+    const params = options.companyId ? { company_id: options.companyId } : undefined;
+    return (await this.http.get(`/api/v1/media/${encodeSegment(assetId, "assetId")}`, params)) as Record<string, unknown>;
+  }
+
+  async download(
+    assetId: string,
+    options: { disposition?: "attachment" | "inline"; companyId?: string } = {},
+  ): Promise<ArrayBuffer> {
+    const params: Record<string, string> = { disposition: options.disposition ?? "attachment" };
+    if (options.companyId) params.company_id = options.companyId;
+    return this.http.getBytes(`/api/v1/media/${encodeSegment(assetId, "assetId")}/content`, params);
+  }
+
+  async delete(assetId: string, options: { companyId?: string } = {}): Promise<Record<string, unknown>> {
+    const params = options.companyId ? { company_id: options.companyId } : undefined;
+    return (await this.http.delete(`/api/v1/media/${encodeSegment(assetId, "assetId")}`, params)) as Record<string, unknown>;
+  }
+}
+
+class ChatResource {
+  constructor(private http: HttpClient) {}
+
+  async query(
+    query: string,
+    options: {
+      companyId?: string;
+      agentId?: string;
+      threadId?: string;
+      attachments?: string[];
+      contentBlocks?: Record<string, unknown>[];
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      query,
+      company_id: options.companyId ?? "",
+      agent_id: options.agentId ?? "",
+      thread_id: options.threadId ?? "",
+    };
+    if (options.attachments !== undefined) payload.attachments = options.attachments;
+    if (options.contentBlocks !== undefined) payload.content_blocks = options.contentBlocks;
+    return (await this.http.post("/api/v1/chat/query", payload)) as Record<string, unknown>;
+  }
+
+  async history(options: { companyId?: string; agentId?: string } = {}): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = {};
+    if (options.companyId) params.company_id = options.companyId;
+    if (options.agentId) params.agent_id = options.agentId;
+    return (await this.http.get(
+      "/api/v1/chat/history",
+      Object.keys(params).length > 0 ? params : undefined,
+    )) as Record<string, unknown>;
+  }
+
+  async status(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/chat/status")) as Record<string, unknown>;
+  }
+
+  async listThreads(options: {
+    companyId?: string;
+    agentId?: string;
+    search?: string;
+    includeArchived?: boolean;
+    limit?: number;
+  } = {}): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = {
+      include_archived: String(options.includeArchived ?? false),
+      limit: String(options.limit ?? 50),
+    };
+    if (options.companyId) params.company_id = options.companyId;
+    if (options.agentId) params.agent_id = options.agentId;
+    if (options.search) params.search = options.search;
+    return (await this.http.get("/api/v1/chat/threads", params)) as Record<string, unknown>;
+  }
+
+  async createThread(options: {
+    companyId?: string;
+    agentId?: string;
+    title?: string;
+  } = {}): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      company_id: options.companyId ?? "",
+      agent_id: options.agentId ?? "",
+    };
+    if (options.title !== undefined) payload.title = options.title;
+    return (await this.http.post("/api/v1/chat/threads", payload)) as Record<string, unknown>;
+  }
+
+  async getThread(threadId: string, options: { limit?: number } = {}): Promise<Record<string, unknown>> {
+    return (await this.http.get(
+      `/api/v1/chat/threads/${encodeSegment(threadId, "threadId")}`,
+      { limit: String(options.limit ?? 100) },
+    )) as Record<string, unknown>;
+  }
+
+  async updateThread(
+    threadId: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean },
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {};
+    if (patch.title !== undefined) payload.title = patch.title;
+    if (patch.pinned !== undefined) payload.pinned = patch.pinned;
+    if (patch.archived !== undefined) payload.archived = patch.archived;
+    return (await this.http.patch(
+      `/api/v1/chat/threads/${encodeSegment(threadId, "threadId")}`,
+      payload,
+    )) as Record<string, unknown>;
+  }
+
+  async deleteThread(threadId: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(`/api/v1/chat/threads/${encodeSegment(threadId, "threadId")}`)) as Record<string, unknown>;
+  }
+
+  async *streamMessage(
+    threadId: string,
+    options: {
+      query: string;
+      companyId?: string;
+      agentId?: string;
+      attachments?: string[];
+      contentBlocks?: Record<string, unknown>[];
+      parentMessageId?: string;
+    },
+  ): AsyncGenerator<StreamEvent> {
+    const payload: Record<string, unknown> = {
+      query: options.query,
+      company_id: options.companyId ?? "",
+      agent_id: options.agentId ?? "",
+    };
+    if (options.attachments !== undefined) payload.attachments = options.attachments;
+    if (options.contentBlocks !== undefined) payload.content_blocks = options.contentBlocks;
+    if (options.parentMessageId !== undefined) payload.parent_message_id = options.parentMessageId;
+    yield* this.http.streamSse(
+      `/api/v1/chat/threads/${encodeSegment(threadId, "threadId")}/messages:stream`,
+      payload,
+    );
   }
 }
 
 class MemoryResource {
   constructor(private http: HttpClient) {}
 
-  async recall(subject: string, query?: string, limit = 10): Promise<Record<string, unknown>> {
+  async policy(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/memory/policy")) as Record<string, unknown>;
+  }
+
+  async recall(
+    subject: string,
+    query?: string,
+    limit = 10,
+    options: { agentId?: string } = {},
+  ): Promise<Record<string, unknown>> {
     const params: Record<string, string> = { subject, limit: String(limit) };
     if (query) params.q = query;
+    if (options.agentId) params.agent_id = options.agentId;
     return (await this.http.get("/api/v1/memory", params)) as Record<string, unknown>;
   }
 
-  async remember(data: { subject: string; content: string; kind?: string; importance?: number }): Promise<Record<string, unknown>> {
-    return (await this.http.post("/api/v1/memory", {
+  async remember(data: {
+    subject: string;
+    content: string;
+    kind?: string;
+    importance?: number;
+    agentId?: string;
+    retentionDays?: number;
+  }): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
       subject: data.subject,
       content: data.content,
       kind: data.kind ?? "fact",
       importance: data.importance ?? 3,
-    })) as Record<string, unknown>;
+    };
+    if (data.agentId !== undefined) payload.agent_id = data.agentId;
+    if (data.retentionDays !== undefined) payload.retention_days = data.retentionDays;
+    return (await this.http.post("/api/v1/memory", payload)) as Record<string, unknown>;
   }
 
-  async erase(subject: string): Promise<Record<string, unknown>> {
-    return (await this.http.delete(`/api/v1/memory?subject=${encodeURIComponent(subject)}`)) as Record<string, unknown>;
+  async erase(subject: string, options: { agentId?: string } = {}): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = { subject };
+    if (options.agentId) params.agent_id = options.agentId;
+    return (await this.http.delete("/api/v1/memory", params)) as Record<string, unknown>;
+  }
+
+  async prune(): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/memory/prune")) as Record<string, unknown>;
   }
 }
 
 class EvalsResource {
   constructor(private http: HttpClient) {}
 
-  async listDatasets(): Promise<Record<string, unknown>> {
-    return (await this.http.get("/api/v1/evals/datasets")) as Record<string, unknown>;
+  async summary(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/evals")) as Record<string, unknown>;
+  }
+
+  async listDatasets(options: { includeArchived?: boolean } = {}): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/eval-datasets", {
+      include_archived: String(options.includeArchived ?? false),
+    })) as Record<string, unknown>;
+  }
+
+  async createDataset(input: {
+    name: string;
+    cases: Record<string, unknown>[];
+    description?: string;
+    note?: string;
+  }): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { name: input.name, cases: input.cases };
+    if (input.description !== undefined) payload.description = input.description;
+    if (input.note !== undefined) payload.note = input.note;
+    return (await this.http.post("/api/v1/eval-datasets", payload)) as Record<string, unknown>;
+  }
+
+  async getDataset(datasetId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}`)) as Record<string, unknown>;
+  }
+
+  async addDatasetVersion(
+    datasetId: string,
+    input: { cases: Record<string, unknown>[]; note?: string; expectedLatest?: number },
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { cases: input.cases };
+    if (input.note !== undefined) payload.note = input.note;
+    if (input.expectedLatest !== undefined) payload.expected_latest = input.expectedLatest;
+    return (await this.http.post(
+      `/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}/versions`,
+      payload,
+    )) as Record<string, unknown>;
+  }
+
+  async archiveDataset(datasetId: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(`/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}`)) as Record<string, unknown>;
+  }
+
+  async runDataset(
+    datasetId: string,
+    input: {
+      model: string;
+      version?: number;
+      system?: string;
+      agentId?: string;
+      maxTokens?: number;
+      offset?: number;
+      limit?: number;
+      judges?: string[];
+      judgeModel?: string;
+      promptLabel?: string;
+      store?: boolean;
+    },
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      model: input.model,
+      offset: input.offset ?? 0,
+      limit: input.limit ?? 25,
+      store: input.store ?? true,
+    };
+    if (input.version !== undefined) payload.version = input.version;
+    if (input.system !== undefined) payload.system = input.system;
+    if (input.agentId !== undefined) payload.agent_id = input.agentId;
+    if (input.maxTokens !== undefined) payload.max_tokens = input.maxTokens;
+    if (input.judges !== undefined) payload.judges = input.judges;
+    if (input.judgeModel !== undefined) payload.judge_model = input.judgeModel;
+    if (input.promptLabel !== undefined) payload.prompt_label = input.promptLabel;
+    return (await this.http.post(
+      `/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}/run`,
+      payload,
+    )) as Record<string, unknown>;
+  }
+
+  async listRuns(datasetId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}/runs`)) as Record<string, unknown>;
+  }
+
+  async compareModels(datasetId: string, options: { version?: number } = {}): Promise<Record<string, unknown>> {
+    const params = options.version !== undefined ? { version: String(options.version) } : undefined;
+    return (await this.http.get(
+      `/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}/compare`,
+      params,
+    )) as Record<string, unknown>;
+  }
+
+  async getRun(runId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/eval-runs/${encodeSegment(runId, "runId")}`)) as Record<string, unknown>;
   }
 }
 
 class GuardrailsResource {
   constructor(private http: HttpClient) {}
 
-  async check(text: string, direction: "input" | "output" = "input"): Promise<Record<string, unknown>> {
-    return (await this.http.post("/api/v1/guardrails/check", { text, direction })) as Record<string, unknown>;
+  async status(): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/guardrails/status")) as Record<string, unknown>;
+  }
+
+  async listRules(options: { includeDisabled?: boolean } = {}): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/guardrails/rules", {
+      include_disabled: String(options.includeDisabled ?? false),
+    })) as Record<string, unknown>;
+  }
+
+  async evaluate(
+    text: string,
+    options: {
+      stage?: "input" | "retrieval" | "output" | "action";
+      agentId?: string;
+      useCase?: string;
+      riskTier?: string;
+      context?: string[];
+      userInput?: string[];
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      stage: options.stage ?? "input",
+      text,
+    };
+    if (options.agentId !== undefined) payload.agent_id = options.agentId;
+    if (options.useCase !== undefined) payload.use_case = options.useCase;
+    if (options.riskTier !== undefined) payload.risk_tier = options.riskTier;
+    if (options.context !== undefined) payload.context = options.context;
+    if (options.userInput !== undefined) payload.user_input = options.userInput;
+    return (await this.http.post("/api/v1/guardrails/evaluate", payload)) as Record<string, unknown>;
+  }
+
+  async check(
+    text: string,
+    stage: "input" | "retrieval" | "output" | "action" = "input",
+  ): Promise<Record<string, unknown>> {
+    return this.evaluate(text, { stage });
+  }
+
+  async contentSafetyCheck(
+    text: string,
+    config?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { text };
+    if (config !== undefined) payload.config = config;
+    return (await this.http.post("/api/v1/content-safety/check", payload)) as Record<string, unknown>;
   }
 }
 
 class ApprovalsResource {
   constructor(private http: HttpClient) {}
 
-  async listPending(): Promise<Record<string, unknown>> {
-    return (await this.http.get("/api/v1/hitl/queue")) as Record<string, unknown>;
+  async list(options: {
+    status?: string;
+    domain?: string;
+    priority?: string;
+    includeExpired?: boolean;
+    page?: number;
+    perPage?: number;
+  } = {}): Promise<Record<string, unknown>> {
+    const params: Record<string, string> = {
+      include_expired: String(options.includeExpired ?? false),
+      page: String(options.page ?? 1),
+      per_page: String(options.perPage ?? 20),
+    };
+    if (options.status !== undefined) params.status = options.status;
+    if (options.domain !== undefined) params.domain = options.domain;
+    if (options.priority !== undefined) params.priority = options.priority;
+    return (await this.http.get("/api/v1/approvals", params)) as Record<string, unknown>;
+  }
+
+  async listPending(options: {
+    domain?: string;
+    priority?: string;
+    page?: number;
+    perPage?: number;
+  } = {}): Promise<Record<string, unknown>> {
+    return this.list({ ...options, status: "pending" });
+  }
+
+  async decide(
+    hitlId: string,
+    decision: "approve" | "reject" | "defer",
+    notes = "",
+  ): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/approvals/${encodeSegment(hitlId, "hitlId")}/decide`,
+      { decision, notes },
+    )) as Record<string, unknown>;
   }
 }
 
@@ -886,11 +1543,57 @@ class ToolRegistryResource {
     return (await this.http.get("/api/v1/tools/registry")) as Record<string, unknown>;
   }
 
-  async importOpenApi(spec: Record<string, unknown>, namePrefix = "custom_http"): Promise<Record<string, unknown>> {
-    return (await this.http.post("/api/v1/tools/registry-openapi/import", {
+  async register(registration: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/tools/registry", registration)) as Record<string, unknown>;
+  }
+
+  async check(name: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      "/api/v1/tools/registry/check",
+      { params },
+      "application/json",
+      {},
+      { name },
+    )) as Record<string, unknown>;
+  }
+
+  async upsertHttpTool(name: string, config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.put(
+      `/api/v1/tools/registry-http/${encodeSegment(name, "name")}`,
+      config,
+    )) as Record<string, unknown>;
+  }
+
+  async getHttpTool(name: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/tools/registry-http/${encodeSegment(name, "name")}`)) as Record<string, unknown>;
+  }
+
+  async invokeHttpTool(name: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/tools/registry-http/${encodeSegment(name, "name")}/invoke`,
+      { params },
+    )) as Record<string, unknown>;
+  }
+
+  async importOpenApi(
+    spec: Record<string, unknown>,
+    namePrefix = "custom_http",
+    options: {
+      baseUrlOverride?: string;
+      authHeader?: string;
+      authSecret?: string;
+      hmacSigningSecret?: string;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
       spec,
       name_prefix: namePrefix,
-    })) as Record<string, unknown>;
+      auth_header: options.authHeader ?? "",
+      auth_secret: options.authSecret ?? "",
+      hmac_signing_secret: options.hmacSigningSecret ?? "",
+    };
+    if (options.baseUrlOverride !== undefined) payload.base_url_override = options.baseUrlOverride;
+    return (await this.http.post("/api/v1/tools/registry-openapi/import", payload)) as Record<string, unknown>;
   }
 }
 
@@ -901,8 +1604,90 @@ class SpendResource {
     return (await this.http.get("/api/v1/spend/status")) as Record<string, unknown>;
   }
 
-  async coverage(): Promise<Record<string, unknown>> {
-    return (await this.http.get("/api/v1/spend/coverage")) as Record<string, unknown>;
+  async coverage(options: { start?: string; end?: string } = {}): Promise<Record<string, unknown>> {
+    const { start, end } = defaultDateWindow(options.start, options.end);
+    return (await this.http.get("/api/v1/spend/coverage", { start, end })) as Record<string, unknown>;
+  }
+
+  async rollups(options: {
+    start?: string;
+    end?: string;
+    groupBy?: string;
+    provider?: string;
+    usageType?: string;
+    orgNodeId?: string;
+  } = {}): Promise<Record<string, unknown>> {
+    const { start, end } = defaultDateWindow(options.start, options.end);
+    const params: Record<string, string> = {
+      start,
+      end,
+      group_by: options.groupBy ?? "provider",
+    };
+    if (options.provider) params.provider = options.provider;
+    if (options.usageType) params.usage_type = options.usageType;
+    if (options.orgNodeId) params.org_node_id = options.orgNodeId;
+    return (await this.http.get("/api/v1/spend/rollups", params)) as Record<string, unknown>;
+  }
+
+  async gate(period: string): Promise<Record<string, unknown>> {
+    return (await this.http.get("/api/v1/spend/gate", { period })) as Record<string, unknown>;
+  }
+}
+
+class AgentTeamsResource {
+  constructor(private http: HttpClient) {}
+
+  async list(domain?: string): Promise<Record<string, unknown>> {
+    const params = domain ? { domain } : undefined;
+    return (await this.http.get("/api/v1/agent-teams", params)) as Record<string, unknown>;
+  }
+
+  async get(teamId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/agent-teams/${encodeSegment(teamId, "teamId")}`)) as Record<string, unknown>;
+  }
+
+  async create(input: {
+    name: string;
+    domain?: string;
+    routingRules?: Record<string, unknown>[];
+    members?: Array<{ agent_id: string; role: string; weight?: number }>;
+  }): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      name: input.name,
+      routing_rules: input.routingRules ?? [],
+      members: input.members ?? [],
+    };
+    if (input.domain !== undefined) payload.domain = input.domain;
+    return (await this.http.post("/api/v1/agent-teams", payload)) as Record<string, unknown>;
+  }
+}
+
+class TracesResource {
+  constructor(private http: HttpClient) {}
+
+  async store(input: {
+    runId: string;
+    payload: Record<string, unknown>;
+    agentId?: string;
+    failureCode?: string;
+    retentionDays?: number;
+  }): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {
+      run_id: input.runId,
+      payload: input.payload,
+      failure_code: input.failureCode ?? "",
+      retention_days: input.retentionDays ?? 30,
+    };
+    if (input.agentId !== undefined) body.agent_id = input.agentId;
+    return (await this.http.post("/api/v1/traces/vault", body)) as Record<string, unknown>;
+  }
+
+  async get(runId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(`/api/v1/traces/vault/${encodeSegment(runId, "runId")}`)) as Record<string, unknown>;
+  }
+
+  async delete(runId: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(`/api/v1/traces/vault/${encodeSegment(runId, "runId")}`)) as Record<string, unknown>;
   }
 }
 
@@ -921,12 +1706,15 @@ export class AgenticOrg {
   public bridges: BridgesResource;
   public commerce: CommerceResource;
   public media: MediaResource;
+  public chat: ChatResource;
   public memory: MemoryResource;
   public evals: EvalsResource;
   public guardrails: GuardrailsResource;
   public approvals: ApprovalsResource;
   public toolRegistry: ToolRegistryResource;
   public spend: SpendResource;
+  public agentTeams: AgentTeamsResource;
+  public traces: TracesResource;
 
   constructor(config: AgenticOrgConfig = {}) {
     const apiKey = config.apiKey ?? process.env.AGENTICORG_API_KEY ?? "";
@@ -961,11 +1749,14 @@ export class AgenticOrg {
     this.bridges = new BridgesResource(http);
     this.commerce = new CommerceResource(http);
     this.media = new MediaResource(http);
+    this.chat = new ChatResource(http);
     this.memory = new MemoryResource(http);
     this.evals = new EvalsResource(http);
     this.guardrails = new GuardrailsResource(http);
     this.approvals = new ApprovalsResource(http);
     this.toolRegistry = new ToolRegistryResource(http);
     this.spend = new SpendResource(http);
+    this.agentTeams = new AgentTeamsResource(http);
+    this.traces = new TracesResource(http);
   }
 }

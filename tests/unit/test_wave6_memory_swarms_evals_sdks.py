@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -786,35 +787,41 @@ async def test_trace_payload_vault_cost_breaker_and_async_python_sdk(
             return httpx.Response(200, json={"run_id": "r1", "status": "completed", "output": {"answer": "42"}})
         if p == f"/api/v1/agents/{AGENT_A}/run:stream":
             sse = (
-                'data: {"event":"token.delta","delta":"Hello"}\n\n'
+                'data: {"event":"text.delta","delta":"Hello"}\n\n'
                 'data: {"event":"run.completed","status":"completed"}\n\n'
             )
             return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
-        if p == "/api/v1/media/upload":
+        if p == "/api/v1/media/uploads":
             return httpx.Response(201, json={"asset_id": "ast_1"})
         if p == "/api/v1/media/ast_1":
             return httpx.Response(200, json={"asset_id": "ast_1", "mime_type": "image/png"})
         if p == "/api/v1/voice/sessions":
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["transport"] == "websocket"
+            assert body["language"] == "en-IN"
             return httpx.Response(201, json={"session_id": "vs_1"})
         if p == "/api/v1/memory":
             if request.method == "POST":
                 return httpx.Response(201, json={"id": "m1"})
             if request.method == "DELETE":
                 return httpx.Response(200, json={"erased": 1})
-            return httpx.Response(200, json={"items": [{"id": "m1"}]})
-        if p == "/api/v1/evals/datasets":
-            return httpx.Response(200, json={"items": []})
-        if p == "/api/v1/guardrails/check":
+            return httpx.Response(200, json={"subject": "user:1", "entries": [{"id": "m1"}], "total": 1})
+        if p == "/api/v1/eval-datasets":
+            return httpx.Response(200, json={"enabled": True, "datasets": [], "limits": {}})
+        if p == "/api/v1/guardrails/evaluate":
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["stage"] == "input"
             return httpx.Response(200, json={"action": "allow"})
-        if p == "/api/v1/hitl/queue":
-            return httpx.Response(200, json={"items": []})
+        if p == "/api/v1/approvals":
+            return httpx.Response(200, json={"items": [], "total": 0})
         if p == "/api/v1/tools/registry":
-            return httpx.Response(200, json={"items": []})
+            return httpx.Response(200, json={"registrations": [], "total": 0})
         if p.startswith("/api/v1/tools/registry-http/"):
             return httpx.Response(200, json={"name": "hook_1"})
         if p == "/api/v1/spend/status":
             return httpx.Response(200, json={"status": "ok"})
         if p == "/api/v1/spend/coverage":
+            assert request.url.params.get("start") and request.url.params.get("end")
             return httpx.Response(200, json={"priced_ratio": 1.0})
         return httpx.Response(404)
 
@@ -833,12 +840,12 @@ async def test_trace_payload_vault_cost_breaker_and_async_python_sdk(
         assert (await sdk_client.media.get("ast_1"))["mime_type"] == "image/png"
         assert (await sdk_client.voice.create_session(agent_id=AGENT_A, thread_id="th_1"))["session_id"] == "vs_1"
         assert (await sdk_client.memory.remember(subject="user:1", content="Net 30"))["id"] == "m1"
-        assert len((await sdk_client.memory.recall("user:1", query="net"))["items"]) == 1
+        assert len((await sdk_client.memory.recall("user:1", query="net"))["entries"]) == 1
         assert (await sdk_client.memory.erase("user:1"))["erased"] == 1
-        assert "items" in await sdk_client.evals.list_datasets()
+        assert "datasets" in await sdk_client.evals.list_datasets()
         assert (await sdk_client.guardrails.check("hello"))["action"] == "allow"
         assert "items" in await sdk_client.approvals.list_pending()
-        assert "items" in await sdk_client.tool_registry.list()
+        assert "registrations" in await sdk_client.tool_registry.list()
         assert (await sdk_client.tool_registry.upsert_http_tool("hook_1", {"url": "https://api.example/hook"}))[
             "name"
         ] == "hook_1"

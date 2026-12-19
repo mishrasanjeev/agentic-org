@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agenticorg"
-version = "0.4.0"
-description = "Python SDK for AgenticOrg agents, knowledge/OCR, voice, RPA, bridges, and commerce runtime"
+version = "0.5.0"
+description = "Python SDK for AgenticOrg agents, chat, voice, MediaVault, memory, evals, guardrails, workflows, and commerce runtime"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [{ name = "Sanjeev Kumar", email = "sanjeev@orchestrum.in" }]
 maintainers = [{ name = "Orchestrum Technologies LLP", email = "sanjeev@orchestrum.in" }]
-keywords = ["ai", "agents", "langraph", "grantex", "enterprise"]
+keywords = ["ai", "agents", "langgraph", "grantex", "enterprise"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "License :: OSI Approved :: Apache Software License",
@@ -20,7 +20,6 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28.0",
-    "grantex>=0.2.5",
 ]
 
 [project.scripts]

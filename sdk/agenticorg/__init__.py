@@ -16,4 +16,4 @@ from .async_client import AsyncAgenticOrg
 from .client import AgenticOrg, AgentRunResult
 
 __all__ = ["AgenticOrg", "AgentRunResult", "AsyncAgenticOrg"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"

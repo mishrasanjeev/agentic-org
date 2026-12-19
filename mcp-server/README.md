@@ -19,12 +19,13 @@ also be valid at runtime.
 
 Pin the reviewed release after confirming it exists in your npm registry:
 
-Node.js 22.12.0 or newer is required. Version 5.1.0 is the source release
-candidate until its npm artifact and MCP registry record are independently
-verified. The package includes its registry manifest and changelog.
+Node.js 22.12.0 or newer is required. Version `5.2.0` is the source release
+candidate (`5.1.0` is currently published on npm) until its npm artifact and
+MCP registry record are independently verified. The package includes its
+registry manifest and changelog.
 
 ```bash
-npm install -g agenticorg-mcp-server@5.1.0
+npm install -g agenticorg-mcp-server@5.2.0
 AGENTICORG_API_KEY=your-key agenticorg-mcp
 ```
 
@@ -40,7 +41,7 @@ An npm release does not update the MCP registry or an installed client.
 Confirm both stores and restart the client after upgrading:
 
 ```bash
-npm view agenticorg-mcp-server@5.1.0 version
+npm view agenticorg-mcp-server@5.2.0 version
 ```
 
 For repository verification:
@@ -64,7 +65,7 @@ stdio entry is:
   "mcpServers": {
     "agenticorg": {
       "command": "npx",
-      "args": ["--yes", "agenticorg-mcp-server@5.1.0"],
+      "args": ["--yes", "agenticorg-mcp-server@5.2.0"],
       "env": {
         "AGENTICORG_API_KEY": "your-api-key",
         "AGENTICORG_BASE_URL": "https://your-reviewed-endpoint.example"

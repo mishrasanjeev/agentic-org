@@ -146,27 +146,32 @@ the [A2A guide](../docs/a2a-interoperability.md).
 
 ## Resources
 
+All 22 resources are included in repository source (`0.5.0` target; `0.4.0` currently published on npm):
+
 | Resource | Methods |
 |----------|---------|
-| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `stream(agentId, opts)` *(source)*, `create(data)`, `generate(description, opts?)` |
-| `client.connectors` | `list(category?)`, `get(id)` |
-| `client.sop` | `parseText(text, domain?)`, `deploy(config)` |
-| `client.a2a` | `agentCard()`, `agents()`, `standardAgentCard()`, `extendedAgentCard()`, `sendMessage()`, `createBuyerAccess()`, `revokeBuyerAccess()` |
-| `client.mcp` | `tools()`, `call(name, args?)` |
+| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `stream(agentId, opts)`, `create(data)`, `generate(description, opts?)`, `delegate(agentId, body?)` |
+| `client.connectors` | `list(category?)`, `get(id)`, `health(id)`, `test(id)` |
+| `client.sop` | `parseText(text, domain?, llmModel?)`, `upload(file, filename, domain?)`, `deploy(config)` |
+| `client.a2a` | `agentCard()`, `agents()`, `standardAgentCard()`, `extendedAgentCard()`, `sendMessage()`, `streamMessage()`, `getTask()`, `createBuyerAccess()`, `listBuyerAccess()`, `revokeBuyerAccess()` |
+| `client.mcp` | `tools()`, `call(name, args?)`, `stream(method, params?, id?)` |
 | `client.cases` | `submit(application, purpose, policyId?)`, `list({state?, limit?})`, `get(caseRef)`, `investigate(caseRef)` |
-| `client.workflows` | `templates()`, `list()`, `generate(description)`, `create(opts)`, `get(id)`, `run(id, opts?)`, `getRun(id)` |
+| `client.workflows` | `templates()`, `list()`, `generate(description)`, `create(opts)`, `get(id)`, `run(id, opts?)`, `getRun(id)`, `cancelRun(id)` |
 | `client.knowledge` | `search()`, `supportedTypes()`, `upload()`, `documents()`, `delete()`, `health()`, `stats()` |
-| `client.voice` | `status()`, `saveConfig()`, `testConnection()`, `runtimeHealth()`, `calls()`, `placeOutboundCall()`, `createSession()` *(source)* |
+| `client.voice` | `status()`, `saveConfig()`, `testConnection()`, `runtimeHealth()`, `calls()`, `placeOutboundCall()`, `engines()`, `transcribe()`, `synthesize()`, `synthesizeStream()`, `createSession()`, `listSessions()`, `getSession()`, `stepUp()`, `closeSession()` |
 | `client.rpa` | `scripts()`, `history()`, `run()` |
 | `client.bridges` | `register()`, `list()`, `status()`, `route()`, `deregister()` |
 | `client.commerce` | seller onboarding, Shopify sync, artifact cache, buyer ask, protocol adapters, mandate evidence, purchase/POS preparation |
-| `client.media` *(source)* | `upload(file, filename?)`, `get(assetId)` |
-| `client.memory` *(source)* | `recall(subject, query?, limit?)`, `remember(data)`, `erase(subject)` |
-| `client.evals` *(source)* | `listDatasets()` |
-| `client.guardrails` *(source)* | `check(text, direction?)` |
-| `client.approvals` *(source)* | `listPending()` |
-| `client.toolRegistry` *(source)* | `list()`, `importOpenApi(spec, namePrefix?)` |
-| `client.spend` *(source)* | `status()`, `coverage()` |
+| `client.media` | `upload(file, filename?, opts?)`, `get(assetId, opts?)`, `download(assetId, opts?)`, `delete(assetId, opts?)` |
+| `client.chat` | `query()`, `history()`, `status()`, `listThreads()`, `createThread()`, `getThread()`, `updateThread()`, `deleteThread()`, `streamMessage()` |
+| `client.memory` | `policy()`, `recall(subject, query?, limit?, opts?)`, `remember(data)`, `erase(subject, opts?)`, `prune()` |
+| `client.evals` | `summary()`, `listDatasets()`, `createDataset()`, `getDataset()`, `addDatasetVersion()`, `archiveDataset()`, `runDataset()`, `listRuns()`, `compareModels()`, `getRun()` |
+| `client.guardrails` | `status()`, `listRules()`, `evaluate(text, opts?)`, `check(text, stage?)`, `contentSafetyCheck(text, config?)` |
+| `client.approvals` | `list(opts?)`, `listPending(opts?)`, `decide(hitlId, decision, notes?)` |
+| `client.toolRegistry` | `list()`, `register()`, `check()`, `upsertHttpTool()`, `getHttpTool()`, `invokeHttpTool()`, `importOpenApi()` |
+| `client.spend` | `status()`, `coverage(opts?)`, `rollups(opts?)`, `gate(period)` |
+| `client.agentTeams` | `list(domain?)`, `get(teamId)`, `create(input)` |
+| `client.traces` | `store(input)`, `get(runId)`, `delete(runId)` |
 
 ```typescript
 const types = await client.knowledge.supportedTypes();
@@ -181,7 +186,7 @@ const answer = await client.commerce.ask({
 });
 const voiceRuntime = await client.voice.runtimeHealth("agent-uuid");
 
-// Streaming agent run (repository source)
+// Incremental SSE streaming agent run
 for await (const event of client.agents.stream("agent-uuid", {
   inputs: { prompt: "Summarize open exceptions" },
 })) {
@@ -192,9 +197,8 @@ for await (const event of client.agents.stream("agent-uuid", {
 `placeOutboundCall`, `rpa.run`, `bridges.route`, Shopify sync, and provider
 verification are intentionally explicit because they may contact external
 systems or incur charges. Purchase/POS helpers prepare handoffs; provider and
-POS systems remain transaction authorities. Resources marked *(source)* are in
-repository source; verify the installed npm version and target deployment
-feature flags before calling opt-in endpoints.
+POS systems remain transaction authorities. Verify the installed npm version
+and target deployment feature flags before calling opt-in endpoints.
 
 ## Governed cases
 
@@ -211,9 +215,9 @@ const current = await client.cases.get(record.case_ref as string);
 
 `investigate()` schedules work; it does not certify a completed investigation.
 The backend checks tenant enablement, role registration, the local case-purpose
-allowlist and delegated tool grants before provider calls. AgenticOrg's call to the
-pinned Python Grantex SDK (`grantex==0.7.1`) passes no case id or purpose, so
-token-level case purpose and per-case caps are not checked on that path. Human-only decisions, withdrawal, screening review and
+allowlist and delegated tool grants before provider calls. AgenticOrg's server-side call to the
+pinned Python Grantex SDK (`grantex==0.8.0`) passes no case id or purpose on that path, so
+token-level case purpose and per-case caps are not checked there. Human-only decisions, withdrawal, screening review and
 information-request approval are not exposed through this API-key/agent-token
 client or the MCP agent catalog. See the [case lifecycle](../docs/governance/case-lifecycle.md)
 and [SDK contract test](test/sdk-contract-smoke.mjs).

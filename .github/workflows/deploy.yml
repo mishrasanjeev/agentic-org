@@ -238,6 +238,9 @@ jobs:
       - name: Lint UI
         working-directory: ui
         run: npm run lint
+      - name: Build and test TypeScript SDK
+        working-directory: sdk-ts
+        run: npm ci --no-audit --no-fund && npm test
       - name: Test UI
         working-directory: ui
         run: npm test

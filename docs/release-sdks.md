@@ -6,17 +6,17 @@ credentials, should not live in CI without a release-gating flow).
 
 ## Current release targets
 
-- Python SDK + CLI release target: `agenticorg==0.4.0`. The root
+- Python SDK + CLI release target: `agenticorg==0.5.0` (published: `0.4.0`). The root
   AgenticOrg package also includes `sdk/agenticorg` and exposes the
   direct `agenticorg` CLI so `pip install agenticorg` works for shell
   users, Claude Code, Codex, Gemini CLI, VS Code tasks, CI, and runbooks.
   PyPI `agenticorg` remains the lightweight SDK+CLI artifact built from
   `sdk/`; do not upload the root/full-platform wheel to PyPI under the same
   package name.
-- TypeScript SDK release target: `agenticorg-sdk@0.4.0`. The scoped package
+- TypeScript SDK release target: `agenticorg-sdk@0.5.0` (published: `0.4.0`). The scoped package
   `@agenticorg/sdk` is not currently published.
-- MCP server npm package: `agenticorg-mcp-server@5.1.0`.
-- MCP registry server: `io.github.mishrasanjeev/agenticorg@5.1.0`.
+- MCP server npm package: `agenticorg-mcp-server@5.2.0` (published: `5.1.0`).
+- MCP registry server: `io.github.mishrasanjeev/agenticorg@5.2.0`.
 
 These are source release targets, not evidence of publication. Verify each
 registry independently. The MCP major bump is required because `run_agent`

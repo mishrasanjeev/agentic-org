@@ -189,22 +189,126 @@ globalThis.fetch = async (url, init = {}) => {
     return json({ run_id: "run_ts_1", status: "cancel_requested" });
   }
   if (parsed.pathname === "/api/v1/agents/agent_ts_1/run:stream") {
-    return new Response(
-      'event: text.delta\ndata: {"delta":"Hello "}\n\nevent: run.completed\ndata: {"status":"completed"}\n\n',
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    );
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode("id: 1\nevent: text.delta\ndata: {\"delta\":\"Hel"));
+        controller.enqueue(encoder.encode("lo \"}\n\nid: 2\nevent: run.completed\ndata: {\"status\":\"completed\"}\n\n"));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
   }
-  if (parsed.pathname === "/api/v1/voice/sessions") {
-    return json({ session_id: "vs_ts_1", transport: body.transport }, 201);
+  if (parsed.pathname === "/api/v1/agents/agent_ts_1/delegate") {
+    return json({ delegated: true, agent_id: "agent_ts_1" });
   }
-  if (parsed.pathname === "/api/v1/media/upload") {
+  if (parsed.pathname === "/api/v1/sop/upload") {
+    return json({ status: "parsed", config: { name: "Uploaded SOP" } });
+  }
+  if (parsed.pathname === "/api/v1/a2a/message:stream") {
+    return new Response('event: text.delta\ndata: {"delta":"tote"}\n\n', {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+  if (parsed.pathname === "/api/v1/a2a/tasks/task_ts_1") {
+    return json({ id: "task_ts_1", status: "completed" });
+  }
+  if (parsed.pathname === "/api/v1/a2a/commerce/buyer-access" && (init.method || "GET") === "GET") {
+    return json({ items: [{ access_id: "access-ts-1", merchant_id: parsed.searchParams.get("merchant_id") }] });
+  }
+  if (parsed.pathname === "/api/v1/mcp/stream") {
+    return json({ jsonrpc: "2.0", id: body.id, result: { tools: [] } });
+  }
+  if (parsed.pathname === "/api/v1/voice/engines") {
+    return json({ stt: ["deepgram"], tts: ["sarvam"] });
+  }
+  if (parsed.pathname === "/api/v1/voice/transcribe") {
+    return json({ text: "hello world", language: "en-IN" });
+  }
+  if (parsed.pathname === "/api/v1/voice/synthesize:stream") {
+    if (body.response_mode === "sse") {
+      return new Response('event: audio.chunk\ndata: {"seq":1}\n\n', {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    return new Response(new Uint8Array([1, 2, 3, 4]), {
+      status: 200,
+      headers: { "content-type": "audio/mpeg" },
+    });
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions" && init.method === "POST") {
+    assert.equal(body.transport, "websocket");
+    assert.equal(body.engine_mode, "cascaded_governed");
+    assert.equal(body.language, "en-IN");
+    return json({ id: "vs_ts_1", session_id: "vs_ts_1", transport: body.transport }, 201);
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions" && (init.method || "GET") === "GET") {
+    return json({ sessions: [{ id: "vs_ts_1" }] });
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions/vs_ts_1") {
+    return json({ id: "vs_ts_1", status: "active" });
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions/vs_ts_1/step-up") {
+    return json({ id: "vs_ts_1", grant_status: "verified" });
+  }
+  if (parsed.pathname === "/api/v1/voice/sessions/vs_ts_1/close") {
+    return json({ id: "vs_ts_1", status: "closed" });
+  }
+  if (parsed.pathname === "/api/v1/media/uploads") {
     return json({ asset_id: "asset_ts_1", filename: body.file.name }, 201);
   }
-  if (parsed.pathname === "/api/v1/media/asset_ts_1") {
+  if (parsed.pathname === "/api/v1/media/asset_ts_1" && (init.method || "GET") === "GET") {
     return json({ asset_id: "asset_ts_1", mime_type: "application/pdf" });
   }
+  if (parsed.pathname === "/api/v1/media/asset_ts_1/content") {
+    return new Response(new Uint8Array([9, 8, 7]), {
+      status: 200,
+      headers: { "content-type": "application/pdf" },
+    });
+  }
+  if (parsed.pathname === "/api/v1/media/asset_ts_1" && init.method === "DELETE") {
+    return new Response(null, { status: 204 });
+  }
+  if (parsed.pathname === "/api/v1/chat/query") {
+    return json({ answer: "Runway is 14 months", agent: "cfo", confidence: 0.9, domain: "finance" });
+  }
+  if (parsed.pathname === "/api/v1/chat/history") {
+    return json({ messages: [] });
+  }
+  if (parsed.pathname === "/api/v1/chat/status") {
+    return json({ enabled: true });
+  }
+  if (parsed.pathname === "/api/v1/chat/threads" && (init.method || "GET") === "GET") {
+    return json({ threads: [{ id: "th_ts_1" }] });
+  }
+  if (parsed.pathname === "/api/v1/chat/threads" && init.method === "POST") {
+    return json({ id: "th_ts_1", title: body.title }, 201);
+  }
+  if (parsed.pathname === "/api/v1/chat/threads/th_ts_1" && (init.method || "GET") === "GET") {
+    return json({ id: "th_ts_1", messages: [] });
+  }
+  if (parsed.pathname === "/api/v1/chat/threads/th_ts_1" && init.method === "PATCH") {
+    return json({ id: "th_ts_1", pinned: body.pinned });
+  }
+  if (parsed.pathname === "/api/v1/chat/threads/th_ts_1" && init.method === "DELETE") {
+    return json({ deleted: true });
+  }
+  if (parsed.pathname === "/api/v1/chat/threads/th_ts_1/messages:stream") {
+    return new Response('event: text.delta\ndata: {"delta":"ok"}\n\n', {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+  if (parsed.pathname === "/api/v1/memory/policy") {
+    return json({ enabled: true, default_retention_days: 90 });
+  }
   if (parsed.pathname === "/api/v1/memory" && (init.method || "GET") === "GET") {
-    return json({ items: [{ content: "Net 30 terms", subject: parsed.searchParams.get("subject") }] });
+    return json({ subject: parsed.searchParams.get("subject"), entries: [{ content: "Net 30 terms" }], total: 1 });
   }
   if (parsed.pathname === "/api/v1/memory" && init.method === "POST") {
     return json({ id: "mem_ts_1", subject: body.subject, content: body.content }, 201);
@@ -212,17 +316,75 @@ globalThis.fetch = async (url, init = {}) => {
   if (parsed.pathname === "/api/v1/memory" && init.method === "DELETE") {
     return json({ erased: 1 });
   }
-  if (parsed.pathname === "/api/v1/evals/datasets") {
-    return json({ items: [{ id: "ds_ts_1" }] });
+  if (parsed.pathname === "/api/v1/memory/prune") {
+    return json({ pruned: 0 });
   }
-  if (parsed.pathname === "/api/v1/guardrails/check") {
+  if (parsed.pathname === "/api/v1/evals") {
+    return json({ agents: [] });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets" && (init.method || "GET") === "GET") {
+    return json({ enabled: true, datasets: [{ id: "ds_ts_1" }], limits: {} });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets" && init.method === "POST") {
+    return json({ id: "ds_ts_1", name: body.name }, 201);
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1" && (init.method || "GET") === "GET") {
+    return json({ id: "ds_ts_1", name: "smoke" });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1/versions") {
+    return json({ version: 2 }, 201);
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1" && init.method === "DELETE") {
+    return json({ archived: true });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1/run") {
+    return json({ run_id: "eval_run_1", status: "completed" });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1/runs") {
+    return json({ runs: [{ id: "eval_run_1" }] });
+  }
+  if (parsed.pathname === "/api/v1/eval-datasets/ds_ts_1/compare") {
+    return json({ models: [] });
+  }
+  if (parsed.pathname === "/api/v1/eval-runs/eval_run_1") {
+    return json({ id: "eval_run_1", status: "completed" });
+  }
+  if (parsed.pathname === "/api/v1/guardrails/status") {
+    return json({ enabled: true });
+  }
+  if (parsed.pathname === "/api/v1/guardrails/rules") {
+    return json({ rules: [] });
+  }
+  if (parsed.pathname === "/api/v1/guardrails/evaluate") {
+    assert.ok(body.stage, "guardrails/evaluate must send stage");
     return json({ action: "allow", findings: [] });
   }
-  if (parsed.pathname === "/api/v1/hitl/queue") {
-    return json({ items: [{ id: "hitl_ts_1" }] });
+  if (parsed.pathname === "/api/v1/content-safety/check") {
+    return json({ safe: true, issues: [], scores: {} });
   }
-  if (parsed.pathname === "/api/v1/tools/registry") {
-    return json({ items: [{ name: "python_sandbox_run" }] });
+  if (parsed.pathname === "/api/v1/approvals") {
+    return json({ items: [{ id: "hitl_ts_1" }], total: 1 });
+  }
+  if (parsed.pathname === "/api/v1/approvals/hitl_ts_1/decide") {
+    return json({ id: "hitl_ts_1", status: "approved" });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry" && (init.method || "GET") === "GET") {
+    return json({ registrations: [{ name: "python_sandbox_run" }], total: 1 });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry" && init.method === "POST") {
+    return json({ name: body.name }, 201);
+  }
+  if (parsed.pathname === "/api/v1/tools/registry/check") {
+    return json({ valid: true, name: parsed.searchParams.get("name") });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry-http/hook_ts_1" && init.method === "PUT") {
+    return json({ name: "hook_ts_1" });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry-http/hook_ts_1" && (init.method || "GET") === "GET") {
+    return json({ name: "hook_ts_1", url: "https://api.example/hook" });
+  }
+  if (parsed.pathname === "/api/v1/tools/registry-http/hook_ts_1/invoke") {
+    return json({ ok: true });
   }
   if (parsed.pathname === "/api/v1/tools/registry-openapi/import") {
     return json({ imported: 1, name_prefix: body.name_prefix }, 201);
@@ -231,7 +393,35 @@ globalThis.fetch = async (url, init = {}) => {
     return json({ status: "within_budget" });
   }
   if (parsed.pathname === "/api/v1/spend/coverage") {
+    assert.ok(parsed.searchParams.get("start"), "spend/coverage requires start");
+    assert.ok(parsed.searchParams.get("end"), "spend/coverage requires end");
     return json({ priced_ratio: 1.0 });
+  }
+  if (parsed.pathname === "/api/v1/spend/rollups") {
+    assert.ok(parsed.searchParams.get("start"));
+    assert.ok(parsed.searchParams.get("end"));
+    return json({ rows: [] });
+  }
+  if (parsed.pathname === "/api/v1/spend/gate") {
+    return json({ period: parsed.searchParams.get("period"), pass: true });
+  }
+  if (parsed.pathname === "/api/v1/agent-teams" && (init.method || "GET") === "GET") {
+    return json({ items: [{ team_id: "team_ts_1" }], total: 1 });
+  }
+  if (parsed.pathname === "/api/v1/agent-teams" && init.method === "POST") {
+    return json({ team_id: "team_ts_1", name: body.name }, 201);
+  }
+  if (parsed.pathname === "/api/v1/agent-teams/team_ts_1") {
+    return json({ team_id: "team_ts_1", name: "Finance Ops" });
+  }
+  if (parsed.pathname === "/api/v1/traces/vault" && init.method === "POST") {
+    return json({ run_id: body.run_id, stored: true }, 201);
+  }
+  if (parsed.pathname === "/api/v1/traces/vault/run_trace_1" && (init.method || "GET") === "GET") {
+    return json({ run_id: "run_trace_1", payload: { ok: true } });
+  }
+  if (parsed.pathname === "/api/v1/traces/vault/run_trace_1" && init.method === "DELETE") {
+    return json({ deleted: 1 });
   }
   return json({ error: `unhandled ${parsed.pathname}` }, 404);
 };
@@ -367,27 +557,106 @@ assert.equal((await client.workflows.getRun(run.run_id)).status, "completed");
 assert.equal((await client.workflows.cancelRun(run.run_id)).status, "cancel_requested");
 
 const streamedEvents = [];
-for await (const ev of client.agents.stream("agent_ts_1", { action: "query", inputs: { query: "hi" } })) {
+for await (const ev of client.agents.stream("agent_ts_1", {
+  action: "query",
+  inputs: { query: "hi" },
+  replayRunId: "run_prev",
+  afterSeq: 1,
+  lastEventId: "1",
+})) {
   streamedEvents.push(ev);
 }
 assert.equal(streamedEvents.length, 2);
 assert.equal(streamedEvents[0].event, "text.delta");
+assert.equal(streamedEvents[0].id, "1");
+assert.equal(streamedEvents[0].data.delta, "Hello ");
 assert.equal(streamedEvents[1].data.status, "completed");
 
+assert.equal((await client.agents.delegate("agent_ts_1", { scopes: ["finance:read"] })).delegated, true);
+assert.equal((await client.sop.upload(new Blob(["sop-text"]), "sop.md", "finance")).status, "parsed");
+const a2aEvents = [];
+for await (const ev of client.a2a.streamMessage("Canvas Tote")) a2aEvents.push(ev);
+assert.equal(a2aEvents[0].data.delta, "tote");
+assert.equal((await client.a2a.getTask("task_ts_1")).status, "completed");
+assert.equal((await client.a2a.listBuyerAccess("merchant-ts-1")).items[0].access_id, "access-ts-1");
+assert.equal((await client.mcp.stream("tools/list")).jsonrpc, "2.0");
+
+assert.equal((await client.voice.engines()).stt[0], "deepgram");
+assert.equal((await client.voice.transcribe(new Blob(["wav"]), "clip.wav")).text, "hello world");
+assert.equal((await client.voice.synthesize("Namaste")).byteLength, 4);
+const ttsEvents = [];
+for await (const ev of client.voice.synthesizeStream("Namaste")) ttsEvents.push(ev);
+assert.equal(ttsEvents[0].data.seq, 1);
 assert.equal((await client.voice.createSession({ agentId: "agent_ts_1" })).session_id, "vs_ts_1");
+assert.equal((await client.voice.listSessions({ agentId: "agent_ts_1" })).sessions[0].id, "vs_ts_1");
+assert.equal((await client.voice.getSession("vs_ts_1")).status, "active");
+assert.equal((await client.voice.stepUp("vs_ts_1", { action: "verify_grant", grantToken: "tok" })).grant_status, "verified");
+assert.equal((await client.voice.closeSession("vs_ts_1", { saveRecordingToVault: true })).status, "closed");
+
 const mediaUploaded = await client.media.upload(new Blob(["pdf-bytes"]), "brief.pdf");
 assert.equal(mediaUploaded.asset_id, "asset_ts_1");
 assert.equal((await client.media.get("asset_ts_1")).mime_type, "application/pdf");
+assert.equal((await client.media.download("asset_ts_1")).byteLength, 3);
+assert.deepEqual(await client.media.delete("asset_ts_1"), {});
+
+assert.equal((await client.chat.query("What is our runway?")).domain, "finance");
+assert.deepEqual((await client.chat.history()).messages, []);
+assert.equal((await client.chat.status()).enabled, true);
+assert.equal((await client.chat.createThread({ title: "Q4 Review" })).id, "th_ts_1");
+assert.equal((await client.chat.listThreads()).threads[0].id, "th_ts_1");
+assert.equal((await client.chat.getThread("th_ts_1")).id, "th_ts_1");
+assert.equal((await client.chat.updateThread("th_ts_1", { pinned: true })).pinned, true);
+const chatEvents = [];
+for await (const ev of client.chat.streamMessage("th_ts_1", { query: "hi" })) chatEvents.push(ev);
+assert.equal(chatEvents[0].data.delta, "ok");
+assert.equal((await client.chat.deleteThread("th_ts_1")).deleted, true);
+
+assert.equal((await client.memory.policy()).enabled, true);
 assert.equal((await client.memory.remember({ subject: "user:u1", content: "Net 30 terms" })).id, "mem_ts_1");
-assert.equal((await client.memory.recall("user:u1", "terms")).items[0].content, "Net 30 terms");
+assert.equal((await client.memory.recall("user:u1", "terms")).entries[0].content, "Net 30 terms");
 assert.equal((await client.memory.erase("user:u1")).erased, 1);
-assert.equal((await client.evals.listDatasets()).items[0].id, "ds_ts_1");
+assert.equal((await client.memory.prune()).pruned, 0);
+
+assert.deepEqual((await client.evals.summary()).agents, []);
+assert.equal((await client.evals.listDatasets()).datasets[0].id, "ds_ts_1");
+assert.equal((await client.evals.createDataset({ name: "smoke", cases: [{ input: "hi" }] })).id, "ds_ts_1");
+assert.equal((await client.evals.getDataset("ds_ts_1")).name, "smoke");
+assert.equal((await client.evals.addDatasetVersion("ds_ts_1", { cases: [{ input: "v2" }] })).version, 2);
+assert.equal((await client.evals.runDataset("ds_ts_1", { model: "gpt-4o-mini" })).run_id, "eval_run_1");
+assert.equal((await client.evals.listRuns("ds_ts_1")).runs[0].id, "eval_run_1");
+assert.deepEqual((await client.evals.compareModels("ds_ts_1")).models, []);
+assert.equal((await client.evals.getRun("eval_run_1")).status, "completed");
+assert.equal((await client.evals.archiveDataset("ds_ts_1")).archived, true);
+
+assert.equal((await client.guardrails.status()).enabled, true);
+assert.deepEqual((await client.guardrails.listRules()).rules, []);
+assert.equal((await client.guardrails.evaluate("hello", { stage: "input" })).action, "allow");
 assert.equal((await client.guardrails.check("hello")).action, "allow");
+assert.equal((await client.guardrails.contentSafetyCheck("hello")).safe, true);
+
 assert.equal((await client.approvals.listPending()).items[0].id, "hitl_ts_1");
-assert.equal((await client.toolRegistry.list()).items[0].name, "python_sandbox_run");
+assert.equal((await client.approvals.decide("hitl_ts_1", "approve", "verified")).status, "approved");
+
+assert.equal((await client.toolRegistry.list()).registrations[0].name, "python_sandbox_run");
+assert.equal((await client.toolRegistry.register({ name: "custom_check" })).name, "custom_check");
+assert.equal((await client.toolRegistry.check("custom_check", {})).valid, true);
+assert.equal((await client.toolRegistry.upsertHttpTool("hook_ts_1", { url: "https://api.example/hook" })).name, "hook_ts_1");
+assert.equal((await client.toolRegistry.getHttpTool("hook_ts_1")).name, "hook_ts_1");
+assert.equal((await client.toolRegistry.invokeHttpTool("hook_ts_1", {})).ok, true);
 assert.equal((await client.toolRegistry.importOpenApi({ openapi: "3.1.0", paths: {} })).imported, 1);
+
 assert.equal((await client.spend.status()).status, "within_budget");
 assert.equal((await client.spend.coverage()).priced_ratio, 1.0);
+assert.deepEqual((await client.spend.rollups()).rows, []);
+assert.equal((await client.spend.gate("2026-12")).pass, true);
+
+assert.equal((await client.agentTeams.list()).items[0].team_id, "team_ts_1");
+assert.equal((await client.agentTeams.create({ name: "Finance Ops" })).team_id, "team_ts_1");
+assert.equal((await client.agentTeams.get("team_ts_1")).name, "Finance Ops");
+
+assert.equal((await client.traces.store({ runId: "run_trace_1", payload: { ok: true } })).stored, true);
+assert.equal((await client.traces.get("run_trace_1")).payload.ok, true);
+assert.equal((await client.traces.delete("run_trace_1")).deleted, 1);
 
 assert.equal(new Set(calls.map((call) => call.authorization)).size, 1);
 assert.equal(calls[0].authorization, "Bearer sdk-ts-test-key");
@@ -401,6 +670,14 @@ for (const expected of [
   "/api/v1/workflows/templates",
   "/api/v1/workflows/generate",
   "/api/v1/workflows",
+  "/api/v1/media/uploads",
+  "/api/v1/eval-datasets",
+  "/api/v1/guardrails/evaluate",
+  "/api/v1/approvals",
+  "/api/v1/spend/coverage",
+  "/api/v1/chat/threads",
+  "/api/v1/agent-teams",
+  "/api/v1/traces/vault",
 ]) {
   assert.ok(calls.some((call) => call.path === expected), `missing call to ${expected}`);
 }
@@ -408,12 +685,23 @@ for (const expected of [
 // Path-segment injection rejection
 for (const bad of ["../admin", "foo/bar", "id?x=1", "id#frag", "..", ".", ""]) {
   await assert.rejects(client.agents.get(bad), /Invalid agentId/);
+  await assert.rejects(client.agents.delegate(bad), /Invalid agentId/);
   await assert.rejects(client.connectors.health(bad), /Invalid connectorId/);
+  await assert.rejects(client.a2a.revokeBuyerAccess(bad), /Invalid accessId/);
+  await assert.rejects(client.a2a.getTask(bad), /Invalid taskId/);
   await assert.rejects(client.workflows.get(bad), /Invalid workflowId/);
   await assert.rejects(client.knowledge.delete(bad), /Invalid documentId/);
+  await assert.rejects(client.voice.getSession(bad), /Invalid sessionId/);
   await assert.rejects(client.rpa.run(bad), /Invalid scriptId/);
   await assert.rejects(client.bridges.status(bad), /Invalid bridgeId/);
   await assert.rejects(client.commerce.onboardingPacket(bad), /Invalid packetId/);
+  await assert.rejects(client.media.get(bad), /Invalid assetId/);
+  await assert.rejects(client.chat.getThread(bad), /Invalid threadId/);
+  await assert.rejects(client.evals.getDataset(bad), /Invalid datasetId/);
+  await assert.rejects(client.approvals.decide(bad, "approve"), /Invalid hitlId/);
+  await assert.rejects(client.toolRegistry.getHttpTool(bad), /Invalid name/);
+  await assert.rejects(client.agentTeams.get(bad), /Invalid teamId/);
+  await assert.rejects(client.traces.get(bad), /Invalid runId/);
 }
 
 // Prefixed baseUrl preservation + 204 No Content tolerance

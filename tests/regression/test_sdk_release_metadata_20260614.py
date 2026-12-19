@@ -19,7 +19,7 @@ def test_python_sdk_release_version_matches_cli_package_metadata() -> None:
 
     assert match
     assert pyproject["project"]["name"] == "agenticorg"
-    assert pyproject["project"]["version"] == "0.4.0"
+    assert pyproject["project"]["version"] == "0.5.0"
     assert match.group(1) == pyproject["project"]["version"]
     assert pyproject["project"]["scripts"]["agenticorg"] == "agenticorg.cli:main"
 
@@ -42,7 +42,8 @@ def test_typescript_sdk_release_metadata_uses_published_package_name() -> None:
     source = (ROOT / "sdk-ts" / "src" / "index.ts").read_text(encoding="utf-8")
 
     assert package_json["name"] == "agenticorg-sdk"
-    assert package_json["version"] == "0.4.0"
+    assert package_json["version"] == "0.5.0"
+    assert package_json["engines"]["node"] == ">=20.0.0"
     assert package_lock["version"] == package_json["version"]
     assert package_lock["packages"][""]["version"] == package_json["version"]
     assert 'from "agenticorg-sdk"' in source
@@ -55,7 +56,7 @@ def test_mcp_server_release_metadata_is_lockstep_and_runtime_truthful() -> None:
     server_json = _read_json("mcp-server/server.json")
     readme = (ROOT / "mcp-server" / "README.md").read_text(encoding="utf-8")
 
-    assert package_json["version"] == "5.1.0"
+    assert package_json["version"] == "5.2.0"
     assert package_lock["version"] == package_json["version"]
     assert package_lock["packages"][""]["version"] == package_json["version"]
     assert server_json["version"] == package_json["version"]
@@ -90,6 +91,8 @@ def test_mcp_server_release_metadata_is_lockstep_and_runtime_truthful() -> None:
         "seller.get_mandate_capability",
         "seller.ask_product_question",
         # UCP 2026-04-08 MCP binding; registered only when the merchant profile serves them.
+        "search_catalog",
+        "lookup_catalog",
         "create_checkout",
         "get_checkout",
         "update_checkout",
