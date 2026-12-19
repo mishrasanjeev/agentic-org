@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -18,6 +21,41 @@ def _encode_segment(value: str, label: str) -> str:
     if not value or value in {".", ".."} or _FORBIDDEN_SEGMENT_CHARS.search(value):
         raise ValueError(f"Invalid {label}: must be a single non-empty path segment")
     return quote(value, safe="")
+
+
+def _json_or_empty(resp: httpx.Response) -> Any:
+    if resp.status_code == 204 or not resp.content or not resp.content.strip():
+        return {}
+    return resp.json()
+
+
+def _default_date_window(
+    start: str | date | None = None,
+    end: str | date | None = None,
+    days: int = 30,
+) -> tuple[str, str]:
+    today = datetime.now(UTC).date()
+    end_str = end.isoformat() if isinstance(end, date) else (end or today.isoformat())
+    start_str = (
+        start.isoformat()
+        if isinstance(start, date)
+        else (start or (today - timedelta(days=days)).isoformat())
+    )
+    return start_str, end_str
+
+
+def _parse_sse_data_line(line: str) -> dict[str, Any] | None:
+    stripped = line.strip()
+    if not stripped.startswith("data:"):
+        return None
+    raw = stripped[5:].strip()
+    if not raw or raw == "[DONE]":
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {"data": parsed}
+    except json.JSONDecodeError:
+        return {"raw": raw}
 
 
 @dataclass
@@ -110,6 +148,7 @@ class AgenticOrg:
         base_url: str | None = None,
         grantex_token: str | None = None,
         timeout: float = 60.0,
+        transport: httpx.BaseTransport | None = None,
     ):
         self._api_key = api_key or os.getenv("AGENTICORG_API_KEY", "")
         self._base_url = (base_url or os.getenv("AGENTICORG_BASE_URL", "https://app.agenticorg.ai")).rstrip("/")
@@ -121,11 +160,14 @@ class AgenticOrg:
                 "Provide api_key or grantex_token, or set AGENTICORG_API_KEY / AGENTICORG_GRANTEX_TOKEN env var."
             )
 
-        self._http = httpx.Client(
-            base_url=self._base_url,
-            timeout=timeout,
-            headers=self._build_headers(),
-        )
+        client_kwargs: dict[str, Any] = {
+            "base_url": self._base_url,
+            "timeout": timeout,
+            "headers": self._build_headers(),
+        }
+        if transport is not None:
+            client_kwargs["transport"] = transport
+        self._http = httpx.Client(**client_kwargs)
 
         self.agents = _AgentsResource(self._http)
         self.connectors = _ConnectorsResource(self._http)
@@ -139,6 +181,16 @@ class AgenticOrg:
         self.rpa = _RPAResource(self._http)
         self.bridges = _BridgesResource(self._http)
         self.commerce = _CommerceResource(self._http)
+        self.media = _MediaResource(self._http)
+        self.chat = _ChatResource(self._http)
+        self.memory = _MemoryResource(self._http)
+        self.evals = _EvalsResource(self._http)
+        self.guardrails = _GuardrailsResource(self._http)
+        self.approvals = _ApprovalsResource(self._http)
+        self.tool_registry = _ToolRegistryResource(self._http)
+        self.spend = _SpendResource(self._http)
+        self.agent_teams = _AgentTeamsResource(self._http)
+        self.traces = _TracesResource(self._http)
 
     def _build_headers(self) -> dict[str, str]:
         # Let httpx select the content type for each request. A client-level
@@ -264,6 +316,57 @@ class _AgentsResource:
         if company_id:
             payload["company_id"] = company_id
         resp = self._http.post("/api/v1/agents/generate", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def stream(
+        self,
+        agent_id: str,
+        *,
+        action: str = "process",
+        inputs: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+        company_id: str | None = None,
+        replay_run_id: str | None = None,
+        after_seq: int | None = None,
+        last_event_id: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream SSE events (``text.delta``, ``tool.started``, ``tool.completed``,
+        ``citation.added``, ``run.completed``).
+        """
+        payload: dict[str, Any] = {
+            "action": action,
+            "inputs": inputs or {},
+            "context": context or {},
+        }
+        if company_id:
+            payload["company_id"] = company_id
+        params: dict[str, Any] = {}
+        if replay_run_id:
+            params["replay_run_id"] = replay_run_id
+        if after_seq is not None:
+            params["after_seq"] = after_seq
+        headers = {"Accept": "text/event-stream"}
+        if last_event_id:
+            headers["Last-Event-ID"] = last_event_id
+        safe_id = _encode_segment(agent_id, "agent_id")
+        with self._http.stream(
+            "POST",
+            f"/api/v1/agents/{safe_id}/run:stream",
+            params=params or None,
+            json=payload,
+            headers=headers,
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                parsed = _parse_sse_data_line(line)
+                if parsed is not None:
+                    yield parsed
+
+    def delegate(self, agent_id: str, **kwargs: Any) -> dict[str, Any]:
+        """Configure Grantex delegation from a parent agent to a child agent."""
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = self._http.post(f"/api/v1/agents/{safe_id}/delegate", json=kwargs)
         resp.raise_for_status()
         return resp.json()
 
@@ -403,6 +506,42 @@ class _A2AResource:
         resp.raise_for_status()
         return resp.json()
 
+    def stream_message(
+        self, text: str, *, agent_type: str | None = None, company_id: str | None = None
+    ) -> Iterator[dict[str, Any]]:
+        """A2A v1 streaming text turn (``POST /api/v1/a2a/message:stream``)."""
+        from uuid import uuid4
+
+        metadata = {}
+        if agent_type is not None or company_id is not None:
+            if not agent_type or not company_id:
+                raise ValueError("agent_type and company_id must be provided together")
+            metadata = {"agentType": agent_type, "companyId": company_id}
+        with self._http.stream(
+            "POST",
+            "/api/v1/a2a/message:stream",
+            json={"message": {
+                "messageId": str(uuid4()), "role": "ROLE_USER",
+                "parts": [{"text": text}], "metadata": metadata,
+            }},
+            headers={
+                "Content-Type": "application/a2a+json",
+                "Accept": "text/event-stream",
+                "A2A-Version": "1.0",
+            },
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                parsed = _parse_sse_data_line(line)
+                if parsed is not None:
+                    yield parsed
+
+    def get_task(self, task_id: str) -> dict[str, Any]:
+        """Get an A2A task by ID."""
+        resp = self._http.get(f"/api/v1/a2a/tasks/{_encode_segment(task_id, 'task_id')}")
+        resp.raise_for_status()
+        return resp.json()
+
     def create_buyer_access(
         self, *, merchant_id: str, seller_agent_id: str, buyer_agent_id: str,
         expires_days: int = 7,
@@ -415,12 +554,21 @@ class _A2AResource:
         resp.raise_for_status()
         return resp.json()
 
+    def list_buyer_access(self, merchant_id: str) -> dict[str, Any]:
+        """List buyer-access grants for a merchant."""
+        resp = self._http.get(
+            "/api/v1/a2a/commerce/buyer-access",
+            params={"merchant_id": merchant_id},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     def revoke_buyer_access(self, access_id: str) -> dict[str, Any]:
         resp = self._http.delete(
             f"/api/v1/a2a/commerce/buyer-access/{_encode_segment(access_id, 'access_id')}"
         )
         resp.raise_for_status()
-        return resp.json()
+        return _json_or_empty(resp)
 
 
 class _MCPResource:
@@ -444,6 +592,21 @@ class _MCPResource:
         )
         resp.raise_for_status()
         return resp.json()
+
+    def stream(
+        self,
+        method: str,
+        *,
+        params: dict[str, Any] | None = None,
+        request_id: str | int = 1,
+    ) -> dict[str, Any]:
+        """Send a Streamable HTTP MCP JSON-RPC 2.0 request (``POST /api/v1/mcp/stream``)."""
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        resp = self._http.post("/api/v1/mcp/stream", json=payload)
+        resp.raise_for_status()
+        return _json_or_empty(resp)
 
 
 class _CasesResource:
@@ -708,6 +871,194 @@ class _VoiceResource:
         resp.raise_for_status()
         return resp.json()
 
+    def engines(self) -> dict[str, Any]:
+        """List available streaming STT/TTS engines and supported locales."""
+        resp = self._http.get("/api/v1/voice/engines")
+        resp.raise_for_status()
+        return resp.json()
+
+    def transcribe(
+        self,
+        *,
+        filename: str,
+        content: bytes,
+        mime_type: str = "audio/wav",
+        language: str = "en-IN",
+        engine: str = "auto",
+        store_in_vault: bool = False,
+        company_id: str | None = None,
+        thread_id: str | None = None,
+        keyterms: str | None = None,
+    ) -> dict[str, Any]:
+        """Transcribe uploaded audio bytes via ``POST /api/v1/voice/transcribe``."""
+        data: dict[str, str] = {
+            "language": language,
+            "engine": engine,
+            "store_in_vault": str(store_in_vault).lower(),
+        }
+        if company_id:
+            data["company_id"] = company_id
+        if thread_id:
+            data["thread_id"] = thread_id
+        if keyterms:
+            data["keyterms"] = keyterms
+        resp = self._http.post(
+            "/api/v1/voice/transcribe",
+            files={"file": (filename, content, mime_type)},
+            data=data,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        language: str = "en-IN",
+        engine: str = "auto",
+        voice: str | None = None,
+        speaking_rate: float = 1.0,
+    ) -> bytes:
+        """Synthesize text to audio bytes via ``POST /api/v1/voice/synthesize:stream``."""
+        payload: dict[str, Any] = {
+            "text": text,
+            "language": language,
+            "engine": engine,
+            "speaking_rate": speaking_rate,
+            "response_mode": "audio",
+        }
+        if voice is not None:
+            payload["voice"] = voice
+        resp = self._http.post("/api/v1/voice/synthesize:stream", json=payload)
+        resp.raise_for_status()
+        return resp.content
+
+    def synthesize_stream(
+        self,
+        text: str,
+        *,
+        language: str = "en-IN",
+        engine: str = "auto",
+        voice: str | None = None,
+        speaking_rate: float = 1.0,
+    ) -> Iterator[dict[str, Any]]:
+        """Synthesize text into sentence-chunked SSE frames via ``POST /api/v1/voice/synthesize:stream``."""
+        payload: dict[str, Any] = {
+            "text": text,
+            "language": language,
+            "engine": engine,
+            "speaking_rate": speaking_rate,
+            "response_mode": "sse",
+        }
+        if voice is not None:
+            payload["voice"] = voice
+        with self._http.stream(
+            "POST",
+            "/api/v1/voice/synthesize:stream",
+            json=payload,
+            headers={"Accept": "text/event-stream"},
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                parsed = _parse_sse_data_line(line)
+                if parsed is not None:
+                    yield parsed
+
+    def create_session(
+        self,
+        *,
+        agent_id: str | None = None,
+        thread_id: str | None = None,
+        company_id: str | None = None,
+        engine_mode: str = "cascaded_governed",
+        realtime_provider: str | None = None,
+        transport: str = "websocket",
+        language: str | None = None,
+        locale: str | None = None,
+        stt_engine: str = "auto",
+        tts_engine: str = "auto",
+    ) -> dict[str, Any]:
+        """Create a governed full-duplex voice session (``POST /api/v1/voice/sessions``)."""
+        resolved_transport = "websocket" if transport == "ws" else transport
+        payload: dict[str, Any] = {
+            "engine_mode": engine_mode,
+            "transport": resolved_transport,
+            "language": language or locale or "en-IN",
+            "stt_engine": stt_engine,
+            "tts_engine": tts_engine,
+        }
+        if agent_id:
+            payload["agent_id"] = agent_id
+        if thread_id:
+            payload["thread_id"] = thread_id
+        if company_id:
+            payload["company_id"] = company_id
+        if realtime_provider:
+            payload["realtime_provider"] = realtime_provider
+        resp = self._http.post("/api/v1/voice/sessions", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_sessions(
+        self,
+        *,
+        agent_id: str | None = None,
+        thread_id: str | None = None,
+        limit: int = 25,
+    ) -> dict[str, Any]:
+        """List recent full-duplex voice sessions."""
+        params: dict[str, Any] = {"limit": limit}
+        if agent_id:
+            params["agent_id"] = agent_id
+        if thread_id:
+            params["thread_id"] = thread_id
+        resp = self._http.get("/api/v1/voice/sessions", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        """Fetch full-duplex voice session details and turns."""
+        resp = self._http.get(
+            f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def step_up(
+        self,
+        session_id: str,
+        *,
+        action: str,
+        expected_dtmf_code: str | None = None,
+        grant_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Initiate DTMF step-up or verify a Grantex grant on an active voice session."""
+        payload: dict[str, Any] = {"action": action}
+        if expected_dtmf_code is not None:
+            payload["expected_dtmf_code"] = expected_dtmf_code
+        if grant_token is not None:
+            payload["grant_token"] = grant_token
+        resp = self._http.post(
+            f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}/step-up",
+            json=payload,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def close_session(
+        self,
+        session_id: str,
+        *,
+        save_recording_to_vault: bool = False,
+    ) -> dict[str, Any]:
+        """Close an active full-duplex voice session."""
+        resp = self._http.post(
+            f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}/close",
+            json={"save_recording_to_vault": save_recording_to_vault},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
 
 class _RPAResource:
     def __init__(self, http: httpx.Client):
@@ -907,3 +1258,761 @@ class _CommerceResource:
         resp = self._http.post(f"{self._PREFIX}/pos/offline/simulator/confirm", json=data)
         resp.raise_for_status()
         return resp.json()
+
+
+class _MediaResource:
+    """Tenant-isolated MediaVault operations (``/api/v1/media``)."""
+
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def upload(
+        self,
+        *,
+        filename: str,
+        content: bytes,
+        mime_type: str = "application/octet-stream",
+        source: str = "chat_upload",
+        company_id: str | None = None,
+        thread_id: str | None = None,
+        normalize_audio: bool = False,
+    ) -> dict[str, Any]:
+        data: dict[str, str] = {
+            "source": source,
+            "normalize_audio": str(normalize_audio).lower(),
+        }
+        if company_id:
+            data["company_id"] = company_id
+        if thread_id:
+            data["thread_id"] = thread_id
+        resp = self._http.post(
+            "/api/v1/media/uploads",
+            files={"file": (filename, content, mime_type)},
+            data=data,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def get(self, asset_id: str, *, company_id: str | None = None) -> dict[str, Any]:
+        params = {"company_id": company_id} if company_id else None
+        resp = self._http.get(
+            f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}",
+            params=params,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def download(
+        self,
+        asset_id: str,
+        *,
+        disposition: str = "attachment",
+        company_id: str | None = None,
+    ) -> bytes:
+        params: dict[str, Any] = {"disposition": disposition}
+        if company_id:
+            params["company_id"] = company_id
+        resp = self._http.get(
+            f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}/content",
+            params=params,
+        )
+        resp.raise_for_status()
+        return resp.content
+
+    def delete(self, asset_id: str, *, company_id: str | None = None) -> dict[str, Any]:
+        params = {"company_id": company_id} if company_id else None
+        resp = self._http.delete(
+            f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}",
+            params=params,
+        )
+        resp.raise_for_status()
+        return _json_or_empty(resp)
+
+
+class _ChatResource:
+    """Multimedia Chat Workspace threads and queries (``/api/v1/chat``)."""
+
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def query(
+        self,
+        query: str,
+        *,
+        company_id: str = "",
+        agent_id: str = "",
+        thread_id: str = "",
+        attachments: list[str] | None = None,
+        content_blocks: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "query": query,
+            "company_id": company_id,
+            "agent_id": agent_id,
+            "thread_id": thread_id,
+        }
+        if attachments is not None:
+            payload["attachments"] = attachments
+        if content_blocks is not None:
+            payload["content_blocks"] = content_blocks
+        resp = self._http.post("/api/v1/chat/query", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def history(self, *, company_id: str = "", agent_id: str = "") -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if company_id:
+            params["company_id"] = company_id
+        if agent_id:
+            params["agent_id"] = agent_id
+        resp = self._http.get("/api/v1/chat/history", params=params or None)
+        resp.raise_for_status()
+        return resp.json()
+
+    def status(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/chat/status")
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_threads(
+        self,
+        *,
+        company_id: str = "",
+        agent_id: str = "",
+        search: str = "",
+        include_archived: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "include_archived": include_archived,
+            "limit": limit,
+        }
+        if company_id:
+            params["company_id"] = company_id
+        if agent_id:
+            params["agent_id"] = agent_id
+        if search:
+            params["search"] = search
+        resp = self._http.get("/api/v1/chat/threads", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_thread(
+        self,
+        *,
+        company_id: str = "",
+        agent_id: str = "",
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"company_id": company_id, "agent_id": agent_id}
+        if title is not None:
+            payload["title"] = title
+        resp = self._http.post("/api/v1/chat/threads", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_thread(self, thread_id: str, *, limit: int = 100) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}",
+            params={"limit": limit},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def update_thread(
+        self,
+        thread_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        archived: bool | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if title is not None:
+            payload["title"] = title
+        if pinned is not None:
+            payload["pinned"] = pinned
+        if archived is not None:
+            payload["archived"] = archived
+        resp = self._http.patch(
+            f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}",
+            json=payload,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete_thread(self, thread_id: str) -> dict[str, Any]:
+        resp = self._http.delete(
+            f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}"
+        )
+        resp.raise_for_status()
+        return _json_or_empty(resp)
+
+    def stream_message(
+        self,
+        thread_id: str,
+        *,
+        query: str,
+        company_id: str = "",
+        agent_id: str = "",
+        attachments: list[str] | None = None,
+        content_blocks: list[dict[str, Any]] | None = None,
+        parent_message_id: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        payload: dict[str, Any] = {
+            "query": query,
+            "company_id": company_id,
+            "agent_id": agent_id,
+        }
+        if attachments is not None:
+            payload["attachments"] = attachments
+        if content_blocks is not None:
+            payload["content_blocks"] = content_blocks
+        if parent_message_id is not None:
+            payload["parent_message_id"] = parent_message_id
+        with self._http.stream(
+            "POST",
+            f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}/messages:stream",
+            json=payload,
+            headers={"Accept": "text/event-stream"},
+        ) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                parsed = _parse_sse_data_line(line)
+                if parsed is not None:
+                    yield parsed
+
+
+class _MemoryResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def policy(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/memory/policy")
+        resp.raise_for_status()
+        return resp.json()
+
+    def recall(
+        self,
+        subject: str,
+        *,
+        query: str | None = None,
+        agent_id: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"subject": subject, "limit": limit}
+        if query:
+            params["q"] = query
+        if agent_id:
+            params["agent_id"] = agent_id
+        resp = self._http.get("/api/v1/memory", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def remember(
+        self,
+        *,
+        subject: str,
+        content: str,
+        kind: str = "fact",
+        importance: int = 3,
+        agent_id: str | None = None,
+        retention_days: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "subject": subject,
+            "content": content,
+            "kind": kind,
+            "importance": importance,
+        }
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
+        if retention_days is not None:
+            payload["retention_days"] = retention_days
+        resp = self._http.post("/api/v1/memory", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def erase(self, subject: str, *, agent_id: str | None = None) -> dict[str, Any]:
+        params: dict[str, Any] = {"subject": subject}
+        if agent_id:
+            params["agent_id"] = agent_id
+        resp = self._http.delete("/api/v1/memory", params=params)
+        resp.raise_for_status()
+        return _json_or_empty(resp)
+
+    def prune(self) -> dict[str, Any]:
+        resp = self._http.post("/api/v1/memory/prune")
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _EvalsResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def summary(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/evals")
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_datasets(self, *, include_archived: bool = False) -> dict[str, Any]:
+        resp = self._http.get(
+            "/api/v1/eval-datasets",
+            params={"include_archived": include_archived},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def create_dataset(
+        self,
+        *,
+        name: str,
+        cases: list[dict[str, Any]],
+        description: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"name": name, "cases": cases}
+        if description is not None:
+            payload["description"] = description
+        if note is not None:
+            payload["note"] = note
+        resp = self._http.post("/api/v1/eval-datasets", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_dataset(self, dataset_id: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def add_dataset_version(
+        self,
+        dataset_id: str,
+        *,
+        cases: list[dict[str, Any]],
+        note: str | None = None,
+        expected_latest: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"cases": cases}
+        if note is not None:
+            payload["note"] = note
+        if expected_latest is not None:
+            payload["expected_latest"] = expected_latest
+        resp = self._http.post(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/versions",
+            json=payload,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def archive_dataset(self, dataset_id: str) -> dict[str, Any]:
+        resp = self._http.delete(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}"
+        )
+        resp.raise_for_status()
+        return _json_or_empty(resp)
+
+    def run_dataset(
+        self,
+        dataset_id: str,
+        *,
+        model: str,
+        version: int | None = None,
+        system: str | None = None,
+        agent_id: str | None = None,
+        max_tokens: int | None = None,
+        offset: int = 0,
+        limit: int = 25,
+        judges: list[str] | None = None,
+        judge_model: str | None = None,
+        prompt_label: str | None = None,
+        store: bool = True,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "offset": offset,
+            "limit": limit,
+            "store": store,
+        }
+        if version is not None:
+            payload["version"] = version
+        if system is not None:
+            payload["system"] = system
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        if judges is not None:
+            payload["judges"] = judges
+        if judge_model is not None:
+            payload["judge_model"] = judge_model
+        if prompt_label is not None:
+            payload["prompt_label"] = prompt_label
+        resp = self._http.post(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/run",
+            json=payload,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_runs(self, dataset_id: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/runs"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def compare_models(
+        self, dataset_id: str, *, version: int | None = None
+    ) -> dict[str, Any]:
+        params = {"version": version} if version is not None else None
+        resp = self._http.get(
+            f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/compare",
+            params=params,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/eval-runs/{_encode_segment(run_id, 'run_id')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _GuardrailsResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def status(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/guardrails/status")
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_rules(self, *, include_disabled: bool = False) -> dict[str, Any]:
+        resp = self._http.get(
+            "/api/v1/guardrails/rules",
+            params={"include_disabled": include_disabled},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def evaluate(
+        self,
+        text: str,
+        *,
+        stage: str = "input",
+        agent_id: str | None = None,
+        use_case: str | None = None,
+        risk_tier: str | None = None,
+        context: list[str] | None = None,
+        user_input: list[str] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"stage": stage, "text": text}
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
+        if use_case is not None:
+            payload["use_case"] = use_case
+        if risk_tier is not None:
+            payload["risk_tier"] = risk_tier
+        if context is not None:
+            payload["context"] = context
+        if user_input is not None:
+            payload["user_input"] = user_input
+        resp = self._http.post("/api/v1/guardrails/evaluate", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def check(
+        self,
+        text: str,
+        *,
+        stage: str | None = None,
+        direction: str = "input",
+        agent_id: str | None = None,
+        use_case: str | None = None,
+        risk_tier: str | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate guardrails for text (alias for :meth:`evaluate`)."""
+        return self.evaluate(
+            text,
+            stage=stage or direction,
+            agent_id=agent_id,
+            use_case=use_case,
+            risk_tier=risk_tier,
+        )
+
+    def content_safety_check(
+        self, text: str, *, config: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"text": text}
+        if config is not None:
+            payload["config"] = config
+        resp = self._http.post("/api/v1/content-safety/check", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _ApprovalsResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def list(
+        self,
+        *,
+        status: str | None = None,
+        domain: str | None = None,
+        priority: str | None = None,
+        include_expired: bool = False,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "include_expired": include_expired,
+            "page": page,
+            "per_page": per_page,
+        }
+        if status is not None:
+            params["status"] = status
+        if domain is not None:
+            params["domain"] = domain
+        if priority is not None:
+            params["priority"] = priority
+        resp = self._http.get("/api/v1/approvals", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def list_pending(
+        self,
+        *,
+        domain: str | None = None,
+        priority: str | None = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict[str, Any]:
+        return self.list(
+            status="pending",
+            domain=domain,
+            priority=priority,
+            page=page,
+            per_page=per_page,
+        )
+
+    def decide(
+        self,
+        hitl_id: str,
+        *,
+        decision: str,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        resp = self._http.post(
+            f"/api/v1/approvals/{_encode_segment(hitl_id, 'hitl_id')}/decide",
+            json={"decision": decision, "notes": notes},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _ToolRegistryResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def list(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/tools/registry")
+        resp.raise_for_status()
+        return resp.json()
+
+    def register(self, registration: dict[str, Any]) -> dict[str, Any]:
+        resp = self._http.post("/api/v1/tools/registry", json=registration)
+        resp.raise_for_status()
+        return resp.json()
+
+    def check(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        resp = self._http.post(
+            "/api/v1/tools/registry/check",
+            params={"name": name},
+            json={"params": params},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def upsert_http_tool(self, name: str, config: dict[str, Any]) -> dict[str, Any]:
+        resp = self._http.put(
+            f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}",
+            json=config,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_http_tool(self, name: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def invoke_http_tool(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        resp = self._http.post(
+            f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}/invoke",
+            json={"params": params},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def import_openapi(
+        self,
+        spec: dict[str, Any],
+        *,
+        name_prefix: str = "custom_http",
+        base_url_override: str | None = None,
+        auth_header: str = "",
+        auth_secret: str = "",
+        hmac_signing_secret: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "spec": spec,
+            "name_prefix": name_prefix,
+            "auth_header": auth_header,
+            "auth_secret": auth_secret,
+            "hmac_signing_secret": hmac_signing_secret,
+        }
+        if base_url_override is not None:
+            payload["base_url_override"] = base_url_override
+        resp = self._http.post("/api/v1/tools/registry-openapi/import", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _SpendResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def status(self) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/spend/status")
+        resp.raise_for_status()
+        return resp.json()
+
+    def coverage(
+        self,
+        *,
+        start: str | date | None = None,
+        end: str | date | None = None,
+    ) -> dict[str, Any]:
+        start_str, end_str = _default_date_window(start, end)
+        resp = self._http.get(
+            "/api/v1/spend/coverage",
+            params={"start": start_str, "end": end_str},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def rollups(
+        self,
+        *,
+        start: str | date | None = None,
+        end: str | date | None = None,
+        group_by: str = "provider",
+        provider: str | None = None,
+        usage_type: str | None = None,
+        org_node_id: str | None = None,
+    ) -> dict[str, Any]:
+        start_str, end_str = _default_date_window(start, end)
+        params: dict[str, Any] = {"start": start_str, "end": end_str, "group_by": group_by}
+        if provider:
+            params["provider"] = provider
+        if usage_type:
+            params["usage_type"] = usage_type
+        if org_node_id:
+            params["org_node_id"] = org_node_id
+        resp = self._http.get("/api/v1/spend/rollups", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def gate(self, period: str) -> dict[str, Any]:
+        resp = self._http.get("/api/v1/spend/gate", params={"period": period})
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _AgentTeamsResource:
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def list(self, *, domain: str | None = None) -> dict[str, Any]:
+        params = {"domain": domain} if domain else None
+        resp = self._http.get("/api/v1/agent-teams", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def get(self, team_id: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/agent-teams/{_encode_segment(team_id, 'team_id')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def create(
+        self,
+        *,
+        name: str,
+        domain: str | None = None,
+        routing_rules: Any = None,
+        members: Any = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "name": name,
+            "routing_rules": list(routing_rules or []),
+            "members": list(members or []),
+        }
+        if domain is not None:
+            payload["domain"] = domain
+        resp = self._http.post("/api/v1/agent-teams", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+
+class _TracesResource:
+    """Encrypted diagnostic Trace Vault (``/api/v1/traces/vault``)."""
+
+    def __init__(self, http: httpx.Client):
+        self._http = http
+
+    def store(
+        self,
+        *,
+        run_id: str,
+        payload: dict[str, Any],
+        agent_id: str | None = None,
+        failure_code: str = "",
+        retention_days: int = 30,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "run_id": run_id,
+            "payload": payload,
+            "failure_code": failure_code,
+            "retention_days": retention_days,
+        }
+        if agent_id is not None:
+            body["agent_id"] = agent_id
+        resp = self._http.post("/api/v1/traces/vault", json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    def get(self, run_id: str) -> dict[str, Any]:
+        resp = self._http.get(
+            f"/api/v1/traces/vault/{_encode_segment(run_id, 'run_id')}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete(self, run_id: str) -> dict[str, Any]:
+        resp = self._http.delete(
+            f"/api/v1/traces/vault/{_encode_segment(run_id, 'run_id')}"
+        )
+        resp.raise_for_status()
+        return _json_or_empty(resp)
+

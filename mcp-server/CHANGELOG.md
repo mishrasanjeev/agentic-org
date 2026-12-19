@@ -1,10 +1,10 @@
 # agenticorg-mcp-server changelog
 
-## Unreleased
+## 5.2.0 - 2026-12-19
 
 ### Release metadata
-- Prepare the unpublished 5.1.0 candidate with the reviewed MCP SDK 1.32.2
-  compatibility fixes, a Node.js 22.12.0 minimum, and packaged registry metadata.
+- Bump release target to `5.2.0` (since `5.1.0` is already published on npm) with hosted Streamable HTTP mode, shopping network registry metadata, runtime image security updates, and `search_catalog`/`lookup_catalog` registered in `server.json`.
+- Retain reviewed MCP SDK 1.32.2 compatibility fixes, a Node.js 22.12.0 minimum, and packaged registry metadata.
 - Describe both supported authentication choices as secret registry inputs;
   neither is mandatory for public discovery alone. Runtime authorization is unchanged.
 - Check the actual stdio handshake version as well as package, lockfile and
