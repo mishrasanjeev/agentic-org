@@ -99,7 +99,7 @@ opentelemetry-api==1.46.1
 opentelemetry-sdk==1.46.1
 opentelemetry-exporter-otlp==1.46.1
 opentelemetry-instrumentation-fastapi==0.67b1
-prometheus-client==0.26.0
+prometheus-client==0.27.0
 
 # ─── Document Processing & Reporting ─────────────────────────────────────────
 pypdf==6.21.4
