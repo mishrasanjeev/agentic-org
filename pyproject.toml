@@ -123,7 +123,7 @@ dependencies = [
     # of these versions and refuses to start the Postgres store with any other.
     "langgraph-checkpoint-postgres==3.3.0",
     "langgraph-checkpoint==4.4.2",
-    "grantex>=0.8.0",
+    "grantex>=0.9.0",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@f006cc82bf2261e3b2e9601c93587395956fb685#subdirectory=packages/agent-httpsig-py",
     "langsmith>=0.16.12",
     # CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w): fixed in pypdf >=7.2.0.
