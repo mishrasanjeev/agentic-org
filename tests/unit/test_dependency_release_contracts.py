@@ -51,11 +51,11 @@ def test_project_ranges_admit_verified_family_but_exclude_the_incompatible_relea
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     ranges = {Requirement(r).name: Requirement(r).specifier for r in project["project"]["dependencies"]}
     for name in ("opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-otlp"):
-        assert ranges[name].contains("1.46.1"), name
+        assert ranges[name].contains("1.46.2"), name
         assert not ranges[name].contains("1.46.0"), name
         assert not ranges[name].contains("1.47.0"), name
     instrumentation = ranges["opentelemetry-instrumentation-fastapi"]
-    assert instrumentation.contains("0.67b1", prereleases=True)
+    assert instrumentation.contains("0.67b2", prereleases=True)
     assert not instrumentation.contains("0.67b0", prereleases=True)
     assert not instrumentation.contains("0.68b0", prereleases=True)
 

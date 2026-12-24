@@ -426,7 +426,7 @@ services:
   # Playwright runner for `make e2e`, against the console on this network.
   e2e:
     profiles: [e2e]
-    image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     working_dir: /src
     environment:
       BASE_URL: http://ui
@@ -448,7 +448,7 @@ services:
   # while the console is still reached by service name on the stack's network.
   e2e-decisions:
     profiles: [e2e]
-    image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     working_dir: /src
     network_mode: "service:grantex"
     environment:

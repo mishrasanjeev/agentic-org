@@ -37,6 +37,11 @@ updates:
       - "frontend"
     commit-message:
       prefix: "deps(ui)"
+    ignore:
+      # @typescript-eslint/eslint-plugin 8.x declares peer typescript ">=4.8.4 <6.1.0";
+      # hold TypeScript 7.x until typescript-eslint releases support.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions — workflow dependencies
   - package-ecosystem: "github-actions"
