@@ -13,9 +13,12 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import binascii
 import json
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -482,8 +485,14 @@ async def websocket_duplex_voice_session(websocket: WebSocket, session_id: uuid.
 
     await websocket.accept()
 
+    send_lock = asyncio.Lock()
+
+    async def _send_json(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
+
     async def _emit(event: dict[str, Any]) -> None:
-        await websocket.send_json(event)
+        await _send_json(event)
 
     auth_header = (websocket.headers.get("authorization") or "").strip()
     grant_tok = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
@@ -504,7 +513,7 @@ async def websocket_duplex_voice_session(websocket: WebSocket, session_id: uuid.
         grant_verified=(row.grant_status == "verified"),
     )
 
-    await websocket.send_json(
+    await _send_json(
         {
             "type": "session.ready",
             "session_id": str(row.id),
@@ -515,9 +524,50 @@ async def websocket_duplex_voice_session(websocket: WebSocket, session_id: uuid.
         }
     )
 
+    idle_timeout_s = float(getattr(settings, "voice_ws_idle_timeout_seconds", 300.0) or 300.0)
+    active_turn: asyncio.Task[Any] | None = None
+
+    async def _cancel_active_turn() -> None:
+        nonlocal active_turn
+        task = active_turn
+        active_turn = None
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def _run_turn_guarded(coro: Any) -> None:
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        # enterprise-gate: broad-except-ok reason=background-voice-turn-reports-ws-error-without-crashing-loop
+        except Exception as exc:
+            logger.warning("voice_ws_turn_failed", error_type=type(exc).__name__)
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await _send_json(
+                    {
+                        "type": "session.error",
+                        "code": "turn_failed",
+                        "message": f"Voice turn failed ({type(exc).__name__})",
+                    }
+                )
+
+    async def _spawn_turn(coro: Any) -> None:
+        nonlocal active_turn
+        await _cancel_active_turn()
+        active_turn = asyncio.create_task(_run_turn_guarded(coro))
+
     try:
         while True:
-            msg = await websocket.receive()
+            try:
+                msg = await asyncio.wait_for(websocket.receive(), timeout=idle_timeout_s)
+            except TimeoutError:
+                await _cancel_active_turn()
+                await voice_session.close()
+                with suppress(RuntimeError):
+                    await websocket.close(code=1000, reason="Voice session idle timeout")
+                break
             if msg.get("type") == "websocket.disconnect":
                 break
             raw_bytes = msg.get("bytes")
@@ -531,20 +581,31 @@ async def websocket_duplex_voice_session(websocket: WebSocket, session_id: uuid.
             try:
                 control = json.loads(raw_text)
             except json.JSONDecodeError:
-                await websocket.send_json(
+                await _send_json(
                     {"type": "session.error", "code": "invalid_json", "message": "Invalid JSON control frame"}
                 )
                 continue
 
             ctrl_type = str(control.get("type") or "").strip().lower()
             if ctrl_type == "ping":
-                await websocket.send_json({"type": "pong"})
+                await _send_json({"type": "pong"})
             elif ctrl_type == "barge_in":
+                await _cancel_active_turn()
                 await voice_session.trigger_barge_in(reason="client_barge_in")
             elif ctrl_type == "audio.chunk":
                 b64 = str(control.get("audio_b64") or "").strip()
                 if b64:
-                    pcm = base64.b64decode(b64)
+                    try:
+                        pcm = base64.b64decode(b64, validate=True)
+                    except (binascii.Error, ValueError):
+                        await _send_json(
+                            {
+                                "type": "session.error",
+                                "code": "invalid_audio_b64",
+                                "message": "Invalid base64 audio payload",
+                            }
+                        )
+                        continue
                     await voice_session.feed_pcm16(
                         pcm,
                         interim_transcript=str(control.get("interim_transcript") or ""),
@@ -552,35 +613,40 @@ async def websocket_duplex_voice_session(websocket: WebSocket, session_id: uuid.
             elif ctrl_type == "audio.end_turn":
                 flushed = voice_session.vad.flush_utterance()
                 if flushed:
-                    await voice_session.process_utterance_pcm16(flushed)
+                    await _spawn_turn(voice_session.process_utterance_pcm16(flushed))
             elif ctrl_type == "text.turn":
                 txt = str(control.get("text") or "").strip()
                 if txt:
-                    await voice_session.process_text_turn(txt[:4000])
+                    await _spawn_turn(voice_session.process_text_turn(txt[:4000]))
             elif ctrl_type == "dtmf":
                 await voice_session.handle_dtmf(str(control.get("digit") or ""))
             elif ctrl_type == "step_up.challenge":
                 code = str(control.get("expected_code") or "")
                 if len(code) >= 4:
                     challenge_id = voice_session.issue_dtmf_step_up_challenge(code)
-                    await websocket.send_json({"type": "step_up.issued", "challenge_id": challenge_id})
+                    await _send_json({"type": "step_up.issued", "challenge_id": challenge_id})
             elif ctrl_type == "step_up.complete":
                 tok = str(control.get("grant_token") or "").strip()
                 if tok:
                     await voice_session.complete_grantex_step_up(tok)
             elif ctrl_type in {"session.close", "close"}:
+                await _cancel_active_turn()
                 await voice_session.close(save_recording_to_vault=bool(control.get("save_recording_to_vault")))
                 break
     except WebSocketDisconnect:
+        await _cancel_active_turn()
         await voice_session.close()
     # enterprise-gate: broad-except-ok reason=websocket-duplex-loop-logs-and-fails-closed-on-transport-error
     except Exception as exc:
         logger.warning("voice_ws_duplex_failed", error_type=type(exc).__name__)
+        await _cancel_active_turn()
         await voice_session.close()
         try:
             await websocket.close(code=1011, reason="Duplex voice session error")
         except RuntimeError:
             pass
+    finally:
+        await _cancel_active_turn()
 
 
 @router.websocket("/ws/voice/twilio-stream/{tenant_id}/{agent_id}")
@@ -606,30 +672,58 @@ async def websocket_twilio_media_stream(
     stream_sid: str = ""
     authenticated = False
     voice_session: VoiceSession | None = None
+    send_lock = asyncio.Lock()
+    auth_timeout_s = 15.0
+    idle_timeout_s = float(getattr(settings, "voice_ws_idle_timeout_seconds", 300.0) or 300.0)
+
+    def _wav_to_mulaw_b64(raw_audio: bytes) -> str:
+        pcm, rate = extract_pcm16_from_wav(raw_audio)
+        pcm_8k = resample_pcm16(pcm, src_rate=rate, dst_rate=8000)
+        mulaw = encode_pcm16_to_mulaw(pcm_8k)
+        return base64.b64encode(mulaw).decode("ascii")
+
+    def _mulaw_b64_to_pcm16k(payload_b64: str) -> bytes:
+        mulaw_bytes = base64.b64decode(payload_b64, validate=True)
+        pcm_8k = decode_mulaw_to_pcm16(mulaw_bytes)
+        return resample_pcm16(pcm_8k, src_rate=8000, dst_rate=16000)
 
     async def _twilio_emit(event: dict[str, Any]) -> None:
         ev_type = event.get("type")
         if ev_type == "audio.clear" and stream_sid:
-            await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+            async with send_lock:
+                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
         elif ev_type == "audio.delta" and stream_sid and event.get("audio_b64"):
             raw_audio = base64.b64decode(str(event["audio_b64"]))
             mime = str(event.get("mime_type") or "")
             if "wav" in mime or raw_audio[:4] == b"RIFF":
-                pcm, rate = extract_pcm16_from_wav(raw_audio)
-                pcm_8k = resample_pcm16(pcm, src_rate=rate, dst_rate=8000)
-                mulaw = encode_pcm16_to_mulaw(pcm_8k)
-                await websocket.send_json(
-                    {
-                        "event": "media",
-                        "streamSid": stream_sid,
-                        "media": {"payload": base64.b64encode(mulaw).decode("ascii")},
-                    }
-                )
+                mulaw_b64 = await asyncio.to_thread(_wav_to_mulaw_b64, raw_audio)
+                async with send_lock:
+                    await websocket.send_json(
+                        {
+                            "event": "media",
+                            "streamSid": stream_sid,
+                            "media": {"payload": mulaw_b64},
+                        }
+                    )
 
     try:
         while True:
-            raw_text = await websocket.receive_text()
-            frame = json.loads(raw_text)
+            recv_timeout = idle_timeout_s if authenticated else auth_timeout_s
+            try:
+                raw_text = await asyncio.wait_for(websocket.receive_text(), timeout=recv_timeout)
+            except TimeoutError:
+                if voice_session is not None:
+                    await voice_session.close()
+                with suppress(RuntimeError):
+                    await websocket.close(
+                        code=1008 if not authenticated else 1000,
+                        reason="Twilio auth timeout" if not authenticated else "Twilio stream idle timeout",
+                    )
+                break
+            try:
+                frame = json.loads(raw_text)
+            except json.JSONDecodeError:
+                continue
             ev = str(frame.get("event") or "").lower()
 
             if ev == "connected":
@@ -687,9 +781,10 @@ async def websocket_twilio_media_stream(
             if ev == "media":
                 media_payload = str((frame.get("media") or {}).get("payload") or "")
                 if media_payload:
-                    mulaw_bytes = base64.b64decode(media_payload)
-                    pcm_8k = decode_mulaw_to_pcm16(mulaw_bytes)
-                    pcm_16k = resample_pcm16(pcm_8k, src_rate=8000, dst_rate=16000)
+                    try:
+                        pcm_16k = await asyncio.to_thread(_mulaw_b64_to_pcm16k, media_payload)
+                    except (binascii.Error, ValueError):
+                        continue
                     await voice_session.feed_pcm16(pcm_16k)
             elif ev == "dtmf":
                 digit = str((frame.get("dtmf") or {}).get("digit") or "")

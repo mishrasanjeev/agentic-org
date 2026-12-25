@@ -31,10 +31,14 @@ Plaintext format:
 from __future__ import annotations
 
 import base64
+import hashlib
+import inspect
 import json
 import os
 import secrets
 import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import structlog
@@ -44,9 +48,27 @@ logger = structlog.get_logger()
 # Platform default KEK — settable via environment.
 _DEFAULT_KEK_RESOURCE = os.getenv("AGENTICORG_PLATFORM_KEK", "")
 
+# Bound Cloud KMS gRPC calls so a degraded KMS endpoint fails fast instead of
+# hanging request workers indefinitely.
+KMS_RPC_TIMEOUT_SECONDS = float(os.getenv("AGENTICORG_KMS_RPC_TIMEOUT_SECONDS", "5.0"))
+
+# Short-TTL process-local unwrapped DEK cache keyed by (kek_resource, sha256(wrapped_dek)).
+# Eliminates repeated KMS round-trips on hot agent/tool loops while keeping
+# revocation/rotation exposure bounded to 60s.
+_DEK_CACHE_TTL_SECONDS = float(os.getenv("AGENTICORG_DEK_CACHE_TTL_SECONDS", "60.0"))
+_DEK_CACHE_MAX_ENTRIES = 512
+_dek_cache: OrderedDict[tuple[int, str, bytes], tuple[float, bytes]] = OrderedDict()
+_dek_cache_lock = threading.Lock()
+
 # Import the KMS client lazily so tests can run without it installed.
 _kms_client = None
 _kms_client_lock = threading.Lock()
+
+
+def clear_dek_cache() -> None:
+    """Clear the process-local unwrapped DEK cache (used on key rotation and in tests)."""
+    with _dek_cache_lock:
+        _dek_cache.clear()
 
 
 def _get_kms():
@@ -65,6 +87,20 @@ def _get_kms():
             ) from exc
         _kms_client = kms.KeyManagementServiceClient()
         return _kms_client
+
+
+def _kms_call(method, request: dict) -> object:
+    """Invoke a KMS client method with an explicit RPC timeout when supported."""
+    try:
+        sig = inspect.signature(method)
+        accepts_timeout = "timeout" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (ValueError, TypeError):
+        accepts_timeout = True
+    if accepts_timeout:
+        return method(request=request, timeout=KMS_RPC_TIMEOUT_SECONDS)
+    return method(request=request)
 
 
 @dataclass
@@ -119,14 +155,34 @@ def _aes_gcm_decrypt(key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
 def _wrap_dek(kek_resource: str, dek: bytes) -> bytes:
     """Wrap a DEK with the KEK via Cloud KMS."""
     client = _get_kms()
-    response = client.encrypt(request={"name": kek_resource, "plaintext": dek})
+    response = _kms_call(client.encrypt, {"name": kek_resource, "plaintext": dek})
     return response.ciphertext
 
 
 def _unwrap_dek(kek_resource: str, wrapped: bytes) -> bytes:
     client = _get_kms()
-    response = client.decrypt(request={"name": kek_resource, "ciphertext": wrapped})
-    return response.plaintext
+    ttl = _DEK_CACHE_TTL_SECONDS
+    cache_key = (id(client), kek_resource, hashlib.sha256(wrapped).digest())
+    now = time.monotonic()
+    if ttl > 0:
+        with _dek_cache_lock:
+            entry = _dek_cache.get(cache_key)
+            if entry is not None:
+                expires_at, cached_dek = entry
+                if expires_at > now:
+                    _dek_cache.move_to_end(cache_key)
+                    return cached_dek
+                _dek_cache.pop(cache_key, None)
+
+    response = _kms_call(client.decrypt, {"name": kek_resource, "ciphertext": wrapped})
+    dek = response.plaintext
+    if ttl > 0:
+        with _dek_cache_lock:
+            _dek_cache[cache_key] = (now + ttl, dek)
+            _dek_cache.move_to_end(cache_key)
+            while len(_dek_cache) > _DEK_CACHE_MAX_ENTRIES:
+                _dek_cache.popitem(last=False)
+    return dek
 
 
 def encrypt(

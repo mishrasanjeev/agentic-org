@@ -20,8 +20,10 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -32,6 +34,9 @@ import structlog
 from core.config import settings
 
 logger = structlog.get_logger()
+
+_REPLAY_MAX_EVENTS = 1000
+_DEFAULT_SSE_HEARTBEAT_SECONDS = 15.0
 
 _END_SENTINEL = object()
 _MAX_BRACKET_HOLDBACK = 64
@@ -99,7 +104,7 @@ class RunStreamSink:
         self._text_restorer = _StreamingTokenRestorer()
         self._thinking_restorer = _StreamingTokenRestorer()
         self._closed = False
-        self._history: list[dict[str, Any]] = []
+        self._history: deque[dict[str, Any]] = deque(maxlen=_REPLAY_MAX_EVENTS)
 
     @property
     def seq(self) -> int:
@@ -199,6 +204,29 @@ class RunStreamSink:
                 break
             yield item
 
+    async def iter_sse_frames(
+        self,
+        *,
+        heartbeat_seconds: float = _DEFAULT_SSE_HEARTBEAT_SECONDS,
+    ) -> AsyncIterator[str]:
+        """Yield W3C SSE frames plus ``: keepalive`` comments during silent spans.
+
+        Waits on ``self._queue.get()`` (never cancelling the producer task on
+        timeout) so long reasoning or tool steps stay alive through proxies.
+        """
+        while True:
+            if heartbeat_seconds > 0:
+                try:
+                    item = await asyncio.wait_for(self._queue.get(), timeout=heartbeat_seconds)
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+            else:
+                item = await self._queue.get()
+            if item is _END_SENTINEL:
+                break
+            yield format_sse_frame(item)
+
 
 _ACTIVE_SINK: ContextVar[RunStreamSink | None] = ContextVar("agenticorg_active_stream_sink", default=None)
 
@@ -245,6 +273,11 @@ async def _persist_replay_event(tenant_id: str, stream_run_id: str, envelope: di
         key = _replay_redis_key(tenant_id, stream_run_id)
         raw = json.dumps(envelope, ensure_ascii=False, default=str)
         await redis_client.rpush(key, raw)
+        ltrim = getattr(redis_client, "ltrim", None)
+        if callable(ltrim):
+            res = ltrim(key, -_REPLAY_MAX_EVENTS, -1)
+            if inspect.isawaitable(res):
+                await res
         await redis_client.expire(key, ttl)
     # enterprise-gate: broad-except-ok reason=redis-replay-cache-failure-degrades-without-breaking-live-sse-stream
     except Exception:  # noqa: S110

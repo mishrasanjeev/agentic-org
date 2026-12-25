@@ -126,7 +126,12 @@ class RateLimiter:
         self._script_sha: str | None = None
 
     async def init(self):
-        self.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+        self.redis = aioredis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_timeout=2.0,
+            socket_connect_timeout=2.0,
+        )
         # Pre-load the Lua script into Redis so subsequent calls use EVALSHA.
         self._script_sha = await self.redis.script_load(_TOKEN_BUCKET_LUA)
 
@@ -144,6 +149,8 @@ class RateLimiter:
         if not self.redis:
             return RateLimitResult(allowed=True, remaining=0, retry_after_seconds=0)
 
+        from redis.exceptions import NoScriptError, RedisError
+
         limit = rpm or self.CONNECTOR_RPM.get(connector_name, self._default_rpm)
         capacity = limit
         refill_rate = limit / 60.0  # tokens per second
@@ -151,25 +158,28 @@ class RateLimiter:
         key = f"ratelimit:{tenant_id}:{connector_name}"
 
         try:
-            result = await self.redis.evalsha(
-                self._script_sha,
-                1,  # number of keys
-                key,
-                str(capacity),
-                str(refill_rate),
-                str(now),
-            )
-        except aioredis.exceptions.NoScriptError:
-            # Script was evicted; reload and retry once.
-            self._script_sha = await self.redis.script_load(_TOKEN_BUCKET_LUA)
-            result = await self.redis.evalsha(
-                self._script_sha,
-                1,
-                key,
-                str(capacity),
-                str(refill_rate),
-                str(now),
-            )
+            try:
+                result = await self.redis.evalsha(
+                    self._script_sha,
+                    1,  # number of keys
+                    key,
+                    str(capacity),
+                    str(refill_rate),
+                    str(now),
+                )
+            except NoScriptError:
+                # Script was evicted; reload and retry once.
+                self._script_sha = await self.redis.script_load(_TOKEN_BUCKET_LUA)
+                result = await self.redis.evalsha(
+                    self._script_sha,
+                    1,
+                    key,
+                    str(capacity),
+                    str(refill_rate),
+                    str(now),
+                )
+        except RedisError:
+            return RateLimitResult(allowed=True, remaining=0, retry_after_seconds=0)
 
         allowed = int(result[0]) == 1
         remaining = float(result[1])

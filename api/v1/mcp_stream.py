@@ -13,6 +13,7 @@ Implements the Model Context Protocol Streamable HTTP specification on
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -34,6 +35,7 @@ from core.langgraph.builtin_tools import (
 router = APIRouter()
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+_MCP_SSE_HEARTBEAT_SECONDS = 15.0
 
 
 def _mcp_exposed_tools() -> dict[str, tuple[str, str]]:
@@ -187,19 +189,42 @@ async def mcp_streamable_http(
         )
     # Validate tenant UUID format fail-closed
     uuid.UUID(tenant_id)
-    response_payload = await _handle_mcp_rpc(body, tenant_id=tenant_id, user=user)
     session_hdr = request.headers.get("Mcp-Session-Id") or f"mcp_{uuid.uuid4().hex[:20]}"
 
     accept = (request.headers.get("accept") or "").lower()
     if "text/event-stream" in accept:
 
         async def _sse_gen() -> AsyncIterator[str]:
-            yield f"event: message\ndata: {json.dumps(response_payload, separators=(',', ':'))}\n\n"
+            task = asyncio.create_task(_handle_mcp_rpc(body, tenant_id=tenant_id, user=user))
+            try:
+                while not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=_MCP_SSE_HEARTBEAT_SECONDS)
+                    if done:
+                        break
+                    if await request.is_disconnected():
+                        task.cancel()
+                        return
+                    yield ": keepalive\n\n"
+                response_payload = await task
+                yield f"event: message\ndata: {json.dumps(response_payload, separators=(',', ':'))}\n\n"
+            except asyncio.CancelledError:
+                if not task.done():
+                    task.cancel()
+                raise
+            finally:
+                if not task.done():
+                    task.cancel()
 
         return StreamingResponse(
             _sse_gen(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Mcp-Session-Id": session_hdr},
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Mcp-Session-Id": session_hdr,
+            },
         )
 
+    response_payload = await _handle_mcp_rpc(body, tenant_id=tenant_id, user=user)
     return JSONResponse(content=response_payload, headers={"Mcp-Session-Id": session_hdr})

@@ -17,6 +17,7 @@ Fernet rows in the database keep working unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 
@@ -31,12 +32,17 @@ from core.crypto.credential_vault import (
 from core.crypto.credential_vault import (
     encrypt_credential as _legacy_encrypt,
 )
-from core.crypto.envelope import decrypt_from_string, encrypt_to_string
+from core.crypto.envelope import (
+    KMS_RPC_TIMEOUT_SECONDS,
+    decrypt_from_string,
+    encrypt_to_string,
+)
 from core.models.tenant import Tenant
 
 logger = structlog.get_logger()
 
 _ENVELOPE_PREFIX = "env1:"
+_ASYNC_KMS_OUTER_TIMEOUT_SECONDS = max(KMS_RPC_TIMEOUT_SECONDS + 2.0, 7.0)
 
 
 async def _resolve_kek(tenant_id: uuid.UUID) -> str:
@@ -87,22 +93,39 @@ def encrypt_with_kek(plaintext: str, kek: str) -> str:
 
 
 async def encrypt_for_tenant(plaintext: str, tenant_id: uuid.UUID) -> str:
-    """Return a ciphertext string for storage.
+    """Return a ciphertext string for storage without blocking the event loop.
 
     Uses envelope encryption with the tenant's BYOK KEK if available;
     otherwise falls back to legacy Fernet so this is safe to drop into
     existing call sites.
     """
-    return encrypt_with_kek(plaintext, await _resolve_kek(tenant_id))
+    kek = await _resolve_kek(tenant_id)
+    if kek:
+        return await asyncio.wait_for(
+            asyncio.to_thread(encrypt_with_kek, plaintext, kek),
+            timeout=_ASYNC_KMS_OUTER_TIMEOUT_SECONDS,
+        )
+    return _legacy_encrypt(plaintext)
 
 
 def decrypt_for_tenant(ciphertext: str) -> str:
     """Reverse of ``encrypt_for_tenant``. Auto-detects format.
 
     Synchronous because Fernet is synchronous and we don't want to make
-    every read site async.
+    every read site async. Async callers should prefer
+    ``decrypt_for_tenant_async`` so Cloud KMS gRPC never blocks the event loop.
     """
     if ciphertext.startswith(_ENVELOPE_PREFIX):
         payload = ciphertext[len(_ENVELOPE_PREFIX):]
         return decrypt_from_string(payload).decode()
+    return _legacy_decrypt(ciphertext)
+
+
+async def decrypt_for_tenant_async(ciphertext: str) -> str:
+    """Non-blocking variant of ``decrypt_for_tenant`` for async request handlers."""
+    if ciphertext.startswith(_ENVELOPE_PREFIX):
+        return await asyncio.wait_for(
+            asyncio.to_thread(decrypt_for_tenant, ciphertext),
+            timeout=_ASYNC_KMS_OUTER_TIMEOUT_SECONDS,
+        )
     return _legacy_decrypt(ciphertext)

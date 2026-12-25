@@ -1699,7 +1699,7 @@ async def stream_chat_thread_message(
         ChatService,
         ChatThreadNotFoundError,
     )
-    from core.langgraph.streaming import RunStreamSink, bind_stream_sink, format_sse_frame
+    from core.langgraph.streaming import RunStreamSink, bind_stream_sink
     from core.llm.blocks import extract_attachment_asset_ids
 
     _require_multimedia_chat()
@@ -1889,11 +1889,11 @@ async def stream_chat_thread_message(
     async def _sse_generator():
         driver = asyncio.create_task(_drive_turn())
         try:
-            async for ev in sink.iter_events():
+            async for frame in sink.iter_sse_frames(heartbeat_seconds=15.0):
                 if await request.is_disconnected():
                     driver.cancel()
                     break
-                yield format_sse_frame(ev)
+                yield frame
             await driver
         except asyncio.CancelledError:
             driver.cancel()

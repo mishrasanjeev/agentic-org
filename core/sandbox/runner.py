@@ -246,7 +246,7 @@ async def execute_python_sandbox(
             aid_uuid = uuid.UUID(str(raw_aid).strip())
         except ValueError as exc:
             raise SandboxExecutionError(f"Invalid input_asset_id: {raw_aid!r}") from exc
-        meta, raw_bytes = await vault.read_bytes(
+        meta, raw_bytes, _extracted_text = await vault.read_bytes(
             tenant_id=tenant_id,
             asset_id=aid_uuid,
             company_id=company_id,
