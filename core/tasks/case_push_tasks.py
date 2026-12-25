@@ -43,3 +43,38 @@ def sweep_case_pushes() -> dict[str, Any]:
     if not settings.case_push_sweep_enabled:
         return {"skipped": "case_push_sweep_disabled"}
     return run_async(_dispatch(None))
+
+
+@app.task(
+    name="core.tasks.case_push_tasks.requery_provider_event",
+    soft_time_limit=60,
+    time_limit=90,
+)
+def requery_provider_event(
+    tenant_id: str,
+    case_ref: str,
+    actor: str | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Durably execute a provider-webhook triggered case re-query in Celery."""
+    from core.cases.grant_authorizer import case_authorizer
+    from core.cases.runtime import CaseRuntime, investigate_case
+    from core.cases.states import CaseError
+
+    async def _run() -> dict[str, Any]:
+        try:
+            await investigate_case(
+                uuid.UUID(tenant_id),
+                case_ref,
+                runtime=CaseRuntime(authorizer_factory=case_authorizer),
+                actor=actor,
+                reason=reason,
+                keep_state_on_failure=True,
+            )
+            return {"status": "completed", "case_ref": case_ref}
+        except CaseError as exc:
+            logger.warning("provider_event_requery_refused", case_ref=case_ref, reason=exc.reason)
+            return {"status": "refused", "case_ref": case_ref, "reason": exc.reason}
+
+    return run_async(_run())
+

@@ -940,11 +940,15 @@ async def decide(
 
     if learning_result.get("ran_in_shadow") and policy_action in {"advance", "reject"}:
         from core.feedback.analyzer import analyze_and_apply_feedback
+        from core.tasks.workflow_tasks import analyze_approval_feedback
 
-        background_tasks.add_task(
-            analyze_and_apply_feedback,
-            str(item.agent_id),
-            tenant_id,
+        await dispatch_durable_or_fallback(
+            background_tasks=background_tasks,
+            celery_task=analyze_approval_feedback,
+            celery_args=(str(item.agent_id), tenant_id),
+            fallback_fn=analyze_and_apply_feedback,
+            fallback_args=(str(item.agent_id), tenant_id),
+            task_label="analyze_approval_feedback",
         )
 
     return {

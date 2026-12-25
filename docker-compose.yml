@@ -138,7 +138,7 @@ services:
       timeout: 15s
       start_period: 40s
       retries: 3
-    command: celery -A core.tasks.celery_app worker --loglevel=info --concurrency=4 -Q celery,reports,maintenance,workflows,delivery,rpa
+    command: celery -A core.tasks.celery_app worker --loglevel=info --concurrency=4 -Q celery,reports,maintenance,workflows,delivery,rpa,agents-interactive,agents-long,rpa-browser,idp-ocr,webhooks-outbox
 
   beat:
     build:

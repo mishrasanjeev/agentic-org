@@ -155,6 +155,11 @@ def test_local_compose_runs_beat_and_consumes_every_declared_queue() -> None:
         "workflows",
         "delivery",
         "rpa",
+        "agents-interactive",
+        "agents-long",
+        "rpa-browser",
+        "idp-ocr",
+        "webhooks-outbox",
     }
 
     beat = services["beat"]

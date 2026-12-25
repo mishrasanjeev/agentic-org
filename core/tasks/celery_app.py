@@ -117,8 +117,27 @@ app.conf.update(
         # dedicated queue so long scrapes don't starve the short
         # report jobs.
         "core.tasks.rpa_tasks.*": {"queue": "rpa"},
+        # Isolated workload queues (Wave 3): separate interactive runs, deep
+        # multi-step runs, browser RPA, CPU-heavy IDP/OCR, and webhook outbox
+        # deliveries so slow pools cannot starve short HTTP/interactive work.
+        "core.tasks.agent_run_tasks.execute_interactive_agent_run": {"queue": "agents-interactive"},
+        "core.tasks.agent_run_tasks.execute_long_agent_run": {"queue": "agents-long"},
+        "core.tasks.rpa_tasks.execute_browser_session": {"queue": "rpa-browser"},
+        "core.tasks.idp_tasks.*": {"queue": "idp-ocr"},
+        "core.tasks.case_push_tasks.dispatch_case_pushes": {"queue": "webhooks-outbox"},
+        "core.tasks.case_push_tasks.requery_provider_event": {"queue": "webhooks-outbox"},
+        "core.tasks.workflow_tasks.analyze_approval_feedback": {"queue": "workflows"},
     },
 )
+
+# Canonical soft/hard time-limit budgets per isolated Celery queue (seconds).
+CELERY_QUEUE_TIME_LIMITS: dict[str, tuple[int, int]] = {
+    "agents-interactive": (180, 240),
+    "agents-long": (1500, 1800),
+    "rpa-browser": (180, 240),
+    "idp-ocr": (300, 360),
+    "webhooks-outbox": (60, 90),
+}
 
 # Opt-in Redis keepalive and idle health checks for the broker and result
 # backend (core/redis_resilience.py). Read from the environment at import time,

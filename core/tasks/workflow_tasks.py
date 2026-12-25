@@ -782,6 +782,22 @@ def investigate_governed_case(
         raise
 
 
+@app.task(
+    name="core.tasks.workflow_tasks.analyze_approval_feedback",
+    soft_time_limit=120,
+    time_limit=180,
+)
+def analyze_approval_feedback(agent_id: str, tenant_id: str) -> dict[str, Any]:
+    """Durably run post-approval shadow feedback analysis inside a Celery worker."""
+    from core.feedback.analyzer import analyze_and_apply_feedback
+
+    async def _run() -> dict[str, Any]:
+        await analyze_and_apply_feedback(agent_id, tenant_id)
+        return {"status": "completed", "agent_id": agent_id}
+
+    return run_async(_run())
+
+
 async def dispatch_durable_or_fallback(
     *,
     background_tasks: Any,
