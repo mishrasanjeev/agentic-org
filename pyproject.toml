@@ -153,7 +153,7 @@ dependencies = [
     # Insights tables as Parquet (core/insights/export.py).
     "pyarrow>=26.0.1",
     "pywebpush>=2.5.0",
-    "authlib>=1.9.12",
+    "authlib>=1.10.0",
     "reportlab>=4.5.1",
     "google-cloud-kms>=3.19.0",
     # SECURITY 2026-10-21: Pillow 13.0.0 fixes JPEG, TIFF and GIF decoder
