@@ -550,11 +550,17 @@ class CasePushDispatcher:
         if not leased:
             return report, dead
 
-        results: list[tuple[uuid.UUID, uuid.UUID, int, str, int | None]] = []
-        async with httpx.AsyncClient(
-            transport=self.transport_factory(), timeout=self.settings.timeout_seconds, follow_redirects=False
-        ) as client:
-            for row_id, event_id, event_type, payload, attempts in leased:
+        sem = asyncio.Semaphore(8)
+
+        async def _deliver_one(
+            client: httpx.AsyncClient,
+            row_id: uuid.UUID,
+            event_id: uuid.UUID,
+            event_type: str,
+            payload: dict[str, Any],
+            attempts: int,
+        ) -> tuple[uuid.UUID, uuid.UUID, int, str, int | None]:
+            async with sem:
                 body = payload_bytes(payload)
                 headers = sign(
                     body,
@@ -573,7 +579,19 @@ class CasePushDispatcher:
                 except httpx.HTTPError as exc:
                     status_code, error = None, f"transport_{type(exc).__name__}"[:64]
                 push_attempt_seconds.observe(asyncio.get_running_loop().time() - started)
-                results.append((row_id, event_id, attempts, error, status_code))
+                return (row_id, event_id, attempts, error, status_code)
+
+        async with httpx.AsyncClient(
+            transport=self.transport_factory(), timeout=self.settings.timeout_seconds, follow_redirects=False
+        ) as client:
+            results = list(
+                await asyncio.gather(
+                    *(
+                        _deliver_one(client, row_id, event_id, event_type, payload, attempts)
+                        for row_id, event_id, event_type, payload, attempts in leased
+                    )
+                )
+            )
 
         finished = self.clock()
         async with self.session_factory(tenant_id) as session:
@@ -582,7 +600,9 @@ class CasePushDispatcher:
                     await session.execute(
                         select(CasePushOutbox).where(CasePushOutbox.tenant_id == tenant_id, CasePushOutbox.id == row_id)
                     )
-                ).scalar_one()
+                ).scalar_one_or_none()
+                if row is None or row.status != "pending" or row.attempts != attempts:
+                    continue
                 row.last_status_code = status_code
                 row.updated_at = finished
                 if not error:

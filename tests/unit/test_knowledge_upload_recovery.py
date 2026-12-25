@@ -162,7 +162,9 @@ async def test_replacement_success_retires_old_chunks_but_lost_source_never_resu
     assert await recovery.process(tenant, row.id) == ("indexed" if old_exists else "failed")
     retire.assert_awaited_once_with(session, tenant, old)
     assert recovery.KEY not in row.metadata_
-    assert ingest.call_args.kwargs["session"] is session
+    # Wave 2: ingest_document runs outside the Document FOR UPDATE lock (session=None)
+    # so external embedding I/O never holds PostgreSQL row locks open.
+    assert ingest.call_args.kwargs["session"] is None
     assert ingest.call_args.kwargs["extracted_content"].spans[0].page == 2
     assert ingest.call_args.kwargs["metadata"] == {"domain": "finance"}
     if not old_exists:

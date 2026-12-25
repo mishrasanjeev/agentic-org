@@ -5,6 +5,8 @@ from __future__ import annotations
 import abc
 import inspect
 import re
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -23,6 +25,19 @@ logger = structlog.get_logger()
 
 # Lazy-loaded Secret Manager client (one per process)
 _sm_client = None
+
+# Bounded 5-minute TTL cache for GCP Secret Manager payloads (keyed by (resource_name, key)).
+_GCP_SECRET_CACHE_TTL_SECONDS = 300.0
+_GCP_SECRET_CACHE_MAX_ENTRIES = 256
+# enterprise-gate: process-local-ok reason=bounded-5m-ttl-secret-read-cache
+_gcp_secret_cache: dict[tuple[str, str], tuple[str, float]] = {}
+_gcp_secret_cache_lock = threading.Lock()
+
+
+def clear_gcp_secret_cache() -> None:
+    """Clear cached GCP Secret Manager payloads (used in tests and key rotations)."""
+    with _gcp_secret_cache_lock:
+        _gcp_secret_cache.clear()
 
 
 def _get_sm_client():
@@ -152,7 +167,7 @@ class BaseConnector(abc.ABC):
                 connector=self.name,
             )
         # Create client with whatever auth headers were set (may be empty)
-        self._client = self._build_http_client()
+        self._client = await self._build_http_client_async()
 
     async def disconnect(self) -> None:
         if self._client:
@@ -280,24 +295,38 @@ class BaseConnector(abc.ABC):
         resource_name = (
             f"projects/{match.group('project')}/secrets/{match.group('secret')}/versions/{match.group('version')}"
         )
+        cache_key = (resource_name, key)
+        now = time.monotonic()
+        with _gcp_secret_cache_lock:
+            cached = _gcp_secret_cache.get(cache_key)
+            if cached is not None and (now - cached[1]) < _GCP_SECRET_CACHE_TTL_SECONDS:
+                return cached[0]
 
         try:
             client = _get_sm_client()
-            response = client.access_secret_version(request={"name": resource_name})
+            try:
+                response = client.access_secret_version(request={"name": resource_name}, timeout=5.0)
+            except TypeError:
+                # Hermetic mocks that only accept ``request=`` without ``timeout=``.
+                response = client.access_secret_version(request={"name": resource_name})
             payload = response.payload.data.decode("UTF-8")
 
             # If the payload is JSON, try to extract the specific key
             import json
 
+            resolved = payload
             try:
                 data = json.loads(payload)
                 if isinstance(data, dict) and key in data:
-                    return data[key]
+                    resolved = data[key]
             except (json.JSONDecodeError, TypeError):
                 pass
 
-            # Return raw payload (single-value secret)
-            return payload
+            with _gcp_secret_cache_lock:
+                if len(_gcp_secret_cache) >= _GCP_SECRET_CACHE_MAX_ENTRIES:
+                    _gcp_secret_cache.pop(next(iter(_gcp_secret_cache)))
+                _gcp_secret_cache[cache_key] = (resolved, time.monotonic())
+            return resolved
         # enterprise-gate: broad-except-ok reason=secret-manager-resolution-fails-closed-empty-secret
         except Exception as exc:
             logger.error(
@@ -345,10 +374,26 @@ class BaseConnector(abc.ABC):
             ),
         )
 
+    async def _build_http_client_async(self) -> httpx.AsyncClient:
+        transport, require_dns = self._connector_transport_and_dns()
+        await self._validate_connector_egress_url_async(self.base_url or "", require_dns=require_dns)
+        return _GuardedAsyncClient(
+            base_url=self.base_url,
+            timeout=self.timeout_ms / 1000,
+            headers=self._auth_headers,
+            transport=transport,
+            connector_name=self.name,
+            require_dns=require_dns,
+            egress_validator=lambda url: self._validate_connector_egress_url_async(
+                url,
+                require_dns=require_dns,
+            ),
+        )
+
     async def _rebuild_http_client(self) -> None:
         if self._client:
             await self._client.aclose()
-        self._client = self._build_http_client()
+        self._client = await self._build_http_client_async()
 
     @staticmethod
     def _response_json(resp: httpx.Response) -> dict[str, Any]:

@@ -334,18 +334,22 @@ async def sweep(*, now: datetime | None = None) -> dict[str, int]:
     since = current.timestamp() - DEMAND_WINDOW_SECONDS
     await client.zremrangebyscore(DEMAND_KEY, "-inf", since)
     members = await client.zrangebyscore(DEMAND_KEY, since, "+inf", start=0, num=SWEEP_MAX_SCOPES)
-    refreshed = 0
-    for member in members:
+    sem = asyncio.Semaphore(8)
+    slow = tuple(t for t in HOST_TYPES if t not in {"inventory", "mandate_capability"})
+
+    async def _process_member(member: Any) -> int:
         scope = Scope.from_member(str(member))
         if scope is None:
-            continue
-        records = await load_shared_cache_records(
-            tenant_id=scope.tenant_id, merchant_id=scope.merchant_id, seller_agent_id=scope.seller_agent_id
-        )
-        # Inventory lapses within a minute anyway; the sweep keeps the slower facts and the evidence current.
-        slow = tuple(t for t in HOST_TYPES if t not in {"inventory", "mandate_capability"})
-        if not missing_types(records, slow, now=current, margin_seconds=SWEEP_HORIZON_SECONDS):
-            continue
-        if await _refresh_once(client, scope, wait_seconds=LOCK_TTL_SECONDS, reason="sweep"):
-            refreshed += 1
+            return 0
+        async with sem:
+            records = await load_shared_cache_records(
+                tenant_id=scope.tenant_id, merchant_id=scope.merchant_id, seller_agent_id=scope.seller_agent_id
+            )
+            # Inventory lapses within a minute anyway; the sweep keeps the slower facts and the evidence current.
+            if not missing_types(records, slow, now=current, margin_seconds=SWEEP_HORIZON_SECONDS):
+                return 0
+            return 1 if await _refresh_once(client, scope, wait_seconds=LOCK_TTL_SECONDS, reason="sweep") else 0
+
+    results = await asyncio.gather(*(_process_member(member) for member in members))
+    refreshed = sum(results)
     return {"enabled": 1, "scopes": len(members), "refreshed": refreshed}

@@ -36,7 +36,7 @@ from core.rag.citations import (
     source_prefix,
 )
 from core.rag.filters import SearchFilters, sql_clauses
-from core.runtime_capacity import AsyncCapacityGate, CapacityLimitError
+from core.runtime_capacity import DOCUMENT_EXTRACTION_CAPACITY, CapacityLimitError
 from observability import tracing
 
 logger = structlog.get_logger()
@@ -70,11 +70,7 @@ _NATIVE_VECTOR_ERRORS = (
 _DB_READ_ERRORS = (SQLAlchemyError, RuntimeError, TypeError, ValueError)
 _DB_WRITE_ERRORS = (SQLAlchemyError, RuntimeError, TypeError, ValueError)
 
-_DOCUMENT_EXTRACTION_CAPACITY = AsyncCapacityGate(
-    "document extraction",
-    limit=settings.document_extraction_max_concurrency,
-    queue_timeout_seconds=settings.document_extraction_queue_timeout_seconds,
-)
+_DOCUMENT_EXTRACTION_CAPACITY = DOCUMENT_EXTRACTION_CAPACITY
 
 
 def _now_iso() -> str:
@@ -1759,18 +1755,18 @@ async def knowledge_reindex(
         rows = await rag_reindex.stale_chunks(
             session, tid, model_name=model_name, since=body.since, limit=body.limit, want_entities=want_entities
         )
-        counted = rag_reindex.counts(rows, model_name=model_name, want_entities=want_entities)
-        done = {"re_embedded": 0, "entities_indexed": 0}
-        if not body.dry_run and rows:
-            done = await rag_reindex.reindex(
-                session,
-                tid,
-                rows,
-                model_name=model_name,
-                column=rag_embedding_column(),
-                embed=knowledge_ingest._embed_chunks,
-                want_entities=want_entities,
-            )
+    counted = rag_reindex.counts(rows, model_name=model_name, want_entities=want_entities)
+    done = {"re_embedded": 0, "entities_indexed": 0}
+    if not body.dry_run and rows:
+        done = await rag_reindex.reindex(
+            lambda: _graph_session(tid),
+            tid,
+            rows,
+            model_name=model_name,
+            column=rag_embedding_column(),
+            embed=knowledge_ingest._embed_chunks,
+            want_entities=want_entities,
+        )
     return ReindexResponse(dry_run=body.dry_run, model=model_name, **counted, **done)
 
 

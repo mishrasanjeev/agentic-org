@@ -75,10 +75,18 @@ async def retire(session: Any, tenant_id: uuid.UUID, doc_id: str) -> bool:
 
 
 async def process(tenant_id: uuid.UUID, document_id: uuid.UUID, *, now: datetime | None = None) -> str:
-    """The row lock covers indexing, status and replacement, so duplicate jobs cannot race deletion."""
+    """Recover a document's indexing without holding a row lock across external embedding I/O.
+
+    Phase 1 claims the row with ``FOR UPDATE SKIP LOCKED`` and advances a short lease
+    on ``next_attempt_at``; Phase 2 runs ``ingest_document`` outside any DB transaction;
+    Phase 3 re-locks the row, verifies it is still ``processing``, and atomically retires
+    any replaced document or schedules retry/failure.
+    """
     if not enabled():
         return "disabled"
     now = now or datetime.now(UTC)
+
+    # Phase 1: short locked lease claim + payload validation.
     async with get_tenant_session(tenant_id) as session:
         row = await session.scalar(
             select(Document)
@@ -108,21 +116,50 @@ async def process(tenant_id: uuid.UUID, document_id: uuid.UUID, *, now: datetime
             meta.pop(KEY, None)
             row.metadata_ = {**meta, "ingestion_error": "invalid_index_recovery_content"}
             return "failed"
-        result = await ingest_document(
-            tenant_id=tenant_id,
-            title=row.filename or row.name,
-            stream=b"",
-            mime_type=row.content_type or content.mime_type,
-            filename=row.filename or row.name,
-            source=f"upload://{row.filename or row.name}?revision={row.id}",
-            source_object_id=str(row.id),
-            source_object_type="upload",
-            extracted_content=content,
-            metadata={"domain": meta["domain"]} if meta.get("domain") else None,
-            session=session,
+
+        lease_until = (now + timedelta(seconds=120)).isoformat()
+        meta[KEY] = {**job, "next_attempt_at": lease_until}
+        row.metadata_ = meta
+        doc_title = row.filename or row.name
+        doc_mime = row.content_type or content.mime_type
+        doc_domain = meta.get("domain")
+        replaces = job.get("replaces")
+
+    # Phase 2: embed and index chunks outside the Document row lock.
+    result = await ingest_document(
+        tenant_id=tenant_id,
+        title=doc_title,
+        stream=b"",
+        mime_type=doc_mime,
+        filename=doc_title,
+        source=f"upload://{doc_title}?revision={document_id}",
+        source_object_id=str(document_id),
+        source_object_type="upload",
+        extracted_content=content,
+        metadata={"domain": doc_domain} if doc_domain else None,
+        session=None,
+    )
+
+    # Phase 3: short locked finalize (re-verify status so concurrent deletion wins cleanly).
+    async with get_tenant_session(tenant_id) as session:
+        row = await session.scalar(
+            select(Document)
+            .where(Document.tenant_id == tenant_id, Document.id == document_id)
+            .with_for_update()
         )
+        if row is None or row.status != "processing":
+            if result.chunks_indexed > 0:
+                await session.execute(
+                    text(
+                        "UPDATE knowledge_documents SET status = 'deleted' "
+                        "WHERE tenant_id = :tid AND source_object_id = :id"
+                    ),
+                    {"tid": str(tenant_id), "id": str(document_id)},
+                )
+            return "skipped"
+        meta = dict(row.metadata_ or {})
+        job = meta.get(KEY) if isinstance(meta.get(KEY), dict) else {}
         if result.chunks_indexed > 0:
-            replaces = job.get("replaces")
             if replaces:
                 # Another replacement/deletion won; never resurrect an obsolete revision.
                 if not await retire(session, tenant_id, replaces):

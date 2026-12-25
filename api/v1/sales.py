@@ -430,7 +430,8 @@ async def _run_sales_agent_on_lead(
         # scheduled follow-ups or outbound email actions.
         return {"status": task_result.status, "lead_id": lead_id}
 
-    # Update lead, send email, audit, slack
+    # Phase 1: persist lead score updates and pending EmailSequence + audit log in a short DB TX.
+    pending_email: tuple[Any, str, str, str] | None = None
     async with get_tenant_session(tid) as session:
         result = await session.execute(
             select(LeadPipeline).where(LeadPipeline.id == _uuid.UUID(lead_id), LeadPipeline.tenant_id == tid)
@@ -454,29 +455,13 @@ async def _run_sales_agent_on_lead(
                     status="pending",
                 )
                 session.add(email_record)
-                try:
-                    from core.email import send_email
-                    sent = await asyncio.to_thread(
-                        send_email,
-                        email_data["to"],
-                        email_data.get("subject", "AgenticOrg"),
-                        email_data.get("body_html", ""),
-                    )
-                    if sent:
-                        email_record.status = "sent"
-                        email_record.sent_at = datetime.now(UTC)
-                        lead.last_contacted_at = email_record.sent_at
-                        lead.followup_count += 1  # type: ignore[operator]
-                        if output.get("lead_stage") == "contacted":
-                            lead.stage = "contacted"
-                        if output.get("next_followup_at"):
-                            lead.next_followup_at = datetime.fromisoformat(output["next_followup_at"])
-                    else:
-                        email_record.status = "failed"
-                # enterprise-gate: broad-except-ok reason=sales-mail-failure-recorded-without-contact-history
-                except Exception as e:
-                    email_record.status = "failed"
-                    logger.warning("sales_email_failed", error_type=type(e).__name__)
+                await session.flush()
+                pending_email = (
+                    email_record.id,
+                    email_data["to"],
+                    email_data.get("subject", "AgenticOrg"),
+                    email_data.get("body_html", ""),
+                )
 
             audit = AuditLog(
                 tenant_id=tid, event_type="sales.process_lead", actor_type="agent",
@@ -489,6 +474,39 @@ async def _run_sales_agent_on_lead(
                 },
             )
             session.add(audit)
+
+    # Phase 2: perform blocking SMTP I/O outside any DB transaction, then record outcome in TX2.
+    if pending_email is not None:
+        email_record_id, to_addr, subject, body_html = pending_email
+        sent = False
+        try:
+            from core.email import send_email
+            sent = bool(await asyncio.to_thread(send_email, to_addr, subject, body_html))
+        # enterprise-gate: broad-except-ok reason=sales-mail-failure-recorded-without-contact-history
+        except Exception as e:
+            logger.warning("sales_email_failed", error_type=type(e).__name__)
+
+        sent_at = datetime.now(UTC) if sent else None
+        async with get_tenant_session(tid) as session:
+            rec_res = await session.execute(
+                select(EmailSequence).where(EmailSequence.id == email_record_id, EmailSequence.tenant_id == tid)
+            )
+            email_record = rec_res.scalar_one_or_none()
+            lead_res = await session.execute(
+                select(LeadPipeline).where(LeadPipeline.id == _uuid.UUID(lead_id), LeadPipeline.tenant_id == tid)
+            )
+            lead = lead_res.scalar_one_or_none()
+            if email_record is not None:
+                email_record.status = "sent" if sent else "failed"
+                if sent_at is not None:
+                    email_record.sent_at = sent_at
+            if sent and lead is not None:
+                lead.last_contacted_at = sent_at
+                lead.followup_count += 1  # type: ignore[operator]
+                if output.get("lead_stage") == "contacted":
+                    lead.stage = "contacted"
+                if output.get("next_followup_at"):
+                    lead.next_followup_at = datetime.fromisoformat(output["next_followup_at"])
 
     # Slack alert
     slack_msg = output.get("slack_message")

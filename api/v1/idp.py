@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from typing import Annotated, Any
 
@@ -107,11 +106,15 @@ async def analyse(
         raise _off()
     stream = await _read_bounded(file)
     try:
+        from core.runtime_capacity import DOCUMENT_EXTRACTION_CAPACITY, CapacityLimitError
+
         rules = await console.document_rules(tenant_id)
-        # Rasterising and OCR are blocking and can take minutes on a scanned file: run them off the event loop.
-        result = await asyncio.to_thread(
+        # Rasterising and OCR are blocking and can take minutes on a scanned file: run under the shared extraction gate.
+        result = await DOCUMENT_EXTRACTION_CAPACITY.run_blocking(
             pipeline.process, stream, file.content_type or "", ocr=ocr, with_words=with_words, rules=rules
         )
+    except CapacityLimitError as exc:
+        raise HTTPException(503, detail={"error": "idp_busy", "message": str(exc)}) from None
     except DocumentError as exc:
         raise HTTPException(exc.status, detail={"error": exc.code, "message": exc.message}) from None
     # AI spend (core/spend/metering.py): the pages whose OCR ran.

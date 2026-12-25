@@ -40,10 +40,11 @@ async def _browser_rpa_execute(
     """
     from core.rpa.executor import execute_rpa_script
 
+    clamped_timeout = max(1, min(int(timeout_s), 300))
     result = await execute_rpa_script(
         script_name=script_name,
         params=params or {},
-        timeout_s=timeout_s,
+        timeout_s=clamped_timeout,
     )
     return result
 

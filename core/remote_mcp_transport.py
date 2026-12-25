@@ -221,17 +221,45 @@ async def discover(url: str, token: str, connector: str) -> list[dict[str, Any]]
         return result
 
 
+_SCHEMA_CACHE_MAX_ENTRIES = 256
+# enterprise-gate: process-local-ok reason=opt-in-bounded-schema-hash-cache-default-off
+_schema_cache: dict[tuple[str, str, str], tuple[str, float]] = {}
+
+
+def clear_remote_mcp_schema_cache() -> None:
+    """Clear opt-in remote MCP schema verification cache (used in tests and rediscovery)."""
+    _schema_cache.clear()
+
+
 async def call(url: str, token: str, connector: str, descriptor: dict[str, Any], arguments: dict[str, Any]) -> dict:
+    import time
+
+    from core.config import settings
+
     if len(json.dumps(arguments)) > 65_536:
         raise RemoteMCPError("MCP arguments exceed the size limit")
     validator = Draft202012Validator(descriptor["inputSchema"])
     if not validator.is_valid(arguments):
         raise RemoteMCPError("Arguments do not match the discovered tool schema")
+    cache_ttl = int(getattr(settings, "remote_mcp_schema_cache_seconds", 0))
+    cache_key = (url, connector, str(descriptor["name"]))
+    expected_hash = str(descriptor["schema_hash"])
+    verified_cached = False
+    if cache_ttl > 0:
+        cached = _schema_cache.get(cache_key)
+        if cached is not None and cached[0] == expected_hash and (time.monotonic() - cached[1]) < cache_ttl:
+            verified_cached = True
     async with _session(url, token) as session:
-        live = {tool["name"]: tool for tool in await _list(session, connector)}
-        current = live.get(descriptor["name"])
-        if current is None or current["schema_hash"] != descriptor["schema_hash"]:
-            raise RemoteMCPError("MCP tool changed or disappeared; refresh discovery and review its permissions")
+        if not verified_cached:
+            live = {tool["name"]: tool for tool in await _list(session, connector)}
+            current = live.get(descriptor["name"])
+            if current is None or current["schema_hash"] != expected_hash:
+                _schema_cache.pop(cache_key, None)
+                raise RemoteMCPError("MCP tool changed or disappeared; refresh discovery and review its permissions")
+            if cache_ttl > 0:
+                if len(_schema_cache) >= _SCHEMA_CACHE_MAX_ENTRIES:
+                    _schema_cache.pop(next(iter(_schema_cache)))
+                _schema_cache[cache_key] = (expected_hash, time.monotonic())
         # One attempt only: a lost response must not duplicate an external side effect.
         result = await session.call_tool(descriptor["name"], arguments)
         if result.isError:

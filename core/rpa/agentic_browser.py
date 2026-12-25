@@ -259,19 +259,26 @@ async def browser_navigate(
 
     screenshot_png: bytes | None = None
     if _PLAYWRIGHT_AVAILABLE and async_playwright is not None:
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
-            try:
-                context = await browser.new_context()
-                page = await context.new_page()
-                await apply_playwright_route_guard(page)
-                await page.goto(url, wait_until="domcontentloaded", timeout=25_000)
-                final_url = page.url
-                html = await page.content()
-                if capture_screenshot:
-                    screenshot_png = await page.screenshot(type="png")
-            finally:
-                await browser.close()
+        from core.rpa.executor import _RPA_CAPACITY
+        from core.runtime_capacity import CapacityLimitError
+
+        try:
+            async with _RPA_CAPACITY.slot():
+                async with async_playwright() as pw:
+                    browser = await pw.chromium.launch(headless=True)
+                    try:
+                        context = await browser.new_context()
+                        page = await context.new_page()
+                        await apply_playwright_route_guard(page)
+                        await page.goto(url, wait_until="domcontentloaded", timeout=25_000)
+                        final_url = page.url
+                        html = await page.content()
+                        if capture_screenshot:
+                            screenshot_png = await page.screenshot(type="png")
+                    finally:
+                        await browser.close()
+        except CapacityLimitError as exc:
+            return {"ok": False, "error": "rpa_busy", "message": str(exc)}
     else:
         final_url, html = await _fetch_validated_html(url)
 
@@ -360,48 +367,65 @@ async def browser_act(
             "message": "Interactive browser actions require Playwright Chromium installed in the worker runtime.",
         }
 
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True)
-        try:
-            context = await browser.new_context()
-            page = await context.new_page()
-            await apply_playwright_route_guard(page)
-            await page.goto(url, wait_until="domcontentloaded", timeout=25_000)
-            initial_html = await page.content()
-            challenge = detect_cobrowse_challenge(initial_html)
-            if challenge:
-                return {"ok": False, "status": "human_cobrowse_required", "reason": challenge, "url": page.url}
+    from core.rpa.executor import _RPA_CAPACITY
+    from core.runtime_capacity import CapacityLimitError
 
-            if action == "click":
-                await page.click(selector, timeout=10_000)
-            elif action == "fill":
-                await page.fill(selector, str(value or ""), timeout=10_000)
-            elif action == "select":
-                await page.select_option(selector, str(value or ""), timeout=10_000)
-            elif action == "press":
-                await page.press(selector, str(value or "Enter"), timeout=10_000)
-            elif action == "scroll":
-                await page.evaluate("window.scrollBy(0, 600)")
+    try:
+        async with _RPA_CAPACITY.slot():
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(headless=True)
+                try:
+                    context = await browser.new_context()
+                    page = await context.new_page()
+                    await apply_playwright_route_guard(page)
+                    await page.goto(url, wait_until="domcontentloaded", timeout=25_000)
+                    initial_html = await page.content()
+                    challenge = detect_cobrowse_challenge(initial_html)
+                    if challenge:
+                        return {
+                            "ok": False,
+                            "status": "human_cobrowse_required",
+                            "reason": challenge,
+                            "url": page.url,
+                        }
 
-            after_html = await page.content()
-            post_challenge = detect_cobrowse_challenge(after_html)
-            if post_challenge:
-                return {"ok": False, "status": "human_cobrowse_required", "reason": post_challenge, "url": page.url}
-            title, elements, readable = parse_compact_dom(after_html, max_elements=50)
-            screened = await guard_retrieval_texts(
-                [readable[:4000]], tenant_id=str(tenant_id or ""), use_case="browser_act"
-            )
-            return {
-                "ok": True,
-                "action": action,
-                "url": page.url,
-                "title": title,
-                "elements": elements,
-                "text_preview": screened[0] or "[Content withheld by retrieval guardrail]",
-                "_untrusted": True,
-            }
-        finally:
-            await browser.close()
+                    if action == "click":
+                        await page.click(selector, timeout=10_000)
+                    elif action == "fill":
+                        await page.fill(selector, str(value or ""), timeout=10_000)
+                    elif action == "select":
+                        await page.select_option(selector, str(value or ""), timeout=10_000)
+                    elif action == "press":
+                        await page.press(selector, str(value or "Enter"), timeout=10_000)
+                    elif action == "scroll":
+                        await page.evaluate("window.scrollBy(0, 600)")
+
+                    after_html = await page.content()
+                    post_challenge = detect_cobrowse_challenge(after_html)
+                    if post_challenge:
+                        return {
+                            "ok": False,
+                            "status": "human_cobrowse_required",
+                            "reason": post_challenge,
+                            "url": page.url,
+                        }
+                    title, elements, readable = parse_compact_dom(after_html, max_elements=50)
+                    screened = await guard_retrieval_texts(
+                        [readable[:4000]], tenant_id=str(tenant_id or ""), use_case="browser_act"
+                    )
+                    return {
+                        "ok": True,
+                        "action": action,
+                        "url": page.url,
+                        "title": title,
+                        "elements": elements,
+                        "text_preview": screened[0] or "[Content withheld by retrieval guardrail]",
+                        "_untrusted": True,
+                    }
+                finally:
+                    await browser.close()
+    except CapacityLimitError as exc:
+        return {"ok": False, "error": "rpa_busy", "message": str(exc)}
 
 
 async def browser_extract(
@@ -458,22 +482,32 @@ async def browser_download(
     except EgressBlocked as exc:
         return {"ok": False, "error": "egress_blocked", "reason": exc.reason, "detail": exc.detail}
 
+    max_bytes = int(getattr(settings, "media_max_upload_bytes", 26_214_400))
+    chunks = bytearray()
+    declared_mime: str | None = None
     async with httpx.AsyncClient(
         timeout=30.0,
         follow_redirects=False,
         transport=build_pinned_async_transport(require_dns=True),
     ) as client:
-        resp = await client.get(url)
-    if resp.status_code >= 400 or not resp.content:
-        return {"ok": False, "error": f"Download returned HTTP {resp.status_code}"}
-    if len(resp.content) > int(getattr(settings, "media_max_upload_bytes", 26_214_400)):
-        return {"ok": False, "error": "download_too_large"}
+        async with client.stream("GET", url) as resp:
+            if resp.status_code >= 400:
+                return {"ok": False, "error": f"Download returned HTTP {resp.status_code}"}
+            raw_len = (resp.headers.get("content-length") or "").strip()
+            if raw_len.isdigit() and int(raw_len) > max_bytes:
+                return {"ok": False, "error": "download_too_large"}
+            declared_mime = (resp.headers.get("content-type") or "").split(";", 1)[0].strip() or None
+            async for chunk in resp.aiter_bytes():
+                if len(chunks) + len(chunk) > max_bytes:
+                    return {"ok": False, "error": "download_too_large"}
+                chunks.extend(chunk)
+    if not chunks:
+        return {"ok": False, "error": "Download returned empty response"}
 
-    declared_mime = (resp.headers.get("content-type") or "").split(";", 1)[0].strip() or None
     comp_uuid = uuid.UUID(company_id) if company_id else None
     stored = await MediaVault().store_bytes(
         tenant_id=uuid.UUID(str(tenant_id)),
-        data=bytes(resp.content),
+        data=bytes(chunks),
         filename=filename,
         declared_mime=declared_mime,
         source="browser_download",
