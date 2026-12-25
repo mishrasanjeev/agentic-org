@@ -180,8 +180,9 @@ async def process(tenant_id: uuid.UUID, document_id: uuid.UUID, *, now: datetime
             if row.status == "indexed":
                 meta.pop("ingestion_error", None)
         elif result.retryable and attempts < len(RETRY_DELAYS):
+            job_dict = job if isinstance(job, dict) else {}
             meta[KEY] = {
-                **job,
+                **job_dict,
                 "attempts": attempts + 1,
                 "next_attempt_at": (now + timedelta(seconds=RETRY_DELAYS[attempts])).isoformat(),
             }
