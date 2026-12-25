@@ -245,7 +245,7 @@ async def run_script(
     body: RPARunRequest,
     request: Request,
     tenant_id: str = Depends(get_current_tenant),
-) -> RPAExecutionOut:
+) -> Any:
     """Execute an RPA script and return the result.
 
     The script runs in a headless Chromium browser via Playwright.
@@ -256,6 +256,18 @@ async def run_script(
     pointed at arbitrary URLs and are therefore a server-side
     automation/SSRF surface.
     """
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="rpa",
+            target_id=script_id,
+            queue_name="rpa-browser",
+            request_payload={"script_id": script_id},
+            runner=lambda: run_script(script_id, body, request, tenant_id),
+        )
     # Resolve script key against the generic registry first; fall
     # back to the legacy hardcoded _BUILTIN_SCRIPTS map for scripts
     # that haven't yet been normalised to SCRIPT_META.

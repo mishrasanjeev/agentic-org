@@ -125,6 +125,18 @@ async def call_tool(
     The tool name maps to an agent type (strip the "agenticorg_" prefix).
     Arguments are passed as the task input.
     """
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="mcp",
+            target_id=body.name or body.tool,
+            queue_name="agents-interactive",
+            request_payload={"tool": body.name or body.tool},
+            runner=lambda: call_tool(body, request, tenant_id),
+        )
     # Validate that name or tool was provided
     if not body.name:
         raise HTTPException(400, "Either 'name' or 'tool' field is required")

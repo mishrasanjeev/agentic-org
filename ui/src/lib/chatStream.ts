@@ -215,6 +215,20 @@ export async function streamSsePost(
     throw new Error(message);
   }
 
+  if (response.status === 202) {
+    const accepted = (await response.json()) as DurableRunAccepted;
+    if (accepted && typeof accepted.stream_url === "string") {
+      onEvent({
+        seq: 0,
+        event: "run.accepted",
+        run_id: accepted.run_id,
+        data: accepted as unknown as Record<string, unknown>,
+      });
+      await streamDurableRun(accepted.stream_url, onEvent, { signal });
+      return;
+    }
+  }
+
   if (!response.body) {
     const fullText = await response.text();
     const { frames } = parseSseFrames(`${fullText}\n\n`);
@@ -244,4 +258,134 @@ export async function streamSsePost(
       onEvent(frame);
     }
   }
+}
+
+export interface DurableRunAccepted {
+  run_id: string;
+  status: string;
+  status_url: string;
+  stream_url: string;
+  cancel_url: string;
+}
+
+export interface StreamDurableRunOptions {
+  lastEventId?: string;
+  signal?: AbortSignal;
+  maxReconnects?: number;
+}
+
+function resolveApiUrl(urlOrPath: string): string {
+  if (/^https?:\/\//i.test(urlOrPath)) return urlOrPath;
+  if (urlOrPath.startsWith("/api/")) {
+    return import.meta.env.VITE_API_URL ? `${import.meta.env.VITE_API_URL}${urlOrPath}` : urlOrPath;
+  }
+  return `${getApiBase()}${urlOrPath.startsWith("/") ? urlOrPath : `/${urlOrPath}`}`;
+}
+
+export function extractLastSseId(rawBuffer: string): string | undefined {
+  const normalized = rawBuffer.replace(/\r\n/g, "\n");
+  let lastId: string | undefined;
+  for (const line of normalized.split("\n")) {
+    if (line.startsWith("id:")) {
+      const candidate = line.slice(3).trim();
+      if (candidate) lastId = candidate;
+    }
+  }
+  return lastId;
+}
+
+export async function streamDurableRun(
+  streamUrl: string,
+  onEvent: (ev: ChatStreamEvent) => void,
+  options?: StreamDurableRunOptions,
+): Promise<void> {
+  const target = resolveApiUrl(streamUrl);
+  const maxReconnects = options?.maxReconnects ?? 3;
+  let cursor = options?.lastEventId ?? "";
+  let sawTerminal = false;
+
+  for (let attempt = 0; attempt <= maxReconnects; attempt += 1) {
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream",
+    };
+    if (cursor) {
+      headers["Last-Event-ID"] = cursor;
+    }
+
+    const response = await fetch(target, {
+      method: "GET",
+      credentials: "include",
+      headers,
+      signal: options?.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Durable run stream failed (${response.status})`);
+    }
+
+    if (!response.body) {
+      const text = await response.text();
+      const { frames } = parseSseFrames(`${text}\n\n`);
+      for (const frame of frames) {
+        onEvent(frame);
+      }
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        buffer += chunk;
+        const chunkLastId = extractLastSseId(buffer);
+        if (chunkLastId) cursor = chunkLastId;
+        const { frames, remainder } = parseSseFrames(buffer);
+        buffer = remainder;
+        for (const frame of frames) {
+          onEvent(frame);
+          if (frame.event === "run.completed" || frame.event === "run.error" || frame.event === "run.cancelled") {
+            sawTerminal = true;
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const tailId = extractLastSseId(buffer);
+        if (tailId) cursor = tailId;
+        const { frames } = parseSseFrames(`${buffer}\n\n`);
+        for (const frame of frames) {
+          onEvent(frame);
+          if (frame.event === "run.completed" || frame.event === "run.error" || frame.event === "run.cancelled") {
+            sawTerminal = true;
+          }
+        }
+      }
+      if (sawTerminal || options?.signal?.aborted) {
+        return;
+      }
+    } catch (err) {
+      if (options?.signal?.aborted || attempt >= maxReconnects) {
+        throw err;
+      }
+    }
+  }
+}
+
+export async function cancelDurableRun(cancelUrl: string): Promise<Record<string, unknown>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const csrf = readCsrfCookie();
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  const response = await fetch(resolveApiUrl(cancelUrl), {
+    method: "POST",
+    credentials: "include",
+    headers,
+  });
+  if (!response.ok) {
+    throw new Error(`Cancel run failed (${response.status})`);
+  }
+  return (await response.json()) as Record<string, unknown>;
 }

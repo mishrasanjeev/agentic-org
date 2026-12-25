@@ -971,6 +971,16 @@ class Settings(BaseSettings):
     # below Celery's soft_time_limit so the worker is never hard-SIGKILLed.
     channel_execution_timeout_seconds: int = 480
     channel_workflow_poll_interval_seconds: float = 0.5
+    # Wave 4 hybrid sync-to-async handoff (25s sync window or Prefer: respond-async
+    # -> HTTP 202 + replayable /api/v1/runs/{run_id}/stream). Off by default.
+    # Env: AGENTICORG_HYBRID_ASYNC_RUNS_ENABLED.
+    hybrid_async_runs_enabled: bool = False
+    hybrid_async_sync_wait_seconds: float = 25.0
+    hybrid_async_stream_ttl_seconds: int = 3600
+    # Decouple Twilio incoming speech webhooks from synchronous LangGraph runs
+    # via <Redirect> polling against durable runs (<500ms webhook response). Off by default.
+    # Env: AGENTICORG_TWILIO_ASYNC_WEBHOOK_ENABLED.
+    twilio_async_webhook_enabled: bool = False
     # Residency enforcement: refuse providers and destinations outside the
     # tenant's data region unless attested. Off by default; the authority
     # flag ``residency.enforce`` turns it on per tenant, this switch for the

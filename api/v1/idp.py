@@ -100,47 +100,64 @@ async def analyse(
     with_words: Annotated[bool, Query()] = False,
     store: Annotated[bool, Query()] = False,
     tenant_id: str = Depends(get_current_tenant),
-) -> dict[str, Any]:
+) -> Any:
     """Split a file into documents, type each, extract fields and tables with boxes, and say what needs review."""
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
     if not pipeline.enabled():
         raise _off()
     stream = await _read_bounded(file)
-    try:
-        from core.runtime_capacity import DOCUMENT_EXTRACTION_CAPACITY, CapacityLimitError
-
-        rules = await console.document_rules(tenant_id)
-        # Rasterising and OCR are blocking and can take minutes on a scanned file: run under the shared extraction gate.
-        result = await DOCUMENT_EXTRACTION_CAPACITY.run_blocking(
-            pipeline.process, stream, file.content_type or "", ocr=ocr, with_words=with_words, rules=rules
-        )
-    except CapacityLimitError as exc:
-        raise HTTPException(503, detail={"error": "idp_busy", "message": str(exc)}) from None
-    except DocumentError as exc:
-        raise HTTPException(exc.status, detail={"error": exc.code, "message": exc.message}) from None
-    # AI spend (core/spend/metering.py): the pages whose OCR ran.
-    if spend.enabled():
-        spend.note("ocr", tenant_id, result=result, purpose="idp")
-    answer: dict[str, Any] = {"filename": file.filename, **result}
-    if store:
-        # Kept for review: the file, the result, and who sent it (core/idp/store.py).
-        from core.idp import store as review_store
-
-        claims = getattr(request.state, "claims", None) or {}
-        user_id = str(claims.get("agenticorg:user_id") or claims.get("sub") or "")
+    filename = file.filename
+    content_type = file.content_type or ""
+    async def _analyse_stream() -> dict[str, Any]:
         try:
-            kept = await review_store.save(
-                uuid.UUID(tenant_id),
-                filename=file.filename or "",
-                mime_type=file.content_type or "",
-                data=stream,
-                result=result,
-                created_by=user_id or None,
+            from core.runtime_capacity import DOCUMENT_EXTRACTION_CAPACITY, CapacityLimitError
+
+            rules = await console.document_rules(tenant_id)
+            # Rasterising and OCR are blocking and can take minutes on a scanned file: run under the shared gate.
+            result = await DOCUMENT_EXTRACTION_CAPACITY.run_blocking(
+                pipeline.process, stream, content_type, ocr=ocr, with_words=with_words, rules=rules
             )
+        except CapacityLimitError as exc:
+            raise HTTPException(503, detail={"error": "idp_busy", "message": str(exc)}) from None
         except DocumentError as exc:
             raise HTTPException(exc.status, detail={"error": exc.code, "message": exc.message}) from None
-        answer["document_id"] = kept["id"]
-        answer["status"] = kept["status"]
-    return answer
+        # AI spend (core/spend/metering.py): the pages whose OCR ran.
+        if spend.enabled():
+            spend.note("ocr", tenant_id, result=result, purpose="idp")
+        answer: dict[str, Any] = {"filename": filename, **result}
+        if store:
+            # Kept for review: the file, the result, and who sent it (core/idp/store.py).
+            from core.idp import store as review_store
+
+            claims = getattr(request.state, "claims", None) or {}
+            user_id = str(claims.get("agenticorg:user_id") or claims.get("sub") or "")
+            try:
+                kept = await review_store.save(
+                    uuid.UUID(tenant_id),
+                    filename=filename or "",
+                    mime_type=content_type,
+                    data=stream,
+                    result=result,
+                    created_by=user_id or None,
+                )
+            except DocumentError as exc:
+                raise HTTPException(exc.status, detail={"error": exc.code, "message": exc.message}) from None
+            answer["document_id"] = kept["id"]
+            answer["status"] = kept["status"]
+        return answer
+
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="idp",
+            target_id=filename,
+            queue_name="idp-ocr",
+            request_payload={"filename": filename, "ocr": ocr, "store": store},
+            runner=_analyse_stream,
+        )
+    return await _analyse_stream()
 
 
 @router.post("/classify-text")

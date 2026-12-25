@@ -2,6 +2,12 @@
 
 ## Unreleased - Release integration fixes
 
+- Add Wave 4 hybrid sync-to-async durable runs (`202 Accepted` + replayable SSE) behind opt-in flags:
+  - Add forward-only Alembic migration `v6z130_durable_agent_runs` and ORM model `core/models/agent_run.py` creating the Force-RLS `agent_runs` durable ledger table with `(tenant_id, run_kind, idempotency_key)` uniqueness.
+  - Add `core/runs/durable_runs.py` (Redis Streams `run:events:{tenant_id}:{run_id}` bounded to `MAXLEN ~ 1000` / `TTL=3600s`, `Last-Event-ID` cursor replay, 15s keepalives, disconnect-independent execution, and explicit cancellation) and mount tenant-scoped `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/stream`, and `POST /api/v1/runs/{run_id}/cancel` (`api/v1/runs.py`).
+  - Wire opt-in hybrid 25s sync-to-async handoff (`AGENTICORG_HYBRID_ASYNC_RUNS_ENABLED=false`, `Prefer: respond-async` -> HTTP 202) across `/agents/{id}/run`, `/chat/query`, `/a2a/tasks`, `/mcp/call`, `/rpa/scripts/{id}/run`, `/idp/analyse`, and `/eval-datasets/{id}/run`.
+  - Add opt-in non-blocking Twilio webhook decoupling (`AGENTICORG_TWILIO_ASYNC_WEBHOOK_ENABLED=false`) via signed TwiML `<Redirect>` polling (`/voice/webhooks/twilio/{tenant_id}/{agent_id}/poll/{run_id}`).
+  - Update `ui/src/lib/chatStream.ts` (`streamDurableRun`, `cancelDurableRun`, transparent HTTP 202 handoff with `Last-Event-ID` reconnect).
 - Add Wave 3 durable worker queue isolation, channel durable polling, and Cloud Run budget controls:
   - Define dedicated Celery queues and time-limit budgets (`agents-interactive`, `agents-long`, `rpa-browser`, `idp-ocr`, `webhooks-outbox`) in `core/tasks/celery_app.py`, and update `scripts/run_worker.py` to consume all queues by default while enforcing bounded `--concurrency`, `--max-tasks-per-child`, and `--max-memory-per-child`.
   - Fix `core/channels/runtime.py` to clamp channel agent/workflow execution budgets below Celery's soft time limit (`AGENTICORG_CHANNEL_EXECUTION_TIMEOUT_SECONDS=480`) and poll Postgres in short sessions when `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=true` dispatches workflows to Celery instead of `BackgroundTasks`.

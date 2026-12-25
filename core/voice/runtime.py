@@ -73,6 +73,24 @@ def build_stream_twiml(
     return ET.tostring(response, encoding="unicode", xml_declaration=True)
 
 
+def build_redirect_poll_twiml(
+    *,
+    poll_url: str,
+    message: str | None = None,
+    pause_seconds: int = 2,
+    language: str = "en-IN",
+) -> str:
+    """Build escaped TwiML that keeps a caller on the line while polling a durable run."""
+    response = ET.Element("Response")
+    if message:
+        say = ET.SubElement(response, "Say", {"language": language})
+        say.text = message[:1000]
+    ET.SubElement(response, "Pause", {"length": str(max(1, min(pause_seconds, 10)))})
+    redirect = ET.SubElement(response, "Redirect", {"method": "POST"})
+    redirect.text = poll_url
+    return ET.tostring(response, encoding="unicode", xml_declaration=True)
+
+
 async def create_twilio_call(
     *,
     account_sid: str,
