@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import time
 from enum import StrEnum
+from typing import Any
 
 import redis.asyncio as aioredis
 import structlog
@@ -12,6 +14,12 @@ from redis.exceptions import RedisError
 from core.config import settings
 
 logger = structlog.get_logger()
+
+
+async def _maybe_await(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 class CircuitState(StrEnum):
@@ -71,7 +79,7 @@ class CircuitBreaker:
             # Half-open: allow at most half_open_max concurrent/sequential probes.
             probes = int(await self.redis.incr(f"cb:{scope}:half_open"))
             if probes == 1:
-                await self.redis.expire(f"cb:{scope}:half_open", max(self.recovery_timeout, 60))
+                await _maybe_await(self.redis.expire(f"cb:{scope}:half_open", max(self.recovery_timeout, 60)))
             return probes <= self.half_open_max
         except (RedisError, OSError, TimeoutError, ValueError) as exc:
             logger.warning("circuit_breaker_read_failed", scope=scope, error=type(exc).__name__)
@@ -83,7 +91,7 @@ class CircuitBreaker:
         scope = self._scope_key(connector_name, tenant_id)
         try:
             await self.redis.set(f"cb:{scope}:failures", 0, ex=self._key_ttl)
-            await self.redis.delete(f"cb:{scope}:half_open")
+            await _maybe_await(self.redis.delete(f"cb:{scope}:half_open"))
             await self._set_state(scope, CircuitState.CLOSED)
         except (RedisError, OSError, TimeoutError) as exc:
             logger.warning("circuit_breaker_success_record_failed", scope=scope, error=type(exc).__name__)
@@ -95,10 +103,10 @@ class CircuitBreaker:
         try:
             state = await self._get_state(scope)
             failures = int(await self.redis.incr(f"cb:{scope}:failures"))
-            await self.redis.expire(f"cb:{scope}:failures", self._key_ttl)
+            await _maybe_await(self.redis.expire(f"cb:{scope}:failures", self._key_ttl))
             await self.redis.set(f"cb:{scope}:last_fail", str(time.time()), ex=self._key_ttl)
             if state == CircuitState.HALF_OPEN or failures >= self.failure_threshold:
-                await self.redis.delete(f"cb:{scope}:half_open")
+                await _maybe_await(self.redis.delete(f"cb:{scope}:half_open"))
                 await self._set_state(scope, CircuitState.OPEN)
         except (RedisError, OSError, TimeoutError) as exc:
             logger.warning("circuit_breaker_failure_record_failed", scope=scope, error=type(exc).__name__)
