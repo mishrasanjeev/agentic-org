@@ -12,6 +12,7 @@ It handles:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import time
 import uuid
@@ -292,6 +293,24 @@ def _output_schema_errors(values: Any, pseudonymiser: Any) -> list[str]:
         # A schema message can quote a short value from the answer.
         errors = [pseudonymiser.restore_text(error) for error in errors]
     return errors
+
+
+async def _aget_graph_state(compiled: Any, config: dict[str, Any]) -> Any:
+    """Read checkpoint state asynchronously without breaking sync-only test stubs.
+
+    Real LangGraph compiled graphs expose coroutine ``aget_state`` (required for
+    ``AsyncPostgresSaver``, whose sync ``get_state`` raises ``InvalidStateError``
+    on a running event loop). Legacy unit tests sometimes stub only sync
+    ``get_state`` on a ``MagicMock`` or simple object.
+    """
+    aget = getattr(compiled, "aget_state", None)
+    if callable(aget) and inspect.iscoroutinefunction(aget):
+        return await aget(config)
+    if callable(aget) and not hasattr(compiled, "_mock_return_value"):
+        res = aget(config)
+        if inspect.isawaitable(res):
+            return await res
+    return await asyncio.to_thread(compiled.get_state, config)
 
 
 async def run_agent(
@@ -879,9 +898,12 @@ async def run_agent(
         latency_ms = int((time.perf_counter() - t0) * 1000)
         logger.info("langgraph_hitl_interrupted", agent_id=agent_id)
 
-        # Get the interrupted state from the checkpoint
+        # Get the interrupted state from the checkpoint.
+        # AsyncPostgresSaver rejects synchronous get_state() on a running event
+        # loop with asyncio.InvalidStateError; always prefer aget_state() when
+        # available, falling back to sync get_state() only for sync-only stubs.
         try:
-            snapshot = compiled.get_state(config)
+            snapshot = await _aget_graph_state(compiled, config)
             state_values = snapshot.values if snapshot else {}
         # enterprise-gate: broad-except-ok reason=hitl-interrupt-state-read-falls-back-to-interrupt-payload
         except Exception:

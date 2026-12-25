@@ -7,6 +7,8 @@ list so SRE can add/update them via the admin endpoint.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -20,6 +22,8 @@ from api.route_metadata import route_meta
 logger = structlog.get_logger()
 
 public_router = APIRouter(prefix="/status", tags=["Status"])
+
+_REDIS_PROBE_TIMEOUT_SECONDS = 1.5
 
 
 class ServiceStatus(BaseModel):
@@ -47,11 +51,11 @@ class StatusResponse(BaseModel):
     last_updated: str
 
 
-def _redis():
+async def _async_redis():
     try:
-        from core.billing.usage_tracker import _get_redis
+        from core.async_redis import get_async_redis
 
-        return _get_redis()
+        return await asyncio.wait_for(get_async_redis(), timeout=_REDIS_PROBE_TIMEOUT_SECONDS)
     # enterprise-gate: broad-except-ok reason=public-status-redis-client-unavailable-degrades-status
     except Exception:
         return None
@@ -65,7 +69,7 @@ async def _check_db() -> bool:
         from core.database import get_platform_session
 
         async with get_platform_session() as session:
-            await session.execute(text("SELECT 1"))
+            await asyncio.wait_for(session.execute(text("SELECT 1")), timeout=2.0)
         return True
     # enterprise-gate: broad-except-ok reason=public-status-db-probe-degrades-status
     except Exception:
@@ -74,12 +78,12 @@ async def _check_db() -> bool:
 
 
 async def _check_redis() -> bool:
-    """Ping Redis directly via the cached client."""
-    r = _redis()
+    """Ping Redis directly via the shared non-blocking async client."""
+    r = await _async_redis()
     if r is None:
         return False
     try:
-        r.ping()
+        await asyncio.wait_for(r.ping(), timeout=_REDIS_PROBE_TIMEOUT_SECONDS)
         return True
     # enterprise-gate: broad-except-ok reason=public-status-redis-probe-degrades-status
     except Exception:
@@ -87,12 +91,15 @@ async def _check_redis() -> bool:
         return False
 
 
-def _load_incidents(namespace: str) -> list[Incident]:
-    r = _redis()
+async def _load_incidents(namespace: str) -> list[Incident]:
+    r = await _async_redis()
     if r is None:
         return []
     try:
-        raw = r.lrange(f"status:incidents:{namespace}", 0, 99)
+        raw = await asyncio.wait_for(
+            r.lrange(f"status:incidents:{namespace}", 0, 99),
+            timeout=_REDIS_PROBE_TIMEOUT_SECONDS,
+        )
         out: list[Incident] = []
         for item in raw or []:
             if isinstance(item, bytes):
@@ -104,6 +111,14 @@ def _load_incidents(namespace: str) -> list[Incident]:
     except Exception:
         logger.debug("status_incidents_load_failed", namespace=namespace)
         return []
+
+
+async def _resolve_incidents(namespace: str) -> list[Incident]:
+    """Call ``_load_incidents`` and await if async (supports sync mocks in legacy unit tests)."""
+    res = _load_incidents(namespace)
+    if inspect.isawaitable(res):
+        return await res
+    return res
 
 
 @public_router.get("", response_model=StatusResponse)
@@ -124,8 +139,7 @@ async def public_status() -> StatusResponse:
     overall = "operational"
     services: list[ServiceStatus] = []
 
-    db_ok = await _check_db()
-    redis_ok = await _check_redis()
+    db_ok, redis_ok = await asyncio.gather(_check_db(), _check_redis())
 
     services.append(
         ServiceStatus(
@@ -172,8 +186,10 @@ async def public_status() -> StatusResponse:
         overall = "degraded"
 
     # Incidents: active + resolved in the last 7 days
-    active = _load_incidents("active")
-    recent_raw = _load_incidents("recent")
+    active, recent_raw = await asyncio.gather(
+        _resolve_incidents("active"),
+        _resolve_incidents("recent"),
+    )
     seven_days_ago = datetime.now(UTC) - timedelta(days=7)
     recent = [
         i
@@ -184,9 +200,12 @@ async def public_status() -> StatusResponse:
     # 30-day uptime — best-effort from Redis; default to 99.95% if not stored
     uptime = 99.95
     try:
-        r = _redis()
+        r = await _async_redis()
         if r is not None:
-            val = r.get("status:uptime_30d")
+            val = await asyncio.wait_for(
+                r.get("status:uptime_30d"),
+                timeout=_REDIS_PROBE_TIMEOUT_SECONDS,
+            )
             if val:
                 if isinstance(val, bytes):
                     val = val.decode()

@@ -173,7 +173,9 @@ async def test_execute_python_sandbox_subprocess_and_remote_and_sql(monkeypatch:
     fake_input_meta = SimpleNamespace(filename="ledger.csv")
     with (
         patch.object(
-            sandbox_runner.MediaVault, "read_bytes", new=AsyncMock(return_value=(fake_input_meta, b"a,b\n1,2\n"))
+            sandbox_runner.MediaVault,
+            "read_bytes",
+            new=AsyncMock(return_value=(fake_input_meta, b"a,b\n1,2\n", None)),
         ),
         patch.object(sandbox_runner.MediaVault, "store_bytes", new=AsyncMock(return_value=fake_stored)),
     ):

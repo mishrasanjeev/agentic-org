@@ -440,40 +440,48 @@ class ToolGateway:
             if reserved and scoped_idempotency_key and self.idempotency:
                 await self.idempotency.release(tenant_id, scoped_idempotency_key)
 
-        # 4. Resolve connector — tenant-scoped + global fallback
-        connector = self._connectors.get((tenant_id, company_id, connector_name))
-        # Tool registry: a registered tool's inputs are checked against its schema before the call
-        # leaves the gateway; a refused call (including one whose registrations could not be read)
-        # is audited and never dispatched.
-        registry_check = await tool_registry.screen_call(tenant_id, connector_name, tool_name, params)
-        if registry_check is not None and registry_check.refused:
-            await _release_reservation()
-            if self.audit:
-                await self.audit.log(
-                    tenant_id=tenant_id,
-                    agent_id=agent_id,
-                    tool_name=tool_name,
-                    action="input_rejected",
-                    outcome="blocked",
-                    details={
-                        "errors": registry_check.errors[:5],
-                        "unregistered": registry_check.unregistered,
-                        "unavailable": registry_check.unavailable,
-                    },
-                )
-            return tool_registry.refusal(registry_check, tool_name)
-        if connector is None and company_id is None:
-            connector = self._connectors.get(("_global", None, connector_name))
-        if not connector:
-            connector = await self._resolve_connector(tenant_id, company_id, connector_name)
-        if not connector:
-            await _release_reservation()
-            return {"error": {"code": "E1005", "message": f"Connector not found: {connector_name}"}}
+        async def _mark_indeterminate() -> None:
+            if reserved and scoped_idempotency_key and self.idempotency:
+                mark = getattr(self.idempotency, "mark_indeterminate", None)
+                if callable(mark):
+                    await mark(tenant_id, scoped_idempotency_key)
 
-        # Execute with RAW params — connectors need the real values
-        # (account numbers, emails, identifiers) to perform the business
-        # action. The audit row below carries only their digests.
+        dispatched = False
         try:
+            # 4. Resolve connector — tenant-scoped + global fallback
+            connector = self._connectors.get((tenant_id, company_id, connector_name))
+            # Tool registry: a registered tool's inputs are checked against its schema before the call
+            # leaves the gateway; a refused call (including one whose registrations could not be read)
+            # is audited and never dispatched.
+            registry_check = await tool_registry.screen_call(tenant_id, connector_name, tool_name, params)
+            if registry_check is not None and registry_check.refused:
+                await _release_reservation()
+                if self.audit:
+                    await self.audit.log(
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                        tool_name=tool_name,
+                        action="input_rejected",
+                        outcome="blocked",
+                        details={
+                            "errors": registry_check.errors[:5],
+                            "unregistered": registry_check.unregistered,
+                            "unavailable": registry_check.unavailable,
+                        },
+                    )
+                return tool_registry.refusal(registry_check, tool_name)
+            if connector is None and company_id is None:
+                connector = self._connectors.get(("_global", None, connector_name))
+            if not connector:
+                connector = await self._resolve_connector(tenant_id, company_id, connector_name)
+            if not connector:
+                await _release_reservation()
+                return {"error": {"code": "E1005", "message": f"Connector not found: {connector_name}"}}
+
+            # Execute with RAW params — connectors need the real values
+            # (account numbers, emails, identifiers) to perform the business
+            # action. The audit row below carries only their digests.
+            dispatched = True
             if registry_check is not None and registry_check.registration is not None:
                 # The registered envelope: a timeout, an output cap, the output schema, untrusted output.
                 result = await tool_registry.enveloped(
@@ -512,10 +520,24 @@ class ToolGateway:
 
             return result
 
+        except asyncio.CancelledError:
+            # Release pre-dispatch reservations immediately; mark post-dispatch
+            # cancellations indeterminate so retries cannot double-execute a
+            # side effect that may already have committed downstream.
+            cleanup = _mark_indeterminate() if dispatched else _release_reservation()
+            try:
+                await asyncio.shield(cleanup)
+            # enterprise-gate: broad-except-ok reason=logs-store-failure-and-reraises-cancellation
+            except Exception:
+                logger.warning("idempotency_cancel_cleanup_failed", connector=connector_name, tool=tool_name)
+            raise
         # enterprise-gate: broad-except-ok reason=tool-execution-boundary-returns-explicit-error-result
         except Exception as e:
             latency_ms = int((time.monotonic() - start_time) * 1000)
-            await _release_reservation()
+            if isinstance(e, TimeoutError) and dispatched:
+                await _mark_indeterminate()
+            else:
+                await _release_reservation()
             if self.audit:
                 await self.audit.log(
                     tenant_id=tenant_id,

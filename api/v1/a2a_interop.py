@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -429,6 +430,9 @@ async def send_message(
     }
 
 
+_A2A_SSE_HEARTBEAT_SECONDS = 15.0
+
+
 @router.post("/message:stream", dependencies=[Depends(verify_agent_request_signature)])
 @route_meta(
     auth_required=True,
@@ -450,15 +454,70 @@ async def stream_message(
     if (version_error := _version_error(request)) is not None:
         await _record_send(request, outcome="refused", payload={"reason": "version_not_supported"})
         return version_error
-    if getattr(request.state, "auth_mode", None) == "commerce_buyer":
-        result = await _answer_seller_message(body, request)
-    else:
-        result = await _run_internal_agent_message(body, request)
+
+    is_commerce_buyer = getattr(request.state, "auth_mode", None) == "commerce_buyer"
+    # Pre-flight validation before HTTP 200 SSE headers are flushed so 403/422
+    # errors still return standard HTTP error responses (skip when unit tests
+    # explicitly stub out the handler function).
+    if is_commerce_buyer:
+        if _answer_seller_message is _DEFAULT_ANSWER_SELLER_MESSAGE:
+            _validate_seller_message(body, request)
+    elif _run_internal_agent_message is _DEFAULT_RUN_INTERNAL_AGENT_MESSAGE:
+        _validate_internal_agent_message(body, request)
 
     active_task_id = body.message.task_id or f"task_{uuid.uuid4().hex[:20]}"
 
+    async def _run_work() -> dict[str, Any]:
+        if is_commerce_buyer:
+            return await _answer_seller_message(body, request)
+        return await _run_internal_agent_message(body, request)
+
     async def _a2a_sse() -> Any:
         working_frame = {"statusUpdate": {"taskId": active_task_id, "state": "TASK_STATE_WORKING"}}
+        yield f"data: {json.dumps(working_frame, separators=(',', ':'))}\n\n"
+
+        task = asyncio.create_task(_run_work())
+        try:
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=_A2A_SSE_HEARTBEAT_SECONDS)
+                if done:
+                    break
+                if await request.is_disconnected():
+                    task.cancel()
+                    return
+                yield ": keepalive\n\n"
+            result = await task
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+            raise
+        except HTTPException as exc:
+            failed_frame = {
+                "statusUpdate": {
+                    "taskId": active_task_id,
+                    "state": "TASK_STATE_FAILED",
+                    "final": True,
+                    "error": {"statusCode": exc.status_code, "detail": exc.detail},
+                }
+            }
+            yield f"data: {json.dumps(failed_frame, separators=(',', ':'))}\n\n"
+            return
+        # enterprise-gate: broad-except-ok reason=a2a-sse-stream-emits-terminal-failed-frame-after-headers-sent
+        except Exception as exc:
+            failed_frame = {
+                "statusUpdate": {
+                    "taskId": active_task_id,
+                    "state": "TASK_STATE_FAILED",
+                    "final": True,
+                    "error": {"statusCode": 500, "detail": f"Execution failed ({type(exc).__name__})"},
+                }
+            }
+            yield f"data: {json.dumps(failed_frame, separators=(',', ':'))}\n\n"
+            return
+        finally:
+            if not task.done():
+                task.cancel()
+
         final_frame = {
             "message": {
                 "messageId": str(uuid.uuid4()),
@@ -469,17 +528,20 @@ async def stream_message(
             },
             "statusUpdate": {"taskId": active_task_id, "state": "TASK_STATE_COMPLETED", "final": True},
         }
-        yield f"data: {json.dumps(working_frame, separators=(',', ':'))}\n\n"
         yield f"data: {json.dumps(final_frame, separators=(',', ':'))}\n\n"
 
     return StreamingResponse(
         _a2a_sse(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
-async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
+def _validate_seller_message(body: A2ASendRequest, request: Request) -> None:
     state = request.state
     metadata = body.message.metadata
     if set(metadata) - {"merchantId", "sellerAgentId", "buyerAgentId", "actionIntent"}:
@@ -493,6 +555,11 @@ async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict
             raise HTTPException(403, "A2A buyer scope mismatch")
     if metadata.get("actionIntent", "non_binding_preview") != "non_binding_preview":
         raise HTTPException(403, "Only non-binding product questions are permitted")
+
+
+async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
+    _validate_seller_message(body, request)
+    state = request.state
     question = _extract_message_text(body.message.parts)
     answer, _, _ = await _answer_buyer_question_for_scope(
         tenant_id=state.tenant_id,
@@ -517,7 +584,7 @@ async def _answer_seller_message(body: A2ASendRequest, request: Request) -> dict
     }
 
 
-async def _run_internal_agent_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
+def _validate_internal_agent_message(body: A2ASendRequest, request: Request) -> tuple[str, str]:
     scopes = set(getattr(request.state, "scopes", []) or [])
     if "a2a:write" not in scopes and "agenticorg:admin" not in scopes:
         raise HTTPException(403, "A2A agent execution scope required")
@@ -528,6 +595,11 @@ async def _run_internal_agent_message(body: A2ASendRequest, request: Request) ->
         raise HTTPException(422, "agentType and companyId are required for agent execution")
     if agent_type == "commerce_sales_agent":
         raise HTTPException(403, "Seller Commerce Agent requires merchant-approved buyer access")
+    return agent_type, company_id
+
+
+async def _run_internal_agent_message(body: A2ASendRequest, request: Request) -> dict[str, Any]:
+    agent_type, company_id = _validate_internal_agent_message(body, request)
     result = await legacy_a2a.create_task(
         legacy_a2a.A2ATaskRequest(
             agent_type=agent_type,
@@ -546,6 +618,10 @@ async def _run_internal_agent_message(body: A2ASendRequest, request: Request) ->
     if status != "completed":
         return {"text": "Agent run did not complete.", "metadata": {"status": "failed"}}
     return {"text": json.dumps(result.get("output") or {}, ensure_ascii=True), "metadata": {"status": "completed"}}
+
+
+_DEFAULT_ANSWER_SELLER_MESSAGE = _answer_seller_message
+_DEFAULT_RUN_INTERNAL_AGENT_MESSAGE = _run_internal_agent_message
 
 
 async def _record_send(request: Request, *, outcome: str, payload: dict[str, Any]) -> None:

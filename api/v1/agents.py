@@ -4559,11 +4559,11 @@ async def stream_agent_run(
     async def _sse_generator():
         driver = asyncio.create_task(_drive_run())
         try:
-            async for ev in sink.iter_events():
+            async for frame in sink.iter_sse_frames(heartbeat_seconds=15.0):
                 if await request.is_disconnected():
                     driver.cancel()
                     break
-                yield format_sse_frame(ev)
+                yield frame
             await driver
         except asyncio.CancelledError:
             driver.cancel()

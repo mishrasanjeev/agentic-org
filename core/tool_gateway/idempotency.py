@@ -14,6 +14,8 @@ IDEMPOTENCY_TTL = 86400  # 24 hours
 # dies mid-call the key expires and the next retry can re-run the tool.
 RESERVATION_TTL = 300  # 5 minutes
 _PENDING_MARKER = {"__idempotency_pending__": True}
+_INDETERMINATE_MARKER = {"__idempotency_indeterminate__": True}
+_REDIS_SOCKET_TIMEOUT_SECONDS = 2.0
 
 
 class IdempotencyStore:
@@ -23,7 +25,12 @@ class IdempotencyStore:
         self.redis: aioredis.Redis | None = None
 
     async def init(self):
-        self.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+        self.redis = aioredis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_timeout=_REDIS_SOCKET_TIMEOUT_SECONDS,
+            socket_connect_timeout=_REDIS_SOCKET_TIMEOUT_SECONDS,
+        )
 
     @staticmethod
     def _key(tenant_id: str, key: str) -> str:
@@ -34,7 +41,12 @@ class IdempotencyStore:
             return None
         data = await self.redis.get(self._key(tenant_id, key))
         if data:
-            return json.loads(data)
+            parsed = json.loads(data)
+            if isinstance(parsed, dict) and (
+                parsed.get("__idempotency_pending__") or parsed.get("__idempotency_indeterminate__")
+            ):
+                return None
+            return parsed
         return None
 
     async def reserve(self, tenant_id: str, key: str) -> tuple[bool, dict[str, Any] | None]:
@@ -45,7 +57,8 @@ class IdempotencyStore:
         * ``(True, None)`` — the caller owns the key and must ``store`` a
           result or ``release`` it.
         * ``(False, result)`` — a completed result already exists; return it.
-        * ``(False, None)`` — another call is in flight for the same key.
+        * ``(False, None)`` — another call is in flight (or indeterminate after
+          post-dispatch cancellation/timeout) for the same key.
 
         A plain get-then-store check let two concurrent calls with the same
         key both pass the "not cached yet" test and execute the side effect
@@ -68,9 +81,25 @@ class IdempotencyStore:
             # rather than executing twice.
             return False, None
         cached = json.loads(data)
-        if isinstance(cached, dict) and cached.get("__idempotency_pending__"):
+        if isinstance(cached, dict) and (
+            cached.get("__idempotency_pending__") or cached.get("__idempotency_indeterminate__")
+        ):
             return False, None
         return False, cached
+
+    async def mark_indeterminate(self, tenant_id: str, key: str) -> None:
+        """Mark a post-dispatch cancelled/timed-out call as indeterminate.
+
+        Prevents blind duplicate execution when a downstream side effect may
+        have succeeded before the caller cancelled or timed out.
+        """
+        if not self.redis:
+            return
+        await self.redis.setex(
+            self._key(tenant_id, key),
+            RESERVATION_TTL,
+            json.dumps(_INDETERMINATE_MARKER),
+        )
 
     async def release(self, tenant_id: str, key: str) -> None:
         """Drop a reservation whose execution did not produce a result."""

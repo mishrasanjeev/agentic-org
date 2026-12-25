@@ -10,6 +10,7 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import uuid
@@ -451,9 +452,18 @@ async def websocket_streaming_stt(websocket: WebSocket) -> None:
         if final:
             audio_buffer.clear()
 
+    idle_timeout_s = float(getattr(settings, "voice_ws_idle_timeout_seconds", 300.0) or 300.0)
     try:
         while True:
-            msg = await websocket.receive()
+            try:
+                msg = await asyncio.wait_for(websocket.receive(), timeout=idle_timeout_s)
+            except TimeoutError:
+                audio_buffer.clear()
+                try:
+                    await websocket.close(code=1000, reason="Voice dictation idle timeout")
+                except RuntimeError:
+                    pass
+                break
             if msg.get("type") == "websocket.disconnect":
                 break
             raw_bytes = msg.get("bytes")

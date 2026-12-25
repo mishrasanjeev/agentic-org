@@ -14,7 +14,7 @@
     "public_exempt_reason": "generic-card-no-merchant-data",
     "rate_limit": "a2a-discovery",
     "scope": "public:a2a.discovery",
-    "source_line": 160,
+    "source_line": 161,
     "tenant_required": false
   },
   {
@@ -140,7 +140,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "a2a.commerce_buyer_access.read",
-    "source_line": 269,
+    "source_line": 270,
     "tenant_required": true
   },
   {
@@ -158,7 +158,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "a2a.commerce_buyer_access.write",
-    "source_line": 208,
+    "source_line": 209,
     "tenant_required": true
   },
   {
@@ -176,7 +176,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "a2a.commerce_buyer_access.write",
-    "source_line": 309,
+    "source_line": 310,
     "tenant_required": true
   },
   {
@@ -194,7 +194,7 @@
     "public_exempt_reason": null,
     "rate_limit": "a2a-task-read",
     "scope": "a2a.extended_card.read",
-    "source_line": 173,
+    "source_line": 174,
     "tenant_required": true
   },
   {
@@ -212,7 +212,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-a2a-buyer",
     "scope": "a2a.message.send",
-    "source_line": 394,
+    "source_line": 395,
     "tenant_required": true
   },
   {
@@ -230,7 +230,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-a2a-buyer",
     "scope": "a2a.message.stream",
-    "source_line": 441,
+    "source_line": 445,
     "tenant_required": true
   },
   {
@@ -9950,7 +9950,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "mcp.stream.execute",
-    "source_line": 173,
+    "source_line": 175,
     "tenant_required": true
   },
   {
@@ -15116,7 +15116,7 @@
     "public_exempt_reason": "public-status-page-sanitized-service-health",
     "rate_limit": "public-status-read",
     "scope": "public:status.sanitized_health.read",
-    "source_line": 119,
+    "source_line": 134,
     "tenant_required": false
   },
   {
@@ -16106,7 +16106,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-config-read",
     "scope": "chat.voice.engines.read",
-    "source_line": 136,
+    "source_line": 137,
     "tenant_required": true
   },
   {
@@ -16142,7 +16142,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-session-read",
     "scope": "chat.voice.sessions.read",
-    "source_line": 281,
+    "source_line": 284,
     "tenant_required": true
   },
   {
@@ -16160,7 +16160,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-session-write",
     "scope": "chat.voice.sessions.write",
-    "source_line": 214,
+    "source_line": 217,
     "tenant_required": true
   },
   {
@@ -16178,7 +16178,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-session-read",
     "scope": "chat.voice.sessions.read",
-    "source_line": 322,
+    "source_line": 325,
     "tenant_required": true
   },
   {
@@ -16196,7 +16196,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-session-write",
     "scope": "chat.voice.sessions.close.write",
-    "source_line": 395,
+    "source_line": 398,
     "tenant_required": true
   },
   {
@@ -16214,7 +16214,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-session-write",
     "scope": "chat.voice.sessions.step_up.write",
-    "source_line": 346,
+    "source_line": 349,
     "tenant_required": true
   },
   {
@@ -16250,7 +16250,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-synthesize",
     "scope": "chat.voice.synthesize.write",
-    "source_line": 277,
+    "source_line": 278,
     "tenant_required": true
   },
   {
@@ -16286,7 +16286,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-transcribe",
     "scope": "chat.voice.transcribe.write",
-    "source_line": 190,
+    "source_line": 191,
     "tenant_required": true
   },
   {
@@ -17114,7 +17114,7 @@
     "public_exempt_reason": null,
     "rate_limit": "websocket-connect",
     "scope": "chat.voice.session.websocket",
-    "source_line": 439,
+    "source_line": 442,
     "tenant_required": true
   },
   {
@@ -17132,7 +17132,7 @@
     "public_exempt_reason": null,
     "rate_limit": "websocket-connect",
     "scope": "chat.voice.stt.websocket",
-    "source_line": 391,
+    "source_line": 392,
     "tenant_required": true
   },
   {
@@ -17150,7 +17150,7 @@
     "public_exempt_reason": "public-read-or-doc-route",
     "rate_limit": "websocket-connect",
     "scope": "voice.provider.twilio.stream",
-    "source_line": 595,
+    "source_line": 661,
     "tenant_required": false
   }
 ]
