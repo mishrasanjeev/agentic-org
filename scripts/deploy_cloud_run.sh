@@ -680,12 +680,12 @@ deploy_background_service() {
     beat) entrypoint="scripts/run_beat.py" ;;
     *) echo "::error::Unknown background service label '$label' (expected worker|beat)." >&2; return 1 ;;
   esac
-  local extra_bg_args=(--command=python "--args=$entrypoint")
+  local extra_bg_args=()
   if [[ "$label" == "worker" ]]; then
     [[ -n "$WORKER_CPU" ]] && extra_bg_args+=(--cpu="$WORKER_CPU")
     [[ -n "$WORKER_MEMORY" ]] && extra_bg_args+=(--memory="$WORKER_MEMORY")
   fi
-  if ! update_service_no_traffic new_revision "$svc" "$API_IMAGE" "$BACKGROUND_UPDATE_ENV_VARS" "$label" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA" "${extra_bg_args[@]}"; then
+  if ! update_service_no_traffic new_revision "$svc" "$API_IMAGE" "$BACKGROUND_UPDATE_ENV_VARS" "$label" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA" --command=python "--args=$entrypoint" ${extra_bg_args[@]+"${extra_bg_args[@]}"}; then
     return 1
   fi
   echo "Staged $label revision: $new_revision"

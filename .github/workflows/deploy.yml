@@ -381,7 +381,7 @@ jobs:
           AGENTICORG_SECRET_KEY=ci-test-secret-key-minimum-16 \
             celery -A core.tasks.celery_app worker \
               --loglevel=info \
-              --queues=celery,reports,delivery,maintenance,workflows,rpa \
+              --queues=celery,reports,delivery,maintenance,workflows,rpa,agents-interactive,agents-long,rpa-browser,idp-ocr,webhooks-outbox \
               --detach \
               --pidfile=/tmp/celery-worker.pid \
               --logfile=/tmp/celery-worker.log

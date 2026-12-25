@@ -149,7 +149,7 @@ services:
     command: >-
       env AGENTICORG_WORKER_PROCESS=1
       celery -A core.tasks.celery_app worker --loglevel=info --concurrency=2
-      -Q celery,reports,maintenance,workflows,delivery,rpa
+      -Q celery,reports,maintenance,workflows,delivery,rpa,agents-interactive,agents-long,rpa-browser,idp-ocr,webhooks-outbox
     healthcheck:
       # The image healthcheck probes the API port, which a worker never serves.
       test: ["CMD-SHELL", "celery -A core.tasks.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null 2>&1 || exit 1"]

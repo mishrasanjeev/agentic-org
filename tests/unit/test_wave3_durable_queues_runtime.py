@@ -80,6 +80,37 @@ def test_run_worker_builds_bounded_concurrency_recycling_and_all_queues() -> Non
     assert not any(a.startswith("--max-memory-per-child") for a in custom)
 
 
+def test_every_declared_celery_queue_is_consumed_by_all_worker_entrypoints() -> None:
+    """Prevent routed tasks (such as case push delivery on webhooks-outbox) from sitting unconsumed."""
+    import re
+
+    import yaml
+
+    declared = {"celery"} | {
+        route["queue"]
+        for route in (celery_app.app.conf.task_routes or {}).values()
+        if isinstance(route, dict) and route.get("queue")
+    }
+    assert "webhooks-outbox" in declared
+
+    mod = _load_run_worker()
+    run_worker_queues = set(mod.DEFAULT_QUEUES.split(","))
+    assert declared <= run_worker_queues, f"scripts/run_worker.py missing {sorted(declared - run_worker_queues)}"
+
+    for compose_name in ("docker-compose.yml", "docker-compose.dev.yml"):
+        compose = yaml.safe_load((REPO_ROOT / compose_name).read_text(encoding="utf-8"))
+        cmd = compose["services"]["worker"]["command"]
+        queue_arg = cmd.split("-Q", maxsplit=1)[1].strip().split()[0]
+        compose_queues = set(queue_arg.split(","))
+        assert declared <= compose_queues, f"{compose_name} missing {sorted(declared - compose_queues)}"
+
+    deploy_yml = (REPO_ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    m = re.search(r"--queues=([^\s\\]+)", deploy_yml)
+    assert m is not None, "CI worker --queues flag not found in .github/workflows/deploy.yml"
+    ci_queues = set(m.group(1).split(","))
+    assert declared <= ci_queues, f"deploy.yml CI worker missing {sorted(declared - ci_queues)}"
+
+
 def test_channel_execution_budget_is_clamped_below_celery_soft_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     from core import config as cfg_mod
 
