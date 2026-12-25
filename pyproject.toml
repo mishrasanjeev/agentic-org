@@ -125,7 +125,7 @@ dependencies = [
     "langgraph-checkpoint==4.4.2",
     "grantex>=0.9.0",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@f006cc82bf2261e3b2e9601c93587395956fb685#subdirectory=packages/agent-httpsig-py",
-    "langsmith>=0.16.12",
+    "langsmith>=0.18.2",
     # CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w): fixed in pypdf >=7.2.0.
     "pypdf>=7.4.2",
     # Canonical document extraction. The production image below ships the

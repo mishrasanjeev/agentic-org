@@ -85,7 +85,7 @@ langchain-openai==1.8.11
 # (core/langgraph/checkpoint_postgres.py) is verified against these versions.
 langgraph-checkpoint-postgres==3.3.0
 langgraph-checkpoint==4.4.2
-langsmith==0.16.12
+langsmith==0.18.2
 
 # ─── Google Cloud Platform ───────────────────────────────────────────────────
 google-cloud-storage==2.19.0
