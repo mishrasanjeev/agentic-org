@@ -309,6 +309,18 @@ def _normalise_provider(value: object) -> str | None:
     return clean or None
 
 
+def _llm_timeout_seconds() -> float:
+    from core.config import settings
+
+    return float(getattr(settings, "llm_request_timeout_seconds", 60.0))
+
+
+def _llm_max_retries() -> int:
+    from core.config import settings
+
+    return int(getattr(settings, "llm_max_retries", 2))
+
+
 def _build_ollama_model(model_name: str, temperature: float, max_tokens: int) -> BaseChatModel:
     """Create a ChatOpenAI pointing to the Ollama OpenAI-compatible endpoint."""
     from langchain_openai import ChatOpenAI
@@ -321,6 +333,8 @@ def _build_ollama_model(model_name: str, temperature: float, max_tokens: int) ->
         max_tokens=max_tokens,
         openai_api_key="ollama",  # Ollama doesn't need a real key
         openai_api_base=base_url,
+        request_timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
     )
 
 
@@ -336,6 +350,8 @@ def _build_vllm_model(model_name: str, temperature: float, max_tokens: int) -> B
         max_tokens=max_tokens,
         openai_api_key=os.getenv("VLLM_API_KEY", "vllm"),
         openai_api_base=base_url,
+        request_timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
     )
 
 
@@ -395,6 +411,8 @@ def _build_gemini_model(
     return ChatGoogleGenerativeAI(
         model=model_name,
         google_api_key=api_key,
+        timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
         **generation_config(model_name, temperature, max_tokens, thinking_level),
     )
 
@@ -413,6 +431,8 @@ def _build_anthropic_model(
         temperature=temperature,
         max_tokens=max_tokens,
         anthropic_api_key=api_key,
+        default_request_timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
     )
 
 
@@ -430,6 +450,8 @@ def _build_openai_model(
         temperature=temperature,
         max_tokens=max_tokens,
         openai_api_key=api_key,
+        request_timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
     )
 
 
@@ -475,6 +497,8 @@ def _build_openai_compatible_model(
         max_tokens=max_tokens,
         openai_api_key=resolved.secret,
         openai_api_base=base_url,
+        request_timeout=_llm_timeout_seconds(),
+        max_retries=_llm_max_retries(),
     )
 
 

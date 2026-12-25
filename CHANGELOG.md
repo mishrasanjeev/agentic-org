@@ -2,6 +2,12 @@
 
 ## Unreleased - Release integration fixes
 
+- Add Wave 2 agent resilience controls and DB-outside-network Sagas:
+  - Decouple external catalog/capability evaluation, embedding I/O, and SMTP delivery from open PostgreSQL transactions in UCP checkout/cart handlers (`core/commerce/ucp/handlers.py`, optimistic `revision` CAS), `core/rag/upload_recovery.py`, `core/rag/reindex.py` + `api/v1/knowledge.py`, `core/embeddings_backfill.py`, and `api/v1/sales.py`.
+  - Parallelize webhook/outbox HTTP delivery with bounded `asyncio.Semaphore(8)` and guard TX2 write-backs against stale lease overwrites in `core/commerce/ucp/webhooks.py` and `core/cases/push.py`; parallelize `core/commerce/artifact_freshness.py` sweep and `core/rag/query.py` variant searches; stop retrying non-retryable 4xx `HTTPStatusError` in `core/commerce/c6z_runtime_vertical.py`.
+  - Add configurable LLM timeouts and retries (`AGENTICORG_LLM_REQUEST_TIMEOUT_SECONDS=60`, `AGENTICORG_LLM_MAX_RETRIES=2`) across all six chat model builders in `core/langgraph/llm_factory.py` (preserving Gemini 3.x `generation_config`).
+  - Add opt-in tool execution timeout enforcement (`AGENTICORG_TOOL_TIMEOUT_ENFORCE_ENABLED=false`, `AGENTICORG_TOOL_DEFAULT_TIMEOUT_SECONDS=30`), per-`(tenant, connector)` concurrency bulkheads (`AGENTICORG_TOOL_CONNECTOR_CONCURRENCY_LIMIT=16`), and opt-in tenant-scoped Redis `CircuitBreaker` (`AGENTICORG_CIRCUIT_BREAKER_ENABLED=false`) with `half_open_max`, TTLs, and fail-open Redis error handling.
+  - Gate agentic browser Playwright launches behind shared `_RPA_CAPACITY`, stream-bound `browser_download` against `media_max_upload_bytes`, clamp `browser_rpa_execute` `timeout_s` to `[1, 300]`, share `DOCUMENT_EXTRACTION_CAPACITY` with `api/v1/idp.py`, cache GCP Secret Manager lookups with 5s timeout + async DNS validation in `BaseConnector`, offload `invoice_generator` PDF rendering and GCS upload + `PIIRedactor.aredact()`, bound `ComposioConnectorAdapter` timeout, and add opt-in remote MCP schema caching (`AGENTICORG_REMOTE_MCP_SCHEMA_CACHE_SECONDS=0`).
 - Add 4-tier cognitive memory, multi-agent swarms, protocol streaming, trajectory evals, semantic
   guardrails, encrypted trace vaulting, live cost circuit breaking, and full SDK parity behind
   opt-in flags: hybrid vector + lexical + recency + importance long-term memory recall with

@@ -8420,7 +8420,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "documents.analyse.sensitive.write",
-    "source_line": 97,
+    "source_line": 96,
     "tenant_required": true
   },
   {
@@ -8438,7 +8438,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "documents.read",
-    "source_line": 152,
+    "source_line": 155,
     "tenant_required": true
   },
   {
@@ -8456,7 +8456,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "documents.read",
-    "source_line": 64,
+    "source_line": 63,
     "tenant_required": true
   },
   {
@@ -9410,7 +9410,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.documents.list",
-    "source_line": 1066,
+    "source_line": 1062,
     "tenant_required": true
   },
   {
@@ -9428,7 +9428,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-write",
     "scope": "knowledge.documents.delete",
-    "source_line": 1187,
+    "source_line": 1183,
     "tenant_required": true
   },
   {
@@ -9446,7 +9446,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1855,
+    "source_line": 1851,
     "tenant_required": true
   },
   {
@@ -9464,7 +9464,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1806,
+    "source_line": 1802,
     "tenant_required": true
   },
   {
@@ -9482,7 +9482,7 @@
     "public_exempt_reason": "deployment-smoke-test-no-tenant-data",
     "rate_limit": "healthcheck",
     "scope": "knowledge.health.public",
-    "source_line": 2202,
+    "source_line": 2198,
     "tenant_required": false
   },
   {
@@ -9500,7 +9500,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.stats",
-    "source_line": 1691,
+    "source_line": 1687,
     "tenant_required": true
   },
   {
@@ -9518,7 +9518,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1713,
+    "source_line": 1709,
     "tenant_required": true
   },
   {
@@ -9536,7 +9536,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.upload",
-    "source_line": 1738,
+    "source_line": 1734,
     "tenant_required": true
   },
   {
@@ -9554,7 +9554,7 @@
     "public_exempt_reason": null,
     "rate_limit": "knowledge-search",
     "scope": "knowledge.sensitive.search",
-    "source_line": 1943,
+    "source_line": 1939,
     "tenant_required": true
   },
   {
@@ -9572,7 +9572,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.sensitive.stats",
-    "source_line": 2310,
+    "source_line": 2306,
     "tenant_required": true
   },
   {
@@ -9590,7 +9590,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "knowledge.upload.types.read",
-    "source_line": 608,
+    "source_line": 604,
     "tenant_required": true
   },
   {
@@ -9608,7 +9608,7 @@
     "public_exempt_reason": null,
     "rate_limit": "file-upload",
     "scope": "knowledge.upload",
-    "source_line": 647,
+    "source_line": 643,
     "tenant_required": true
   },
   {
@@ -13442,7 +13442,7 @@
     "public_exempt_reason": null,
     "rate_limit": "bulk-import",
     "scope": "sales.pipeline.sensitive.bulk_import",
-    "source_line": 611,
+    "source_line": 629,
     "tenant_required": true
   },
   {
@@ -13460,7 +13460,7 @@
     "public_exempt_reason": null,
     "rate_limit": "business-metrics-read",
     "scope": "sales.metrics.sensitive.read",
-    "source_line": 531,
+    "source_line": 549,
     "tenant_required": true
   },
   {
@@ -13586,7 +13586,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-inbox-sync",
     "scope": "sales.pipeline.external_action.process_inbox",
-    "source_line": 971,
+    "source_line": 989,
     "tenant_required": true
   },
   {
@@ -13604,7 +13604,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-agent-trigger",
     "scope": "sales.pipeline.external_action.run_followups",
-    "source_line": 772,
+    "source_line": 790,
     "tenant_required": true
   },
   {
@@ -13622,7 +13622,7 @@
     "public_exempt_reason": null,
     "rate_limit": "sales-write",
     "scope": "sales.pipeline.sensitive.seed_demo",
-    "source_line": 890,
+    "source_line": 908,
     "tenant_required": true
   },
   {

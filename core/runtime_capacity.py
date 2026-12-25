@@ -117,3 +117,16 @@ class AsyncCapacityGate:
         finally:
             if release_here:
                 self._release()
+
+
+def _build_document_extraction_capacity() -> AsyncCapacityGate:
+    from core.config import settings
+
+    return AsyncCapacityGate(
+        "document extraction",
+        limit=settings.document_extraction_max_concurrency,
+        queue_timeout_seconds=settings.document_extraction_queue_timeout_seconds,
+    )
+
+
+DOCUMENT_EXTRACTION_CAPACITY = _build_document_extraction_capacity()

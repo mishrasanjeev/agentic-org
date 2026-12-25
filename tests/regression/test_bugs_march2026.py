@@ -550,6 +550,9 @@ class TestIntConn015GetSecretGcp:
         mock_client = MagicMock()
         mock_client.access_secret_version.return_value = mock_response
 
+        from connectors.framework.base_connector import clear_gcp_secret_cache
+
+        clear_gcp_secret_cache()
         with patch(
             "connectors.framework.base_connector._get_sm_client",
             return_value=mock_client,
@@ -558,7 +561,8 @@ class TestIntConn015GetSecretGcp:
             value = instance._get_secret("api_key")
 
         mock_client.access_secret_version.assert_called_once_with(
-            request={"name": "projects/my-proj/secrets/my-secret/versions/latest"}
+            request={"name": "projects/my-proj/secrets/my-secret/versions/latest"},
+            timeout=5.0,
         )
         assert value == "super-secret-value"
 

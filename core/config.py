@@ -1169,6 +1169,17 @@ class Settings(BaseSettings):
     rpa_max_concurrency: int = Field(default=2, ge=1, le=16)
     rpa_queue_timeout_seconds: float = Field(default=5.0, ge=0.1, le=120.0)
 
+    # Wave 2 agent resilience controls: explicit LLM HTTP timeouts, opt-in tool
+    # execution timeout enforcement, per-(tenant, connector) bulkheads, opt-in
+    # Redis circuit breaker, and opt-in remote MCP schema cache (0 = live check).
+    llm_request_timeout_seconds: float = Field(default=60.0, ge=5.0, le=600.0)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    tool_timeout_enforce_enabled: bool = False
+    tool_default_timeout_seconds: float = Field(default=30.0, ge=1.0, le=600.0)
+    tool_connector_concurrency_limit: int = Field(default=16, ge=1, le=256)
+    circuit_breaker_enabled: bool = False
+    remote_mcp_schema_cache_seconds: int = Field(default=0, ge=0, le=300)
+
     # Unified MediaVault, multimodal content blocks, and AG-UI SSE streaming runs.
     # New authenticated endpoints (/api/v1/media/* and /api/v1/agents/{id}/run:stream)
     # are enabled by default behind authentication; behavior changes on existing

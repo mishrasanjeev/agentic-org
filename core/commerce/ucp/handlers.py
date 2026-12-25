@@ -623,7 +623,7 @@ async def get_checkout(
     now = runtime.clock()
     async with get_tenant_session(_tenant(req)) as session:
         row = await _load_session(session, req, merchant, str(session_id), lock=False, protocol=runtime.protocol)
-        rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
+    rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
     return UcpResponse(status=200, body=rendered)
 
 
@@ -632,11 +632,45 @@ async def update_checkout(
 ) -> UcpResponse:
     from core.database import get_tenant_session
 
-    body = _object_body(req)
-    if body.get("id") not in (None, session_id):
+    raw_body = _object_body(req)
+    if raw_body.get("id") not in (None, session_id):
         raise RequestError("id in the body does not match the path")
     now = runtime.clock()
     reads = await _reads(runtime, merchant, negotiated)
+
+    # Phase 1: unlocked read snapshot (no row lock held across external evaluation).
+    async with get_tenant_session(_tenant(req)) as session:
+        snapshot = await _load_session(session, req, merchant, str(session_id), lock=False, protocol=runtime.protocol)
+        frozen = _frozen_error(snapshot, now, negotiated.version, "updated")
+        if frozen is not None:
+            return frozen
+        if _payment_link_outstanding(snapshot):
+            return _protocol_error(
+                409,
+                "invalid_state",
+                "A payment link was issued for this checkout; cancel it and open a new checkout to change it.",
+                negotiated.version,
+            )
+        expected_revision = snapshot.revision
+        previous_state = dict(snapshot.state or {})
+
+    # Phase 2: external catalog/capability evaluation outside any DB transaction.
+    body = raw_body
+    kept: dict[str, Any] = {}
+    if runtime.body_translator is not None:
+        body, kept = runtime.body_translator(previous_state, body)
+    vendor = vendor_member(body)
+    evaluation = await evaluate(
+        resource="checkout",
+        merchant=merchant,
+        negotiated=negotiated,
+        body=body,
+        previous=previous_state,
+        deps=_deps(runtime, merchant, reads),
+        now=now,
+    )
+
+    # Phase 3: short locked CAS write + atomic commerce ledger event.
     async with get_tenant_session(_tenant(req)) as session:
         row = await _load_session(session, req, merchant, str(session_id), lock=True, protocol=runtime.protocol)
         frozen = _frozen_error(row, now, negotiated.version, "updated")
@@ -649,19 +683,13 @@ async def update_checkout(
                 "A payment link was issued for this checkout; cancel it and open a new checkout to change it.",
                 negotiated.version,
             )
-        kept: dict[str, Any] = {}
-        if runtime.body_translator is not None:
-            body, kept = runtime.body_translator(row.state or {}, body)
-        vendor = vendor_member(body)
-        evaluation = await evaluate(
-            resource="checkout",
-            merchant=merchant,
-            negotiated=negotiated,
-            body=body,
-            previous=row.state,
-            deps=_deps(runtime, merchant, reads),
-            now=now,
-        )
+        if row.revision != expected_revision:
+            return _protocol_error(
+                409,
+                "conflict",
+                "The checkout was modified concurrently; reload and retry.",
+                negotiated.version,
+            )
         state = evaluation.state
         state["buyer_authority"] = vendor.get("buyer_authority") or (row.state or {}).get("buyer_authority")
         state["platform"] = (row.state or {}).get("platform")
@@ -684,7 +712,7 @@ async def update_checkout(
             row.id,
             {"status": row.status, "revision": row.revision},
         )
-        rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
+    rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
     return UcpResponse(status=200, body=rendered, recorded=True, resource_id=row.id)
 
 
@@ -707,7 +735,7 @@ async def cancel_checkout(
         await _record(
             session, req, merchant, runtime.events["cancel_checkout"], "success", row.id, {"status": "canceled"}
         )
-        rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
+    rendered = await _render_checkout(runtime, row, merchant, negotiated, now)
     return UcpResponse(status=200, body=rendered, recorded=True, resource_id=row.id)
 
 
@@ -897,34 +925,26 @@ async def _blocked_response(
     return UcpResponse(status=200, body=rendered, outcome=outcome, recorded=True, resource_id=row.id)
 
 
-async def _catalog_recheck(
-    runtime: UcpRuntime, merchant: MerchantUcp, negotiated: Negotiated, row: Any, state: dict[str, Any], now: datetime
-) -> list[dict[str, Any]]:
-    """Complete's check of the stored cart against the shop's catalog as it is now (``catalog_recheck``).
+@dataclass(frozen=True)
+class _CatalogRecheckResult:
+    state: dict[str, Any]
+    status: str
+    currency: str | None
+    messages: list[dict[str, Any]]
 
-    Empty when every item, price and stock still matches. Otherwise the row is
-    re-priced at the current catalog (``incomplete`` when an item is gone or short)
-    and the change messages are returned, so the Complete is refused and the
-    buyer's agent sees the new total before it completes again.
 
-    Loyalty is recomputed from the new total when the Shopify reads are available
-    (the stored membership and forecast are kept when they are not).
-
-    Skipped while an earlier Plural link of the checkout can still be paid: that
-    link's payment must keep matching the cart it was issued for (``cart_hash``),
-    the daily maximum keeps counting it, and the checkout cannot be updated anyway.
-    When the Complete negotiated other capabilities than the stored checkout (a
-    re-evaluation could drop its shipping), the row is set ``incomplete`` instead,
-    so the buyer's agent updates it.
-    """
+async def _compute_catalog_recheck(
+    runtime: UcpRuntime, merchant: MerchantUcp, negotiated: Negotiated, state: dict[str, Any], now: datetime
+) -> _CatalogRecheckResult | None:
+    """Compute Complete's catalog recheck outside any DB transaction."""
     from core.commerce import payment_handoff as ph
     from core.commerce.ucp import catalog_recheck as recheck
 
     if any(ph.payable(record) for record in (state.get("handoff_orders") or {}).values()):
-        return []
+        return None
     found = await recheck.catalog_changes(runtime.catalog_for(merchant), merchant, state)
     if not found:
-        return []
+        return None
     fresh: dict[str, Any] | None = None
     status, currency = "incomplete", None
     if sorted(negotiated.active) == list(state.get("capabilities") or []):
@@ -948,12 +968,27 @@ async def _catalog_recheck(
     if fresh is None:
         # Not rebuilt here: the checkout waits for the buyer's agent to update it.
         fresh = {**state, "messages": [*(state.get("messages") or []), *found]}
-    row.state = fresh
-    row.status = status
-    row.currency = currency or row.currency
+    messages = recheck.not_repeated(found, fresh.get("messages") or [])
+    return _CatalogRecheckResult(state=fresh, status=status, currency=currency, messages=messages)
+
+
+def _apply_catalog_recheck(row: Any, result: _CatalogRecheckResult, now: datetime) -> list[dict[str, Any]]:
+    row.state = result.state
+    row.status = result.status
+    row.currency = result.currency or row.currency
     row.revision = row.revision + 1
     row.updated_at = now
-    return recheck.not_repeated(found, fresh.get("messages") or [])
+    return result.messages
+
+
+async def _catalog_recheck(
+    runtime: UcpRuntime, merchant: MerchantUcp, negotiated: Negotiated, row: Any, state: dict[str, Any], now: datetime
+) -> list[dict[str, Any]]:
+    """Complete's check of the stored cart against the shop's catalog as it is now (``catalog_recheck``)."""
+    result = await _compute_catalog_recheck(runtime, merchant, negotiated, state, now)
+    if result is None:
+        return []
+    return _apply_catalog_recheck(row, result, now)
 
 
 async def complete_checkout(
@@ -983,6 +1018,21 @@ async def complete_checkout(
         runtime, req, merchant, str(session_id), vendor.get("mandate_request"), instruments
     )
     now = runtime.clock()
+
+    # Phase 0: unlocked snapshot + off-TX catalog recheck so external catalog I/O never holds FOR UPDATE.
+    precheck_revision: int | None = None
+    recheck_result: _CatalogRecheckResult | None = None
+    async with get_tenant_session(_tenant(req)) as session:
+        snapshot = await _load_session(session, req, merchant, str(session_id), lock=False, protocol=runtime.protocol)
+        frozen = _frozen_error(snapshot, now, version, "completed")
+        if frozen is not None:
+            return frozen
+        if snapshot.status == "ready_for_complete":
+            precheck_revision = snapshot.revision
+            precheck_state = dict(snapshot.state or {})
+    if precheck_revision is not None:
+        recheck_result = await _compute_catalog_recheck(runtime, merchant, negotiated, precheck_state, now)
+
     decided: Decision | None = None
     decided_revision: int | None = None
     deferred: UcpResponse | None = None
@@ -1003,8 +1053,15 @@ async def complete_checkout(
             return await _blocked(
                 [msg.error("missing", "The checkout is not ready to complete; see its messages.", path="$.status")]
             )
-        changed = await _catalog_recheck(runtime, merchant, negotiated, row, state, now)
-        if changed:
+        if precheck_revision is None or row.revision != precheck_revision:
+            return _protocol_error(
+                409,
+                "conflict",
+                "The checkout was modified concurrently; reload and retry.",
+                version,
+            )
+        if recheck_result is not None:
+            changed = _apply_catalog_recheck(row, recheck_result, now)
             return await _blocked(changed, outcome="refused")
         split_active = negotiated.has(v.SPLIT_PAYMENTS)
         total = int(next(t["amount"] for t in state["totals"] if t["type"] == "total"))
@@ -2154,6 +2211,31 @@ async def _complete_with_handoff(
     event = runtime.events["complete_checkout"]
     now = runtime.clock()
     target = await _handoff_target(req, merchant, settings) if settings is not None else None
+
+    # Phase 0: unlocked snapshot + off-TX catalog recheck so external catalog I/O never holds FOR UPDATE.
+    precheck_revision: int | None = None
+    recheck_result: _CatalogRecheckResult | None = None
+    if settings is not None and target is not None and target.problem is None:
+        async with get_tenant_session(_tenant(req)) as session:
+            snapshot = await _load_session(session, req, merchant, session_id, lock=False, protocol=runtime.protocol)
+            frozen = _frozen_error(snapshot, now, version, "completed")
+            if frozen is not None:
+                return frozen
+            snap_state = dict(snapshot.state or {})
+            active_snap = ph.active_handoff(snap_state, now)
+            if not (snapshot.status == "requires_escalation" and active_snap is not None):
+                snap_reissue = snapshot.status == "requires_escalation" and isinstance(
+                    snap_state.get("handoff"), Mapping
+                )
+                if snapshot.status == "ready_for_complete" or snap_reissue:
+                    if snap_reissue:
+                        ph.clear_handoff(snap_state, "expired")
+                    if not snap_reissue or not msg.has_errors(snap_state.get("messages") or []):
+                        precheck_revision = snapshot.revision
+                        precheck_state = snap_state
+        if precheck_revision is not None:
+            recheck_result = await _compute_catalog_recheck(runtime, merchant, negotiated, precheck_state, now)
+
     cart_url: str | None = None
     decided: Decision | None = None
     decided_revision = 0
@@ -2206,8 +2288,15 @@ async def _complete_with_handoff(
                 )
         if target.problem is not None:
             return await _blocked([msg.error(target.problem, target.message, severity="unrecoverable")])
-        changed = await _catalog_recheck(runtime, merchant, negotiated, row, state, now)
-        if changed:
+        if precheck_revision is None or row.revision != precheck_revision:
+            return _protocol_error(
+                409,
+                "conflict",
+                "The checkout was modified concurrently; reload and retry.",
+                version,
+            )
+        if recheck_result is not None:
+            changed = _apply_catalog_recheck(row, recheck_result, now)
             return await _blocked(changed, outcome="refused")
         if settings.mode == ph.MODE_SHOPIFY_CART:
             cart_url = ph.shopify_cart_url(target.shop_domain, state.get("line_items") or [])
@@ -2877,30 +2966,47 @@ async def update_cart(
         raise RequestError("id in the body does not match the path")
     now = runtime.clock()
     reads = await _reads(runtime, merchant, negotiated)
+
+    # Phase 1: unlocked read snapshot (no row lock held across external evaluation).
+    async with get_tenant_session(_tenant(req)) as session:
+        snapshot = await _load_cart(session, req, merchant, str(cart_id), lock=False)
+        expected_revision = snapshot.revision
+        previous_state = dict(snapshot.state or {})
+
+    # Phase 2: external evaluation outside any DB transaction.
+    evaluation = await evaluate(
+        resource="cart",
+        merchant=merchant,
+        negotiated=negotiated,
+        body=body,
+        previous=previous_state,
+        deps=_deps(runtime, merchant, reads),
+        now=now,
+    )
+
+    # Phase 3: short locked CAS write + atomic commerce ledger event.
     async with get_tenant_session(_tenant(req)) as session:
         row = await _load_cart(session, req, merchant, str(cart_id), lock=True)
-        evaluation = await evaluate(
-            resource="cart",
-            merchant=merchant,
-            negotiated=negotiated,
-            body=body,
-            previous=row.state,
-            deps=_deps(runtime, merchant, reads),
-            now=now,
-        )
+        if row.revision != expected_revision:
+            return _protocol_error(
+                409,
+                "conflict",
+                "The cart was modified concurrently; reload and retry.",
+                negotiated.version,
+            )
         row.state = evaluation.state
         row.currency = evaluation.currency
         row.revision = row.revision + 1
         row.updated_at = now
         await _record(session, req, merchant, EVENTS["update_cart"], "success", row.id, {"revision": row.revision})
-        rendered = render_cart(
-            policies=await _policies(runtime, merchant, negotiated),
-            cart_id=row.id,
-            state=row.state,
-            negotiated=negotiated,
-            merchant=merchant,
-            expires_at=row.expires_at,
-        )
+    rendered = render_cart(
+        policies=await _policies(runtime, merchant, negotiated),
+        cart_id=row.id,
+        state=row.state,
+        negotiated=negotiated,
+        merchant=merchant,
+        expires_at=row.expires_at,
+    )
     return UcpResponse(status=200, body=rendered, recorded=True, resource_id=row.id)
 
 
@@ -2916,14 +3022,14 @@ async def cancel_cart(
         row.revision = row.revision + 1
         row.updated_at = now
         await _record(session, req, merchant, EVENTS["cancel_cart"], "success", row.id, {"status": "canceled"})
-        rendered = render_cart(
-            policies=await _policies(runtime, merchant, negotiated),
-            cart_id=row.id,
-            state=row.state,
-            negotiated=negotiated,
-            merchant=merchant,
-            expires_at=row.expires_at,
-        )
+    rendered = render_cart(
+        policies=await _policies(runtime, merchant, negotiated),
+        cart_id=row.id,
+        state=row.state,
+        negotiated=negotiated,
+        merchant=merchant,
+        expires_at=row.expires_at,
+    )
     return UcpResponse(status=200, body=rendered, recorded=True, resource_id=row.id)
 
 

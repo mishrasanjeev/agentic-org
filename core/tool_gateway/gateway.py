@@ -88,16 +88,19 @@ class ToolGateway:
         rate_limiter: RateLimiter | None = None,
         idempotency_store: IdempotencyStore | None = None,
         audit_logger: AuditLogger | None = None,
+        circuit_breaker: Any | None = None,
     ):
         self.rate_limiter = rate_limiter
         self.idempotency = idempotency_store
         self.audit = audit_logger
+        self.circuit_breaker = circuit_breaker
         # P1.3: Cache keyed by (tenant_id, connector_name) to prevent
         # cross-tenant credential confusion. Per-key asyncio.Lock prevents
         # races when concurrent requests load the same connector.
         self._connectors: dict[tuple[str, str | None, str], Any] = {}
         self._connector_locks: dict[tuple[str, str | None, str], asyncio.Lock] = {}
-        self._global_lock = asyncio.Lock()  # protects _connector_locks dict itself
+        self._bulkheads: dict[tuple[str, str], asyncio.Semaphore] = {}
+        self._global_lock = asyncio.Lock()  # protects _connector_locks and _bulkheads
 
     def register_connector(
         self,
@@ -125,6 +128,23 @@ class ToolGateway:
             if key not in self._connector_locks:
                 self._connector_locks[key] = asyncio.Lock()
             return self._connector_locks[key]
+
+    async def _get_connector_bulkhead(
+        self,
+        tenant_id: str,
+        connector_name: str,
+    ) -> asyncio.Semaphore:
+        """Get or create a bounded per-(tenant, connector) concurrency semaphore."""
+        key = (tenant_id, connector_name)
+        limit = max(1, int(getattr(settings, "tool_connector_concurrency_limit", 16)))
+        async with self._global_lock:
+            sem = self._bulkheads.get(key)
+            if sem is None:
+                if len(self._bulkheads) >= 2048:
+                    self._bulkheads.pop(next(iter(self._bulkheads)))
+                sem = asyncio.Semaphore(limit)
+                self._bulkheads[key] = sem
+            return sem
 
     @_records_tool_call
     async def execute(
@@ -478,21 +498,46 @@ class ToolGateway:
                 await _release_reservation()
                 return {"error": {"code": "E1005", "message": f"Connector not found: {connector_name}"}}
 
+            # Wave 2: opt-in per-(tenant, connector) circuit breaker.
+            cb = self.circuit_breaker if getattr(settings, "circuit_breaker_enabled", False) else None
+            if cb is not None and not await cb.can_execute(connector_name, tenant_id=tenant_id):
+                await _release_reservation()
+                return {
+                    "error": {
+                        "code": "E1008",
+                        "message": f"Circuit breaker open for connector: {connector_name}",
+                    }
+                }
+
             # Execute with RAW params — connectors need the real values
             # (account numbers, emails, identifiers) to perform the business
             # action. The audit row below carries only their digests.
-            dispatched = True
-            if registry_check is not None and registry_check.registration is not None:
-                # The registered envelope: a timeout, an output cap, the output schema, untrusted output.
-                result = await tool_registry.enveloped(
-                    registry_check.registration,
-                    lambda: connector.execute_tool(tool_name, params),
-                    tenant_id=tenant_id,
-                    agent_id=agent_id,
-                )
-            else:
-                result = await connector.execute_tool(tool_name, params)
+            bulkhead = await self._get_connector_bulkhead(tenant_id, connector_name)
+            async with bulkhead:
+                dispatched = True
+                if registry_check is not None and registry_check.registration is not None:
+                    # The registered envelope: a timeout, an output cap, the output schema, untrusted output.
+                    result = await tool_registry.enveloped(
+                        registry_check.registration,
+                        lambda: connector.execute_tool(tool_name, params),
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                    )
+                elif getattr(settings, "tool_timeout_enforce_enabled", False):
+                    timeout_s = float(getattr(settings, "tool_default_timeout_seconds", 30.0))
+                    result = await asyncio.wait_for(
+                        connector.execute_tool(tool_name, params),
+                        timeout=timeout_s,
+                    )
+                else:
+                    result = await connector.execute_tool(tool_name, params)
             latency_ms = int((time.monotonic() - start_time) * 1000)
+
+            if cb is not None:
+                if isinstance(result, dict) and result.get("error"):
+                    await cb.record_failure(connector_name, tenant_id=tenant_id)
+                else:
+                    await cb.record_success(connector_name, tenant_id=tenant_id)
 
             # 5. Store idempotency result (unmasked — it's server-side).
             # An error payload is not a completed side effect: release the
@@ -534,6 +579,8 @@ class ToolGateway:
         # enterprise-gate: broad-except-ok reason=tool-execution-boundary-returns-explicit-error-result
         except Exception as e:
             latency_ms = int((time.monotonic() - start_time) * 1000)
+            if getattr(settings, "circuit_breaker_enabled", False) and self.circuit_breaker is not None and dispatched:
+                await self.circuit_breaker.record_failure(connector_name, tenant_id=tenant_id)
             if isinstance(e, TimeoutError) and dispatched:
                 await _mark_indeterminate()
             else:

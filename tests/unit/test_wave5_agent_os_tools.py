@@ -527,9 +527,16 @@ async def test_agentic_browser_ssrf_cobrowse_vault_and_download(monkeypatch: pyt
     assert no_pw_act["error"] == "playwright_unavailable"
 
     # browser_download -> MediaVault ArtifactBlock
-    dl_resp = MagicMock(status_code=200, content=b"%PDF-1.4 invoice", headers={"content-type": "application/pdf"})
+    async def _aiter_pdf():
+        yield b"%PDF-1.4 invoice"
+
+    dl_resp = MagicMock(status_code=200, headers={"content-type": "application/pdf"})
+    dl_resp.aiter_bytes = _aiter_pdf
+    dl_stream_cm = AsyncMock()
+    dl_stream_cm.__aenter__.return_value = dl_resp
+    dl_stream_cm.__aexit__.return_value = False
     dl_client = AsyncMock()
-    dl_client.get.return_value = dl_resp
+    dl_client.stream = MagicMock(return_value=dl_stream_cm)
     dl_client.__aenter__.return_value = dl_client
     dl_client.__aexit__.return_value = False
     stored_dl = SimpleNamespace(

@@ -258,9 +258,12 @@ async def retrieve(
         trace.add("decision", action="accept", reason=reason if not weak else f"{reason}; no variants")
         return first, trace
     trace.add("decision", action="expand", reason=reason)
+    import asyncio
+
+    variant_results = await asyncio.gather(*(search(variant) for variant in planned.variants))
     lists = [first]
-    for variant in planned.variants:
-        hits = list(await search(variant))
+    for variant, raw_hits in zip(planned.variants, variant_results, strict=True):
+        hits = list(raw_hits)
         trace.add("search", query=variant, hits=len(hits), best=_best(hits, score_of))
         lists.append(hits)
     fused = fuse(lists, top_k, key=key, rescore=rescore)

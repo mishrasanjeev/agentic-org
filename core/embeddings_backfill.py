@@ -249,28 +249,29 @@ async def run(
     while True:
         async with get_tenant_session(tenant_id) as session:
             batch = await _fetch_batch(session, tenant_id, batch_size)
-            if not batch:
-                break
-            ids = [row[0] for row in batch]
-            texts = [row[1] for row in batch]
-            try:
-                vectors = embed_with(TARGET_MODEL, texts)
-            # enterprise-gate: broad-except-ok reason=embedding-backfill-failure-returns-nonzero-exit
-            except Exception as exc:
-                logger.exception("backfill_embed_failed", error=str(exc))
-                # Surfacing the first failure is more useful than
-                # silently skipping — operators can fix the bad row
-                # (or pin its tenant) and re-run.
-                return 1
+        if not batch:
+            break
+        ids = [row[0] for row in batch]
+        texts = [row[1] for row in batch]
+        try:
+            vectors = await asyncio.to_thread(embed_with, TARGET_MODEL, texts)
+        # enterprise-gate: broad-except-ok reason=embedding-backfill-failure-returns-nonzero-exit
+        except Exception as exc:
+            logger.exception("backfill_embed_failed", error=str(exc))
+            # Surfacing the first failure is more useful than
+            # silently skipping — operators can fix the bad row
+            # (or pin its tenant) and re-run.
+            return 1
+        async with get_tenant_session(tenant_id) as session:
             await _write_batch(session, ids, vectors)
-            written += len(ids)
-            elapsed = time.monotonic() - started
-            rate = written / elapsed if elapsed > 0 else 0.0
-            print(
-                f"  batch wrote {len(ids)} rows  "
-                f"(total={written}/{pending}, "
-                f"rate={rate:.1f} rows/s)"
-            )
+        written += len(ids)
+        elapsed = time.monotonic() - started
+        rate = written / elapsed if elapsed > 0 else 0.0
+        print(
+            f"  batch wrote {len(ids)} rows  "
+            f"(total={written}/{pending}, "
+            f"rate={rate:.1f} rows/s)"
+        )
     return 0
 
 

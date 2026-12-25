@@ -282,15 +282,21 @@ async def _upload_pdf(tenant_id: uuid.UUID, invoice_number: str, data: bytes) ->
         return f"gs://{bucket_name}/{key}"
 
     try:
+        import asyncio
+
         from google.cloud import storage
 
         if not bucket_name:
             raise RuntimeError("AGENTICORG_INVOICE_BUCKET not set")
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(key)
-        blob.upload_from_string(data, content_type="application/pdf")
-        return f"gs://{bucket_name}/{key}"
+
+        def _upload_sync() -> str:
+            client = storage.Client()
+            bucket = client.bucket(bucket_name)
+            blob = bucket.blob(key)
+            blob.upload_from_string(data, content_type="application/pdf")
+            return f"gs://{bucket_name}/{key}"
+
+        return await asyncio.wait_for(asyncio.to_thread(_upload_sync), timeout=15.0)
     # enterprise-gate: broad-except-ok reason=invoice-upload-failure-leaves-empty-pdf-url-not-success-url
     except Exception:
         logger.debug("invoice_gcs_upload_skipped")
@@ -375,7 +381,10 @@ async def generate_invoices_for_period(
                 skipped += 1
                 continue
 
-            pdf_bytes = _render_pdf(
+            import asyncio
+
+            pdf_bytes = await asyncio.to_thread(
+                _render_pdf,
                 invoice_number=invoice_number,
                 tenant_name=tenant.name,
                 period_start=start,

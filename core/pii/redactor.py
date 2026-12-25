@@ -416,6 +416,14 @@ class PIIRedactor:
             logger.debug("pii_redacted", entities_found=len(token_map))
         return text, token_map
 
+    async def aredact(self, text: str) -> tuple[str, dict[str, str]]:
+        """Async wrapper offloading Presidio/spaCy NER redaction to a worker thread."""
+        import asyncio
+
+        if not text:
+            return text, {}
+        return await asyncio.to_thread(self.redact, text)
+
     def find_entities(self, text: str, entities: list[str]) -> list[tuple[int, int, str]]:
         """``(start, end, entity_type)`` spans the NLP analyser finds, regardless of mode.
 

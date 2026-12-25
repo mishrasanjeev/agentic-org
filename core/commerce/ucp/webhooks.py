@@ -426,7 +426,25 @@ class OrderWebhookDispatcher:
                     row.status, row.dead_lettered_at, row.last_error = "dead_lettered", now, "subscription_disabled"
                     report.dead_lettered += 1
                     continue
-                keys = await decrypt_keys(sub) if sub.scheme == "acp_hmac" else []
+                if sub.scheme == "acp_hmac":
+                    try:
+                        keys = await decrypt_keys(sub)
+                    # enterprise-gate: broad-except-ok reason=decrypt-failure-dead-letters-row-continues-to-next
+                    except Exception as exc:
+                        row.status, row.dead_lettered_at, row.last_error = (
+                            "dead_lettered",
+                            now,
+                            "signing_key_unreadable",
+                        )
+                        report.dead_lettered += 1
+                        logger.warning(
+                            "ucp_order_webhook_decrypt_failed",
+                            delivery_id=str(row.id),
+                            error=type(exc).__name__,
+                        )
+                        continue
+                else:
+                    keys = []
                 keys.sort(key=lambda k: k.key_id != sub.active_key_id)
                 leased.append(
                     {
@@ -447,17 +465,24 @@ class OrderWebhookDispatcher:
                 )
         if not leased:
             return report
-        results = []
+        sem = asyncio.Semaphore(8)
+
+        async def _deliver_one(
+            client: httpx.AsyncClient, item: Mapping[str, Any]
+        ) -> tuple[Mapping[str, Any], str, int | None]:
+            async with sem:
+                error, status_code = await self._send(client, item, tenant_id)
+                return item, error, status_code
+
         async with httpx.AsyncClient(
             transport=self.transport_factory(), timeout=self.settings.timeout_seconds, follow_redirects=False
         ) as client:
-            for item in leased:
-                results.append((item, *(await self._send(client, item, tenant_id))))
+            results = list(await asyncio.gather(*(_deliver_one(client, item) for item in leased)))
         finished = self.clock()
         async with self.session_factory(tenant_id) as session:
             for item, error, status_code in results:
                 row = await session.get(CommerceOrderWebhookDeliveryRow, item["id"])
-                if row is None:
+                if row is None or row.status != "pending" or row.attempts != item["attempts"]:
                     continue
                 row.last_status_code = status_code
                 row.updated_at = finished

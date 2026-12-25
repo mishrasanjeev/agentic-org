@@ -664,6 +664,12 @@ class ShopifyAdminGraphQLClient:
                         )
                         response.raise_for_status()
                         break
+                    except httpx.HTTPStatusError as exc:
+                        status_code = exc.response.status_code
+                        retryable = status_code in {408, 429} or status_code >= 500
+                        if not retryable or attempt + 1 >= self._retry_attempts:
+                            raise
+                        await asyncio.sleep(self._retry_backoff_seconds * (2**attempt))
                     except httpx.HTTPError:
                         if attempt + 1 >= self._retry_attempts:
                             raise

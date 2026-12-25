@@ -134,11 +134,22 @@ class ComposioConnectorAdapter(BaseConnector):
                 }
                 if self._entity_id:
                     call_kwargs["entity_id"] = self._entity_id
-                result = await asyncio.to_thread(
-                    self._composio_toolset.execute_action,
-                    **call_kwargs,
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._composio_toolset.execute_action,
+                        **call_kwargs,
+                    ),
+                    timeout=max(0.05, self.timeout_ms / 1000.0),
                 )
                 return {"success": True, "data": result}
+            except TimeoutError:
+                logger.warning(
+                    "composio_execute_timeout",
+                    app=app_name,
+                    action=action_name,
+                    timeout_ms=self.timeout_ms,
+                )
+                return {"error": f"Composio action timed out after {self.timeout_ms}ms"}
             # enterprise-gate: broad-except-ok reason=composio-action-failure-returns-explicit-error
             except Exception as exc:
                 logger.error(
