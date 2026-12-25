@@ -2,11 +2,12 @@
 """Walk an application's HTTP routes the same way on every supported FastAPI release.
 
 FastAPI 0.141 and later keep included routers lazy: ``app.routes`` holds
-``_IncludedRouter`` entries whose ``effective_candidates`` carry each route's
-full path, methods and endpoint. Older releases list ``APIRoute`` objects
-directly. A flat ``for route in app.routes`` therefore finds no API route on the
-pinned release, and a route-table assertion written that way passes or fails
-depending on the installed FastAPI.
+``_IncludedRouter`` entries whose ``effective_route_contexts`` (and on earlier
+0.141+ releases ``effective_candidates``) carry each route's full path,
+methods and endpoint. Older releases list ``APIRoute`` objects directly. A flat
+``for route in app.routes`` therefore finds no API route on the pinned release,
+and a route-table assertion written that way passes or fails depending on the
+installed FastAPI.
 """
 
 from __future__ import annotations
@@ -28,7 +29,10 @@ class HttpRoute:
 
 def _walk(routes: Iterable[Any]) -> Iterator[Any]:
     for route in routes:
-        if hasattr(route, "effective_candidates"):
+        if hasattr(route, "effective_route_contexts"):
+            contexts = route.effective_route_contexts
+            yield from _walk(contexts() if callable(contexts) else contexts)
+        elif hasattr(route, "effective_candidates"):
             candidates = route.effective_candidates
             yield from _walk(candidates() if callable(candidates) else candidates)
         else:

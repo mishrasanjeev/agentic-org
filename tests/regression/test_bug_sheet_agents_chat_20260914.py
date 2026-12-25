@@ -320,7 +320,10 @@ class TestChatScopeFamily:
 
         def walk(routes):
             for r in routes:
-                if hasattr(r, "effective_candidates"):
+                if hasattr(r, "effective_route_contexts"):
+                    contexts = r.effective_route_contexts
+                    yield from walk(contexts() if callable(contexts) else contexts)
+                elif hasattr(r, "effective_candidates"):
                     cands = r.effective_candidates
                     yield from walk(cands() if callable(cands) else cands)
                 else:
