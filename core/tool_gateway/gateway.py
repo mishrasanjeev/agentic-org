@@ -527,7 +527,7 @@ class ToolGateway:
             cleanup = _mark_indeterminate() if dispatched else _release_reservation()
             try:
                 await asyncio.shield(cleanup)
-            # enterprise-gate: broad-except-ok reason=best-effort-idempotency-cleanup-during-task-cancellation
+            # enterprise-gate: broad-except-ok reason=logs-store-failure-and-reraises-cancellation
             except Exception:
                 logger.warning("idempotency_cancel_cleanup_failed", connector=connector_name, tool=tool_name)
             raise
