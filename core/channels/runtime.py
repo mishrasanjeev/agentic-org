@@ -7,7 +7,9 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,6 +27,59 @@ from core.models.channel import ChannelBinding, ChannelDelivery, ChannelSenderLi
 from core.models.user import User
 from core.ownership import caller_from_request
 from core.rbac import get_scopes_for_role
+
+_ACTIVE_WORKFLOW_STATUSES = frozenset({"queued", "running", "pending"})
+
+
+def _channel_execution_budget_seconds() -> float:
+    """Return a channel execution timeout strictly below Celery's soft_time_limit."""
+    from core.config import settings
+
+    configured = int(getattr(settings, "channel_execution_timeout_seconds", 480) or 480)
+    try:
+        celery_soft = int(os.getenv("AGENTICORG_CELERY_SOFT_TIME_LIMIT_SECONDS", "600"))
+    except ValueError:
+        celery_soft = 600
+    safe_celery_cap = max(30, celery_soft - 60)
+    return float(max(30, min(configured, safe_celery_cap)))
+
+
+async def _wait_for_durable_workflow_run(
+    tenant_id: uuid.UUID,
+    run_id: uuid.UUID,
+    *,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    """Poll a Celery-dispatched WorkflowRun using short DB sessions until completion."""
+    from core.config import settings
+    from core.models.workflow import WorkflowRun
+
+    base_interval = float(getattr(settings, "channel_workflow_poll_interval_seconds", 0.5) or 0.5)
+    interval = max(0.05, min(base_interval, 2.0))
+    deadline = time.monotonic() + max(0.1, timeout_seconds)
+
+    while True:
+        async with get_tenant_session(tenant_id) as session:
+            run = await session.scalar(
+                select(WorkflowRun).where(
+                    WorkflowRun.tenant_id == tenant_id,
+                    WorkflowRun.id == run_id,
+                )
+            )
+        if run is None:
+            raise ChannelError("workflow_result_unavailable")
+        if run.status not in _ACTIVE_WORKFLOW_STATUSES:
+            return {
+                "run_id": str(run.id),
+                "status": run.status,
+                "result": run.result,
+                "error": bool(run.error),
+            }
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"durable workflow run {run_id} did not finish within {timeout_seconds:.1f}s")
+        await asyncio.sleep(min(interval, remaining))
+        interval = min(interval * 1.5, 2.0)
 
 
 async def seal(value: Any, tenant_id: uuid.UUID) -> str:
@@ -496,6 +551,7 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                 payload["context"] = await _recent_answer_context(
                     binding, receipt, message, conversation_scope, conversation_credentials
                 )
+            exec_budget = _channel_execution_budget_seconds()
             with insights_entrypoint("channel"):
                 result = await asyncio.wait_for(
                     run_agent(
@@ -506,13 +562,14 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                         get_user_domains(request),
                         caller_from_request(request),
                     ),
-                    timeout=1800,
+                    timeout=exec_budget,
                 )
         else:
             if user.role != "admin":
                 raise ChannelError("workflow_channel_requires_admin")
             from api.v1.workflows import WorkflowRunTrigger, run_workflow
 
+            exec_budget = _channel_execution_budget_seconds()
             background = BackgroundTasks()
             result = await run_workflow(
                 binding.target_id,
@@ -521,19 +578,35 @@ async def dispatch_one(tenant_id: uuid.UUID, binding_id: uuid.UUID) -> str:
                 WorkflowRunTrigger(payload={"input": task_text, "channel": binding.provider}),
                 str(tenant_id),
             )
-            await asyncio.wait_for(background(), timeout=1800)
-            from core.models.workflow import WorkflowRun
+            run_uuid = uuid.UUID(result["run_id"])
+            if background.tasks:
+                await asyncio.wait_for(background(), timeout=exec_budget)
+                from core.models.workflow import WorkflowRun
 
-            async with get_tenant_session(tenant_id) as session:
-                run = await session.scalar(
-                    select(WorkflowRun).where(
-                        WorkflowRun.tenant_id == tenant_id,
-                        WorkflowRun.id == uuid.UUID(result["run_id"]),
+                async with get_tenant_session(tenant_id) as session:
+                    run = await session.scalar(
+                        select(WorkflowRun).where(
+                            WorkflowRun.tenant_id == tenant_id,
+                            WorkflowRun.id == run_uuid,
+                        )
                     )
+                    if run is None:
+                        raise ChannelError("workflow_result_unavailable")
+                    result = {
+                        "run_id": str(run.id),
+                        "status": run.status,
+                        "result": run.result,
+                        "error": bool(run.error),
+                    }
+            else:
+                # Durable workflow dispatch queued the run on Celery instead of
+                # populating FastAPI BackgroundTasks: poll Postgres in short
+                # sessions until the worker completes or the bounded budget expires.
+                result = await _wait_for_durable_workflow_run(
+                    tenant_id,
+                    run_uuid,
+                    timeout_seconds=exec_budget,
                 )
-                if run is None:
-                    raise ChannelError("workflow_result_unavailable")
-                result = {"run_id": str(run.id), "status": run.status, "result": run.result, "error": bool(run.error)}
         sealed_result = await seal(result, tenant_id)
         status, error_code = execution_status(result)
     except (HTTPException, ChannelError, TimeoutError) as exc:

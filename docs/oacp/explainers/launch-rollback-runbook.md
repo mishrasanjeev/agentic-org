@@ -75,6 +75,11 @@ set the value, redeploy (settings are read at start-up), and unset it once the c
 | `AGENTICORG_A2A_SCHEME_AGENT_IDS` | Empty | AgenticOrg's own scheme agent ids in the A2A agent card. | Empty: the card is unchanged. |
 | mcp-server `AGENTICORG_UCP_PROFILE_URL`, `AGENTICORG_UCP_AGENT_PROFILE` | Unset (no UCP tools) | Set per MCP installation to the merchant's `https://<serving host>/.well-known/ucp` and the platform profile URL. | Unset: no UCP tools are registered at the next start. |
 | Merchant `provider_policy.arbiter.escalate_to_human` | `false` | Optional: copies a refusal into `hitl_queue` (needs `review_agent_id`); never changes or delays an outcome. | `false`. |
+| `AGENTICORG_DB_SESSION_TIMEOUTS_ENABLED` | Off (`false`) | Set via `DEPLOY_DB_SESSION_TIMEOUTS=true`: enforces Postgres `statement_timeout` (30s), `lock_timeout` (10s), and `idle_in_transaction_session_timeout` (60s) on every asyncpg connection. | `false` and redeploy. |
+| `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED` | Off (`false`) | Set via `DEPLOY_DURABLE_WORKFLOW_DISPATCH=true` once the Celery worker drains `workflows`, `webhooks-outbox`, `agents-interactive`, `agents-long`, `rpa-browser`, `idp-ocr` (`scripts/run_worker.py` consumes all of them by default with `--concurrency=4`, `--max-tasks-per-child=200`, `--max-memory-per-child=524288`). Routes workflow triggers, HITL resumes, governed case investigations, provider webhook re-queries, and approval feedback learning through Celery instead of in-process `BackgroundTasks`. | `false` and redeploy. |
+| `AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED` | Off (`false`) | Set via `DEPLOY_STREAMING_REDIS_REPLAY=true` once Redis is reachable from API and worker pods to enable replayable SSE event buffers (`Last-Event-ID`). | `false` and redeploy. |
+| `AGENTICORG_LANGGRAPH_CHECKPOINTER` | `memory` | Set via `DEPLOY_LANGGRAPH_CHECKPOINTER=postgres` (after verifying Postgres checkpoint tables) so paused HITL LangGraph interrupts survive pod restarts (`compiled.aget_state`). | `memory` and redeploy. |
+| `AGENTICORG_TOOL_TIMEOUT_ENFORCE_ENABLED` / `AGENTICORG_CIRCUIT_BREAKER_ENABLED` | Off (`false`) | Opt-in ToolGateway per-tool default timeout enforcement (`30s`) and tenant-scoped Redis circuit breaker (`socket_timeout=2.0`, fail-open on Redis outage). | `false` and redeploy. |
 
 ## Staging-Equivalent Run
 

@@ -359,9 +359,24 @@ async def receive_provider_event(
             requery=schedule,
             now=runtime.clock(),
         )
+        from core.tasks.case_push_tasks import requery_provider_event
+        from core.tasks.workflow_tasks import dispatch_durable_or_fallback
+
         requery = await _requery_in_background(runtime)
         for scheduled_requery in scheduled:
-            background.add_task(requery, scheduled_requery)
+            await dispatch_durable_or_fallback(
+                background_tasks=background,
+                celery_task=requery_provider_event,
+                celery_args=(
+                    str(scheduled_requery.tenant_id),
+                    scheduled_requery.case_ref,
+                    scheduled_requery.actor,
+                    scheduled_requery.reason,
+                ),
+                fallback_fn=requery,
+                fallback_args=(scheduled_requery,),
+                task_label="requery_provider_event",
+            )
         logger.info("provider_event_accepted_for_processing", outcome=receipt.outcome, requeried=len(receipt.requeried))
     except CaseError as exc:
         # One answer for every refusal: an unauthenticated caller learns nothing about the tenant,

@@ -966,6 +966,11 @@ class Settings(BaseSettings):
     # BackgroundTasks so pod restarts cannot strand active runs. Off by default.
     # Env: AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED.
     durable_workflow_dispatch_enabled: bool = False
+    # Maximum wall-clock seconds a channel delivery waits for an agent or
+    # workflow run before marking the delivery needs_review. Always clamped
+    # below Celery's soft_time_limit so the worker is never hard-SIGKILLed.
+    channel_execution_timeout_seconds: int = 480
+    channel_workflow_poll_interval_seconds: float = 0.5
     # Residency enforcement: refuse providers and destinations outside the
     # tenant's data region unless attested. Off by default; the authority
     # flag ``residency.enforce`` turns it on per tenant, this switch for the

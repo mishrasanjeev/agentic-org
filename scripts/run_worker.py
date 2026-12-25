@@ -30,7 +30,13 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-DEFAULT_QUEUES = "celery,reports,maintenance,workflows,delivery,rpa"
+DEFAULT_QUEUES = (
+    "celery,reports,maintenance,workflows,delivery,rpa,"
+    "agents-interactive,agents-long,rpa-browser,idp-ocr,webhooks-outbox"
+)
+DEFAULT_CONCURRENCY = 4
+DEFAULT_MAX_TASKS_PER_CHILD = 200
+DEFAULT_MAX_MEMORY_PER_CHILD_KB = 524288  # 512 MiB per prefork child
 
 
 # Celery's default pool is prefork: tasks run in forked children, and a counter a child
@@ -72,9 +78,47 @@ def _serve_health() -> None:
     server.serve_forever()
 
 
-def _run_celery_worker() -> int:
-    queues = os.environ.get("CELERY_QUEUES", DEFAULT_QUEUES)
+def _parse_non_negative_int(raw: str | None, default: int, *, minimum: int = 0) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, parsed)
 
+
+def build_celery_worker_argv(env: dict[str, str] | os._Environ[str] | None = None) -> list[str]:
+    """Build deterministic Celery worker CLI argv with bounded concurrency and recycling."""
+    source = os.environ if env is None else env
+    queues = source.get("CELERY_QUEUES", DEFAULT_QUEUES)
+    concurrency = _parse_non_negative_int(source.get("CELERY_CONCURRENCY"), DEFAULT_CONCURRENCY, minimum=1)
+    max_tasks = _parse_non_negative_int(source.get("CELERY_MAX_TASKS_PER_CHILD"), DEFAULT_MAX_TASKS_PER_CHILD)
+    max_mem_kb = _parse_non_negative_int(
+        source.get("CELERY_MAX_MEMORY_PER_CHILD_KB"),
+        DEFAULT_MAX_MEMORY_PER_CHILD_KB,
+    )
+
+    argv = [
+        "celery",
+        "-A",
+        "core.tasks.celery_app",
+        "worker",
+        "--loglevel=info",
+        "--without-gossip",  # smaller mem footprint for single-replica setups
+        "--without-mingle",
+        f"--concurrency={concurrency}",
+        "-Q",
+        queues,
+    ]
+    if max_tasks > 0:
+        argv.append(f"--max-tasks-per-child={max_tasks}")
+    if max_mem_kb > 0:
+        argv.append(f"--max-memory-per-child={max_mem_kb}")
+    return argv
+
+
+def _run_celery_worker() -> int:
     # Importing the celery_app first makes any task-import error visible
     # in the container logs immediately, instead of after Celery's own
     # later registration step. Faster failure = faster rollback.
@@ -83,17 +127,7 @@ def _run_celery_worker() -> int:
     from celery.__main__ import main as celery_main  # noqa: PLC0415
 
     # Inject the equivalent CLI ``celery -A core.tasks.celery_app worker ...``.
-    sys.argv = [
-        "celery",
-        "-A",
-        "core.tasks.celery_app",
-        "worker",
-        "--loglevel=info",
-        "--without-gossip",  # smaller mem footprint for single-replica setups
-        "--without-mingle",
-        "-Q",
-        queues,
-    ]
+    sys.argv = build_celery_worker_argv()
     return celery_main()
 
 

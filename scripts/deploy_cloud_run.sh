@@ -45,6 +45,13 @@ HEALTH_URL="${HEALTH_URL:-https://app.agenticorg.ai/api/v1/health}"
 API_HEALTH_PATH="${API_HEALTH_PATH:-/api/v1/health}"
 PROD_BRANCH="${PROD_BRANCH:-origin/main}"
 TRAFFIC_MODE="${TRAFFIC_MODE:-latest}"
+# Explicit Cloud Run request timeout & concurrency budgets (Wave 3).
+API_TIMEOUT="${API_TIMEOUT:-300}"
+API_CONCURRENCY="${API_CONCURRENCY:-40}"
+API_CPU="${API_CPU:-}"
+API_MEMORY="${API_MEMORY:-}"
+WORKER_CPU="${WORKER_CPU:-}"
+WORKER_MEMORY="${WORKER_MEMORY:-}"
 
 DEPLOY_SHA=""
 DRY_RUN=0
@@ -673,7 +680,12 @@ deploy_background_service() {
     beat) entrypoint="scripts/run_beat.py" ;;
     *) echo "::error::Unknown background service label '$label' (expected worker|beat)." >&2; return 1 ;;
   esac
-  if ! update_service_no_traffic new_revision "$svc" "$API_IMAGE" "$BACKGROUND_UPDATE_ENV_VARS" "$label" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA" --command=python "--args=$entrypoint"; then
+  local extra_bg_args=(--command=python "--args=$entrypoint")
+  if [[ "$label" == "worker" ]]; then
+    [[ -n "$WORKER_CPU" ]] && extra_bg_args+=(--cpu="$WORKER_CPU")
+    [[ -n "$WORKER_MEMORY" ]] && extra_bg_args+=(--memory="$WORKER_MEMORY")
+  fi
+  if ! update_service_no_traffic new_revision "$svc" "$API_IMAGE" "$BACKGROUND_UPDATE_ENV_VARS" "$label" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA" "${extra_bg_args[@]}"; then
     return 1
   fi
   echo "Staged $label revision: $new_revision"
@@ -834,6 +846,40 @@ if [[ -n "${DEPLOY_AGENT_EXPLANATION_AUDIT:-}" ]]; then
   API_UPDATE_ENV_VARS+=",AGENTICORG_AGENT_EXPLANATION_AUDIT_ENABLED=${DEPLOY_AGENT_EXPLANATION_AUDIT}"
 fi
 
+# Optional Wave 3 runtime durability switches: preserve installed service env unless supplied.
+if [[ -n "${DEPLOY_DB_SESSION_TIMEOUTS:-}" ]]; then
+  case "$DEPLOY_DB_SESSION_TIMEOUTS" in
+    true|false) ;;
+    *) echo "::error::DEPLOY_DB_SESSION_TIMEOUTS must be true or false." >&2; exit 1 ;;
+  esac
+  API_UPDATE_ENV_VARS+=",AGENTICORG_DB_SESSION_TIMEOUTS_ENABLED=${DEPLOY_DB_SESSION_TIMEOUTS}"
+  BACKGROUND_UPDATE_ENV_VARS+=",AGENTICORG_DB_SESSION_TIMEOUTS_ENABLED=${DEPLOY_DB_SESSION_TIMEOUTS}"
+fi
+if [[ -n "${DEPLOY_DURABLE_WORKFLOW_DISPATCH:-}" ]]; then
+  case "$DEPLOY_DURABLE_WORKFLOW_DISPATCH" in
+    true|false) ;;
+    *) echo "::error::DEPLOY_DURABLE_WORKFLOW_DISPATCH must be true or false." >&2; exit 1 ;;
+  esac
+  API_UPDATE_ENV_VARS+=",AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=${DEPLOY_DURABLE_WORKFLOW_DISPATCH}"
+  BACKGROUND_UPDATE_ENV_VARS+=",AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=${DEPLOY_DURABLE_WORKFLOW_DISPATCH}"
+fi
+if [[ -n "${DEPLOY_STREAMING_REDIS_REPLAY:-}" ]]; then
+  case "$DEPLOY_STREAMING_REDIS_REPLAY" in
+    true|false) ;;
+    *) echo "::error::DEPLOY_STREAMING_REDIS_REPLAY must be true or false." >&2; exit 1 ;;
+  esac
+  API_UPDATE_ENV_VARS+=",AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED=${DEPLOY_STREAMING_REDIS_REPLAY}"
+  BACKGROUND_UPDATE_ENV_VARS+=",AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED=${DEPLOY_STREAMING_REDIS_REPLAY}"
+fi
+if [[ -n "${DEPLOY_LANGGRAPH_CHECKPOINTER:-}" ]]; then
+  case "$DEPLOY_LANGGRAPH_CHECKPOINTER" in
+    memory|postgres) ;;
+    *) echo "::error::DEPLOY_LANGGRAPH_CHECKPOINTER must be memory or postgres." >&2; exit 1 ;;
+  esac
+  API_UPDATE_ENV_VARS+=",AGENTICORG_LANGGRAPH_CHECKPOINTER=${DEPLOY_LANGGRAPH_CHECKPOINTER}"
+  BACKGROUND_UPDATE_ENV_VARS+=",AGENTICORG_LANGGRAPH_CHECKPOINTER=${DEPLOY_LANGGRAPH_CHECKPOINTER}"
+fi
+
 # Optional model rollout: preserve installed service overrides unless both are supplied.
 DEPLOY_LLM_PRIMARY="${AGENTICORG_DEPLOY_LLM_PRIMARY:-}"
 DEPLOY_LLM_FALLBACK="${AGENTICORG_DEPLOY_LLM_FALLBACK:-}"
@@ -961,7 +1007,10 @@ fi
 # API public health passes so an API failure cannot leave a new UI revision live.
 API_NEW_REVISION=""
 UI_NEW_REVISION=""
-update_service_no_traffic API_NEW_REVISION "$API_SERVICE" "$API_IMAGE" "$API_UPDATE_ENV_VARS" "API" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA"
+api_extra_args=(--timeout="$API_TIMEOUT" --concurrency="$API_CONCURRENCY")
+[[ -n "$API_CPU" ]] && api_extra_args+=(--cpu="$API_CPU")
+[[ -n "$API_MEMORY" ]] && api_extra_args+=(--memory="$API_MEMORY")
+update_service_no_traffic API_NEW_REVISION "$API_SERVICE" "$API_IMAGE" "$API_UPDATE_ENV_VARS" "API" "$API_IMAGE_DIGEST" "AGENTICORG_GIT_SHA" "${api_extra_args[@]}"
 
 echo "Staged API revision: $API_NEW_REVISION"
 

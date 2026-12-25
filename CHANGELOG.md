@@ -2,6 +2,11 @@
 
 ## Unreleased - Release integration fixes
 
+- Add Wave 3 durable worker queue isolation, channel durable polling, and Cloud Run budget controls:
+  - Define dedicated Celery queues and time-limit budgets (`agents-interactive`, `agents-long`, `rpa-browser`, `idp-ocr`, `webhooks-outbox`) in `core/tasks/celery_app.py`, and update `scripts/run_worker.py` to consume all queues by default while enforcing bounded `--concurrency`, `--max-tasks-per-child`, and `--max-memory-per-child`.
+  - Fix `core/channels/runtime.py` to clamp channel agent/workflow execution budgets below Celery's soft time limit (`AGENTICORG_CHANNEL_EXECUTION_TIMEOUT_SECONDS=480`) and poll Postgres in short sessions when `AGENTICORG_DURABLE_WORKFLOW_DISPATCH_ENABLED=true` dispatches workflows to Celery instead of `BackgroundTasks`.
+  - Route provider webhook re-queries (`api/v1/case_push.py` -> `core.tasks.case_push_tasks.requery_provider_event`) and approval shadow feedback analysis (`api/v1/approvals.py` -> `core.tasks.workflow_tasks.analyze_approval_feedback`) through `dispatch_durable_or_fallback`.
+  - Add explicit Cloud Run `--timeout` (`API_TIMEOUT=300`) and `--concurrency` (`API_CONCURRENCY=40`), optional `--cpu`/`--memory`, and validated Wave 3 durability rollout switches (`DEPLOY_DB_SESSION_TIMEOUTS`, `DEPLOY_DURABLE_WORKFLOW_DISPATCH`, `DEPLOY_STREAMING_REDIS_REPLAY`, `DEPLOY_LANGGRAPH_CHECKPOINTER`) to `scripts/deploy_cloud_run.sh` and `docs/oacp/explainers/launch-rollback-runbook.md`.
 - Add Wave 2 agent resilience controls and DB-outside-network Sagas:
   - Decouple external catalog/capability evaluation, embedding I/O, and SMTP delivery from open PostgreSQL transactions in UCP checkout/cart handlers (`core/commerce/ucp/handlers.py`, optimistic `revision` CAS), `core/rag/upload_recovery.py`, `core/rag/reindex.py` + `api/v1/knowledge.py`, `core/embeddings_backfill.py`, and `api/v1/sales.py`.
   - Parallelize webhook/outbox HTTP delivery with bounded `asyncio.Semaphore(8)` and guard TX2 write-backs against stale lease overwrites in `core/commerce/ucp/webhooks.py` and `core/cases/push.py`; parallelize `core/commerce/artifact_freshness.py` sweep and `core/rag/query.py` variant searches; stop retrying non-retryable 4xx `HTTPStatusError` in `core/commerce/c6z_runtime_vertical.py`.
