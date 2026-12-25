@@ -199,7 +199,10 @@ class TestRouteRateLimitsAndRBACGuards:
 
         def walk(routes):
             for route in routes:
-                if hasattr(route, "effective_candidates"):
+                if hasattr(route, "effective_route_contexts"):
+                    contexts = route.effective_route_contexts
+                    yield from walk(contexts() if callable(contexts) else contexts)
+                elif hasattr(route, "effective_candidates"):
                     cands = route.effective_candidates
                     yield from walk(cands() if callable(cands) else cands)
                 else:
@@ -260,7 +263,10 @@ class TestRouteRateLimitsAndRBACGuards:
 
         def walk(routes):
             for route in routes:
-                if hasattr(route, "effective_candidates"):
+                if hasattr(route, "effective_route_contexts"):
+                    contexts = route.effective_route_contexts
+                    yield from walk(contexts() if callable(contexts) else contexts)
+                elif hasattr(route, "effective_candidates"):
                     cands = route.effective_candidates
                     yield from walk(cands() if callable(cands) else cands)
                 else:

@@ -363,9 +363,12 @@ KNOWN_EXEMPT_OVERLAPS = {
 
 def _walk(routes: Iterable[Any]) -> Iterator[Any]:
     # FastAPI keeps included routers lazy (_IncludedRouter); their effective
-    # candidates carry the full path, methods and endpoint of each route.
+    # route contexts carry the full path, methods and endpoint of each route.
     for route in routes:
-        if hasattr(route, "effective_candidates"):
+        if hasattr(route, "effective_route_contexts"):
+            contexts = route.effective_route_contexts
+            yield from _walk(contexts() if callable(contexts) else contexts)
+        elif hasattr(route, "effective_candidates"):
             candidates = route.effective_candidates
             yield from _walk(candidates() if callable(candidates) else candidates)
         else:
