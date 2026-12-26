@@ -833,6 +833,20 @@ async def chat_query(
     user_domains: list[str] | None = Depends(get_user_domains),
 ):
     """Accept a natural-language query, route to domain agent, return answer."""
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
+    if hybrid_runs_active(request):
+        caller = caller_from_request(request)
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="chat",
+            target_id=str(body.agent_id) if getattr(body, "agent_id", None) else None,
+            queue_name="agents-interactive",
+            request_payload={"agent_id": str(body.agent_id) if getattr(body, "agent_id", None) else None},
+            runner=lambda: chat_query(body, request, tenant_id, user_domains),
+            created_by=getattr(caller, "user_id", None),
+        )
     from api.v1.agents import _require_company_for_tenant
 
     company_uuid = await _require_company_for_tenant(tenant_id, body.company_id)

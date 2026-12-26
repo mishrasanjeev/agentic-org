@@ -131,6 +131,18 @@ async def create_task(
     The caller must provide a valid Grantex grant token with the required
     scopes for the requested agent type.
     """
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="a2a",
+            target_id=body.agent_type,
+            queue_name="agents-interactive",
+            request_payload={"agent_type": body.agent_type, "action": body.action},
+            runner=lambda: create_task(body, request, tenant_id),
+        )
     task_id = f"a2a_{_uuid.uuid4().hex[:16]}"
     tid = _uuid.UUID(tenant_id)
     from api.v1.agents import _require_company_for_tenant

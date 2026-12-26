@@ -117,6 +117,7 @@ from api.v1 import (
     residency,
     rpa,
     rpa_schedules,
+    runs,
     sales,
     schemas,
     sop,
@@ -341,6 +342,7 @@ app.include_router(integrations_status.router, prefix="/api/v1", tags=["Integrat
 app.include_router(v1_auth.router, prefix="/api/v1", tags=["Auth"])
 app.include_router(v1_auth_mfa.router, prefix="/api/v1", tags=["Auth"])
 app.include_router(agents.router, prefix="/api/v1", tags=["Agents"])
+app.include_router(runs.router, prefix="/api/v1", tags=["Runs"])
 app.include_router(prompt_templates.router, prefix="/api/v1", tags=["Prompt Templates"])
 app.include_router(sales.router, prefix="/api/v1", tags=["Sales"])
 app.include_router(agent_teams.router, prefix="/api/v1", tags=["Agent Teams"])

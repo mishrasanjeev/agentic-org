@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import uuid as _uuid
+from typing import Any
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 
 from api.deps import get_current_tenant, get_current_user, require_tenant_admin
@@ -220,7 +221,8 @@ async def run_eval_dataset(
     body: EvalDatasetRunIn,
     tenant_id: str = Depends(get_current_tenant),
     user: dict = Depends(get_current_user),
-) -> dict:
+    request: Request = None,  # type: ignore[assignment]
+) -> Any:
     """Score a prompt with one model against a version of a dataset, with optional judges.
 
     Makes one billed model call per case, plus one per case and judge, at most
@@ -230,6 +232,19 @@ async def run_eval_dataset(
     failed or the error type; never an answer. The run is stored unless
     ``store`` is false; a judge's reasons are returned once and not stored.
     """
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="eval",
+            target_id=str(dataset_id),
+            queue_name="agents-long",
+            request_payload={"dataset_id": str(dataset_id), "version": body.version},
+            runner=lambda: run_eval_dataset(dataset_id, body, tenant_id, user, request),
+            created_by=_actor(user),
+        )
     _require_enabled()
     if not prompt_compare.enabled():
         raise HTTPException(409, "Prompt evaluation is off in this deployment")

@@ -266,7 +266,7 @@
     "public_exempt_reason": null,
     "rate_limit": "a2a-task-read",
     "scope": "a2a.task.sensitive.read",
-    "source_line": 410,
+    "source_line": 422,
     "tenant_required": true
   },
   {
@@ -824,7 +824,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 6191,
+    "source_line": 6204,
     "tenant_required": true
   },
   {
@@ -896,7 +896,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.amendments.read",
-    "source_line": 6149,
+    "source_line": 6162,
     "tenant_required": true
   },
   {
@@ -914,7 +914,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.sensitive.amendments.write",
-    "source_line": 6315,
+    "source_line": 6328,
     "tenant_required": true
   },
   {
@@ -932,7 +932,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.budget.read",
-    "source_line": 5780,
+    "source_line": 5793,
     "tenant_required": true
   },
   {
@@ -986,7 +986,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 5565,
+    "source_line": 5578,
     "tenant_required": true
   },
   {
@@ -1166,7 +1166,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 5082,
+    "source_line": 5095,
     "tenant_required": true
   },
   {
@@ -1184,7 +1184,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 5021,
+    "source_line": 5034,
     "tenant_required": true
   },
   {
@@ -1202,7 +1202,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.explanation.read",
-    "source_line": 5942,
+    "source_line": 5955,
     "tenant_required": true
   },
   {
@@ -1220,7 +1220,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.feedback.list",
-    "source_line": 5903,
+    "source_line": 5916,
     "tenant_required": true
   },
   {
@@ -1238,7 +1238,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-feedback",
     "scope": "agents.feedback.write",
-    "source_line": 5852,
+    "source_line": 5865,
     "tenant_required": true
   },
   {
@@ -1256,7 +1256,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.feedback.analyze",
-    "source_line": 6114,
+    "source_line": 6127,
     "tenant_required": true
   },
   {
@@ -1310,7 +1310,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 4987,
+    "source_line": 5000,
     "tenant_required": true
   },
   {
@@ -1328,7 +1328,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4936,
+    "source_line": 4949,
     "tenant_required": true
   },
   {
@@ -1346,7 +1346,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4763,
+    "source_line": 4776,
     "tenant_required": true
   },
   {
@@ -1364,7 +1364,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 4591,
+    "source_line": 4604,
     "tenant_required": true
   },
   {
@@ -1382,7 +1382,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5122,
+    "source_line": 5135,
     "tenant_required": true
   },
   {
@@ -1400,7 +1400,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.sensitive.prompt_history",
-    "source_line": 5724,
+    "source_line": 5737,
     "tenant_required": true
   },
   {
@@ -1454,7 +1454,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 4647,
+    "source_line": 4660,
     "tenant_required": true
   },
   {
@@ -1472,7 +1472,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5358,
+    "source_line": 5371,
     "tenant_required": true
   },
   {
@@ -1490,7 +1490,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5298,
+    "source_line": 5311,
     "tenant_required": true
   },
   {
@@ -1508,7 +1508,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-control",
     "scope": "agents.lifecycle",
-    "source_line": 5442,
+    "source_line": 5455,
     "tenant_required": true
   },
   {
@@ -1544,7 +1544,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-execution",
     "scope": "agents.execute",
-    "source_line": 4431,
+    "source_line": 4444,
     "tenant_required": true
   },
   {
@@ -1562,7 +1562,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "agents.read",
-    "source_line": 4899,
+    "source_line": 4912,
     "tenant_required": true
   },
   {
@@ -1580,7 +1580,7 @@
     "public_exempt_reason": null,
     "rate_limit": "agent-write",
     "scope": "agents.write",
-    "source_line": 4839,
+    "source_line": 4852,
     "tenant_required": true
   },
   {
@@ -3182,7 +3182,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.history.sensitive.read",
-    "source_line": 1413,
+    "source_line": 1427,
     "tenant_required": true
   },
   {
@@ -3218,7 +3218,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.status.read",
-    "source_line": 1461,
+    "source_line": 1475,
     "tenant_required": true
   },
   {
@@ -3236,7 +3236,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.threads.sensitive.read",
-    "source_line": 1482,
+    "source_line": 1496,
     "tenant_required": true
   },
   {
@@ -3254,7 +3254,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1527,
+    "source_line": 1541,
     "tenant_required": true
   },
   {
@@ -3272,7 +3272,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1655,
+    "source_line": 1669,
     "tenant_required": true
   },
   {
@@ -3290,7 +3290,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-history-read",
     "scope": "chat.threads.sensitive.read",
-    "source_line": 1587,
+    "source_line": 1601,
     "tenant_required": true
   },
   {
@@ -3308,7 +3308,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.threads.sensitive.write",
-    "source_line": 1620,
+    "source_line": 1634,
     "tenant_required": true
   },
   {
@@ -3326,7 +3326,7 @@
     "public_exempt_reason": null,
     "rate_limit": "chat-query",
     "scope": "chat.agent_execution.external_tool_sensitive.write",
-    "source_line": 1686,
+    "source_line": 1700,
     "tenant_required": true
   },
   {
@@ -7196,7 +7196,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 59,
+    "source_line": 60,
     "tenant_required": true
   },
   {
@@ -7214,7 +7214,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.write",
-    "source_line": 83,
+    "source_line": 84,
     "tenant_required": true
   },
   {
@@ -7232,7 +7232,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.write",
-    "source_line": 198,
+    "source_line": 199,
     "tenant_required": true
   },
   {
@@ -7250,7 +7250,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 116,
+    "source_line": 117,
     "tenant_required": true
   },
   {
@@ -7268,7 +7268,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 329,
+    "source_line": 344,
     "tenant_required": true
   },
   {
@@ -7286,7 +7286,7 @@
     "public_exempt_reason": null,
     "rate_limit": "prompt-compare",
     "scope": "evals.write",
-    "source_line": 218,
+    "source_line": 219,
     "tenant_required": true
   },
   {
@@ -7304,7 +7304,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 307,
+    "source_line": 322,
     "tenant_required": true
   },
   {
@@ -7322,7 +7322,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.write",
-    "source_line": 164,
+    "source_line": 165,
     "tenant_required": true
   },
   {
@@ -7340,7 +7340,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 141,
+    "source_line": 142,
     "tenant_required": true
   },
   {
@@ -7358,7 +7358,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "evals.read",
-    "source_line": 363,
+    "source_line": 378,
     "tenant_required": true
   },
   {
@@ -8438,7 +8438,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "documents.read",
-    "source_line": 155,
+    "source_line": 172,
     "tenant_required": true
   },
   {
@@ -13428,6 +13428,60 @@
     "tenant_required": true
   },
   {
+    "audit_event": null,
+    "auth_required": true,
+    "function": "get_run_status",
+    "idempotency": null,
+    "key": "GET /api/v1/runs/{run_id} api/v1/runs.py:get_run_status",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/runs.py",
+    "path": "/api/v1/runs/{run_id}",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "agents.read",
+    "source_line": 38,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "runs.cancel_requested",
+    "auth_required": true,
+    "function": "cancel_run",
+    "idempotency": "run-cancel-idempotent",
+    "key": "POST /api/v1/runs/{run_id}/cancel api/v1/runs.py:cancel_run",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/runs.py",
+    "path": "/api/v1/runs/{run_id}/cancel",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "agents.write",
+    "source_line": 95,
+    "tenant_required": true
+  },
+  {
+    "audit_event": null,
+    "auth_required": true,
+    "function": "stream_run_events",
+    "idempotency": null,
+    "key": "GET /api/v1/runs/{run_id}/stream api/v1/runs.py:stream_run_events",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/runs.py",
+    "path": "/api/v1/runs/{run_id}/stream",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "agents.read",
+    "source_line": 57,
+    "tenant_required": true
+  },
+  {
     "audit_event": "sales.leads.import_csv",
     "auth_required": true,
     "function": "import_leads_csv",
@@ -16034,7 +16088,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "voice.calls.read",
-    "source_line": 396,
+    "source_line": 494,
     "tenant_required": true
   },
   {
@@ -16052,7 +16106,7 @@
     "public_exempt_reason": null,
     "rate_limit": "voice-call-create",
     "scope": "voice.calls.outbound.create",
-    "source_line": 358,
+    "source_line": 456,
     "tenant_required": true
   },
   {
@@ -16124,7 +16178,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "voice.runtime.health.read",
-    "source_line": 423,
+    "source_line": 521,
     "tenant_required": true
   },
   {
@@ -16308,6 +16362,24 @@
     "tenant_required": false
   },
   {
+    "audit_event": "voice.call.turn_poll",
+    "auth_required": false,
+    "function": "twilio_poll_turn",
+    "idempotency": "provider-call-sid",
+    "key": "POST /api/v1/voice/webhooks/twilio/{tenant_id}/{agent_id}/poll/{run_id} api/v1/voice_runtime.py:twilio_poll_turn",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/voice_runtime.py",
+    "path": "/api/v1/voice/webhooks/twilio/{tenant_id}/{agent_id}/poll/{run_id}",
+    "public_exempt_reason": "webhook-or-callback-signature/state-protected",
+    "rate_limit": "provider-webhook",
+    "scope": "voice.provider.twilio.webhook",
+    "source_line": 381,
+    "tenant_required": false
+  },
+  {
     "audit_event": "voice.call.status",
     "auth_required": false,
     "function": "twilio_status",
@@ -16322,7 +16394,7 @@
     "public_exempt_reason": "webhook-or-callback-signature/state-protected",
     "rate_limit": "provider-webhook",
     "scope": "voice.provider.twilio.status_webhook",
-    "source_line": 324,
+    "source_line": 422,
     "tenant_required": false
   },
   {

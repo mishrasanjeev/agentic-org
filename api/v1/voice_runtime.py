@@ -285,6 +285,7 @@ async def twilio_incoming(tenant_id: uuid.UUID, agent_id: uuid.UUID, request: Re
             ),
             media_type="application/xml",
         )
+    language = str(_config.get("language") or "en-IN")
     agent = await _load_agent(tenant_id, agent_id)
     worker = VoiceAgentWorker(
         {
@@ -297,6 +298,62 @@ async def twilio_incoming(tenant_id: uuid.UUID, agent_id: uuid.UUID, request: Re
         },
         thread_id=f"voice:{call_sid}",
     )
+
+    if getattr(settings, "twilio_async_webhook_enabled", False):
+        import asyncio
+
+        from core.runs.durable_runs import (
+            _update_run_state,
+            create_durable_run,
+            publish_run_event,
+            track_background_task,
+        )
+        from core.voice.runtime import build_redirect_poll_twiml
+
+        run_row, _created = await create_durable_run(
+            tenant_id=tenant_id,
+            run_kind="voice",
+            target_id=str(agent_id),
+            queue_name="agents-interactive",
+            request_payload={"call_sid": call_sid},
+        )
+        run_id = run_row.id
+
+        async def _run_voice_turn() -> None:
+            await _update_run_state(tenant_id, run_id, status="running")
+            try:
+                turn_reply = await worker.handle_call(call_sid, speech)
+                await _append_turn(tenant_id, call_sid, speech, turn_reply)
+                await _update_run_state(tenant_id, run_id, status="completed", result_payload={"reply": turn_reply})
+                await publish_run_event(
+                    tenant_id,
+                    run_id,
+                    "run.completed",
+                    {"run_id": str(run_id), "reply": turn_reply},
+                )
+            # enterprise-gate: broad-except-ok reason=voice-turn-failure-persists-safe-fallback-reply-for-twilio-poll
+            except Exception as exc:  # noqa: BLE001
+                await _update_run_state(
+                    tenant_id,
+                    run_id,
+                    status="failed",
+                    result_payload={"reply": _ERROR},
+                    error_message=str(exc) or type(exc).__name__,
+                )
+                await publish_run_event(tenant_id, run_id, "run.error", {"run_id": str(run_id), "reply": _ERROR})
+
+        track_background_task(asyncio.create_task(_run_voice_turn()), run_id=run_id)
+        poll_url = _voice_url(tenant_id, agent_id, f"poll/{run_id}")
+        return Response(
+            build_redirect_poll_twiml(
+                poll_url=poll_url,
+                message="One moment while I check that for you.",
+                pause_seconds=2,
+                language=language,
+            ),
+            media_type="application/xml",
+        )
+
     try:
         reply = await worker.handle_call(call_sid, speech)
         await _append_turn(tenant_id, call_sid, speech, reply)
@@ -306,8 +363,49 @@ async def twilio_incoming(tenant_id: uuid.UUID, agent_id: uuid.UUID, request: Re
         build_conversation_twiml(
             action_url=action_url,
             prompt=reply,
-            language=str(_config.get("language") or "en-IN"),
+            language=language,
         ),
+        media_type="application/xml",
+    )
+
+
+@router.post("/voice/webhooks/twilio/{tenant_id}/{agent_id}/poll/{run_id}")
+@route_meta(
+    auth_required=False,
+    tenant_required=False,
+    scope="voice.provider.twilio.webhook",
+    rate_limit="provider-webhook",
+    idempotency="provider-call-sid",
+    audit_event="voice.call.turn_poll",
+)
+async def twilio_poll_turn(
+    tenant_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+) -> Response:
+    """Signed Twilio <Redirect> poll endpoint for decoupled async voice turns."""
+    from core.runs.durable_runs import TERMINAL_RUN_STATUSES, get_durable_run
+    from core.voice.runtime import build_redirect_poll_twiml
+
+    _params, _config = await _verified_form(request, tenant_id=tenant_id, agent_id=agent_id, suffix=f"poll/{run_id}")
+    language = str(_config.get("language") or "en-IN")
+    action_url = _voice_url(tenant_id, agent_id, "incoming")
+    row = await get_durable_run(tenant_id, run_id)
+    if row is None:
+        return Response(
+            build_conversation_twiml(action_url=action_url, prompt=_ERROR, language=language),
+            media_type="application/xml",
+        )
+    if row.status not in TERMINAL_RUN_STATUSES:
+        poll_url = _voice_url(tenant_id, agent_id, f"poll/{run_id}")
+        return Response(
+            build_redirect_poll_twiml(poll_url=poll_url, message=None, pause_seconds=2, language=language),
+            media_type="application/xml",
+        )
+    reply_text = str((row.result_payload or {}).get("reply") or _ERROR)
+    return Response(
+        build_conversation_twiml(action_url=action_url, prompt=reply_text, language=language),
         media_type="application/xml",
     )
 

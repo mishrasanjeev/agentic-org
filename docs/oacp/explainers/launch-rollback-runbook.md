@@ -80,6 +80,8 @@ set the value, redeploy (settings are read at start-up), and unset it once the c
 | `AGENTICORG_STREAMING_REDIS_REPLAY_ENABLED` | Off (`false`) | Set via `DEPLOY_STREAMING_REDIS_REPLAY=true` once Redis is reachable from API and worker pods to enable replayable SSE event buffers (`Last-Event-ID`). | `false` and redeploy. |
 | `AGENTICORG_LANGGRAPH_CHECKPOINTER` | `memory` | Set via `DEPLOY_LANGGRAPH_CHECKPOINTER=postgres` (after verifying Postgres checkpoint tables) so paused HITL LangGraph interrupts survive pod restarts (`compiled.aget_state`). | `memory` and redeploy. |
 | `AGENTICORG_TOOL_TIMEOUT_ENFORCE_ENABLED` / `AGENTICORG_CIRCUIT_BREAKER_ENABLED` | Off (`false`) | Opt-in ToolGateway per-tool default timeout enforcement (`30s`) and tenant-scoped Redis circuit breaker (`socket_timeout=2.0`, fail-open on Redis outage). | `false` and redeploy. |
+| `AGENTICORG_HYBRID_ASYNC_RUNS_ENABLED` | Off (`false`) | After `v6z130_durable_agent_runs`: enables 25s hybrid sync-to-async handoff (`Prefer: respond-async` -> HTTP 202 `{run_id, status_url, stream_url, cancel_url}`) and replayable `GET /api/v1/runs/{run_id}/stream` (`Last-Event-ID`, 15s keepalives, disconnect-independent) across `/agents/{id}/run`, `/chat/query`, `/a2a/tasks`, `/mcp/call`, `/rpa/scripts/{id}/run`, `/idp/analyse`, and `/eval-datasets/{id}/run`. | `false` and redeploy; routes return legacy synchronous HTTP 200 responses. |
+| `AGENTICORG_TWILIO_ASYNC_WEBHOOK_ENABLED` | Off (`false`) | After `v6z130_durable_agent_runs`: responds to Twilio incoming speech webhooks in <500ms with TwiML `<Redirect>` polling `/voice/webhooks/twilio/{tenant_id}/{agent_id}/poll/{run_id}` instead of blocking Twilio's 15s webhook window. | `false` and redeploy. |
 
 ## Staging-Equivalent Run
 

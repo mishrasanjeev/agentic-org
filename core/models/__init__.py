@@ -22,6 +22,7 @@ from core.models.agent_memory import AgentMemory as AgentMemory
 from core.models.agent_rating import AgentRating as AgentRating
 from core.models.agent_registry import AgentRegistryEntry as AgentRegistryEntry
 from core.models.agent_registry import AgentRegistryEvent as AgentRegistryEvent
+from core.models.agent_run import AgentRun as AgentRun
 from core.models.agent_task_result import AgentTaskResult as AgentTaskResult
 from core.models.api_key import APIKey as APIKey
 from core.models.approval_policy import ApprovalPolicy as ApprovalPolicy

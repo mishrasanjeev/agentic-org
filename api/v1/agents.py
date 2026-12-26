@@ -3561,9 +3561,22 @@ async def run_agent(
     caller: Caller | None = Depends(caller_from_request),
 ):
     """Instantiate agent from registry and execute against user input."""
+    from core.runs.durable_runs import execute_hybrid_run, hybrid_runs_active
+
     if payload is None:
         payload = {}
     _validate_run_inputs(payload)
+    if hybrid_runs_active(request):
+        return await execute_hybrid_run(
+            request,
+            tenant_id=tenant_id,
+            run_kind="agent",
+            target_id=str(agent_id),
+            queue_name="agents-interactive",
+            request_payload={"agent_id": str(agent_id)},
+            runner=lambda: run_agent(agent_id, request, payload, tenant_id, user_domains, caller),
+            created_by=getattr(caller, "user_id", None),
+        )
     tid = _uuid.UUID(tenant_id)
     effective_caller = _effective_caller(caller, user_domains)
 
