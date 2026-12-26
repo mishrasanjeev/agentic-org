@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Index, String, Text, func
+from sqlalchemy import Boolean, DateTime, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,7 +19,15 @@ class AgentRun(BaseModel, TenantMixin):
 
     __tablename__ = "agent_runs"
     __table_args__ = (
-        Index("ix_agent_runs_tenant_status_created", "tenant_id", "status", "created_at"),
+        Index("ix_agent_runs_tenant_status_created", "tenant_id", "status", text("created_at DESC")),
+        Index(
+            "uq_agent_runs_tenant_kind_idempotency",
+            "tenant_id",
+            "run_kind",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

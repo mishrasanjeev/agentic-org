@@ -51,6 +51,10 @@ def upgrade() -> None:
         "END $$;"
     )
     op.execute(
+        "CREATE INDEX IF NOT EXISTS ix_agent_runs_tenant_id "
+        "ON agent_runs(tenant_id);"
+    )
+    op.execute(
         "CREATE INDEX IF NOT EXISTS ix_agent_runs_tenant_status_created "
         "ON agent_runs(tenant_id, status, created_at DESC);"
     )
