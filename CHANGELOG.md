@@ -2,6 +2,7 @@
 
 ## Unreleased - Release integration fixes
 
+- Enable production-safe Wave 2-4 resilience/durability and Wave 3-6 Agent OS feature flags via validated `DEPLOY_*` rollout switches in `scripts/deploy_cloud_run.sh` and `.github/workflows/deploy.yml` (keeping local/dev/test defaults off and keeping demo, live-money, and external-sidecar flags disabled), and add `agent_runs` to `REQUIRED_RUNTIME_TABLES` in `scripts/alembic_migrate.py`.
 - Add Wave 4 hybrid sync-to-async durable runs (`202 Accepted` + replayable SSE) behind opt-in flags:
   - Add forward-only Alembic migration `v6z130_durable_agent_runs` and ORM model `core/models/agent_run.py` creating the Force-RLS `agent_runs` durable ledger table with `(tenant_id, run_kind, idempotency_key)` uniqueness.
   - Add `core/runs/durable_runs.py` (Redis Streams `run:events:{tenant_id}:{run_id}` bounded to `MAXLEN ~ 1000` / `TTL=3600s`, `Last-Event-ID` cursor replay, 15s keepalives, disconnect-independent execution, and explicit cancellation) and mount tenant-scoped `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/stream`, and `POST /api/v1/runs/{run_id}/cancel` (`api/v1/runs.py`).

@@ -93,6 +93,8 @@ REQUIRED_RUNTIME_TABLES = frozenset(
         "voice_sessions",
         # Encrypted Trace Payload Vault (v6z129).
         "trace_payload_vault",
+        # Durable hybrid sync-to-async execution ledger (v6z130).
+        "agent_runs",
     }
 )
 

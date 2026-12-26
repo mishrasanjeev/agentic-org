@@ -540,3 +540,113 @@ def test_dry_run_plan_skips_background_services_set_to_empty(
             assert f"run services describe {default_name} " in gcloud_calls
             if traffic == "manual":
                 assert f'gcloud run services update "{default_name}"' in result.stdout
+
+
+def test_resilience_and_agent_os_deploy_flags_preserve_unset_validate_and_apply() -> None:
+    """Validated DEPLOY_* switches preserve env when unset, apply to API+worker, and reject invalid values."""
+    script = _deploy_script()
+    block = script[
+        script.index("# Optional Wave 2/4 resilience and Wave 3-6 Agent OS switches:") : script.index(
+            "# End optional resilience and Agent OS rollout switches."
+        )
+    ]
+    git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+    bash = str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
+    assert bash is not None
+
+    def run_block(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DEPLOY_")}
+        env.update(extra_env)
+        return subprocess.run(  # noqa: S603
+            [
+                bash,
+                "-c",
+                "API_UPDATE_ENV_VARS=api; BACKGROUND_UPDATE_ENV_VARS=worker\n"
+                + block
+                + '\nprintf "%s\\n%s\\n" "$API_UPDATE_ENV_VARS" "$BACKGROUND_UPDATE_ENV_VARS"',
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    # Unset preserves existing Cloud Run service configuration untouched.
+    preserved = run_block({})
+    assert preserved.returncode == 0, preserved.stderr
+    assert preserved.stdout == "api\nworker\n"
+
+    # Valid true/false values apply consistently to both API and worker env vars.
+    applied = run_block(
+        {
+            "DEPLOY_TOOL_TIMEOUT_ENFORCE": "true",
+            "DEPLOY_CIRCUIT_BREAKER": "true",
+            "DEPLOY_HYBRID_ASYNC_RUNS": "true",
+            "DEPLOY_TWILIO_ASYNC_WEBHOOK": "true",
+            "DEPLOY_COGNITIVE_MEMORY_HYBRID": "true",
+            "DEPLOY_LIVE_COST_CIRCUIT_BREAKER": "false",
+        }
+    )
+    assert applied.returncode == 0, applied.stderr
+    api_line, worker_line = applied.stdout.splitlines()
+    for line in (api_line, worker_line):
+        assert "AGENTICORG_TOOL_TIMEOUT_ENFORCE_ENABLED=true" in line
+        assert "AGENTICORG_CIRCUIT_BREAKER_ENABLED=true" in line
+        assert "AGENTICORG_HYBRID_ASYNC_RUNS_ENABLED=true" in line
+        assert "AGENTICORG_TWILIO_ASYNC_WEBHOOK_ENABLED=true" in line
+        assert "AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED=true" in line
+        assert "AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=false" in line
+
+    # Invalid values fail closed before touching any Cloud Run service.
+    rejected = run_block({"DEPLOY_HYBRID_ASYNC_RUNS": "yes,INJECTED=true"})
+    assert rejected.returncode == 1
+    assert "DEPLOY_HYBRID_ASYNC_RUNS must be true or false" in rejected.stderr
+
+
+def test_deploy_workflow_enables_production_safe_flags_and_excludes_unsafe_flags() -> None:
+    """Production deploy workflow enables resilience/Agent OS switches and never turns on demo/live-money flags."""
+    import yaml
+
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
+    rollout_step = next(
+        s
+        for s in workflow["jobs"]["deploy-production"]["steps"]
+        if s.get("name") == "Roll out Cloud Run production release"
+    )
+    env = rollout_step["env"]
+    for key in (
+        "DEPLOY_DB_SESSION_TIMEOUTS",
+        "DEPLOY_DURABLE_WORKFLOW_DISPATCH",
+        "DEPLOY_STREAMING_REDIS_REPLAY",
+        "DEPLOY_TOOL_TIMEOUT_ENFORCE",
+        "DEPLOY_CIRCUIT_BREAKER",
+        "DEPLOY_HYBRID_ASYNC_RUNS",
+        "DEPLOY_TWILIO_ASYNC_WEBHOOK",
+        "DEPLOY_CHANNEL_MEDIA",
+        "DEPLOY_CODE_SANDBOX",
+        "DEPLOY_AGENTIC_BROWSER",
+        "DEPLOY_DYNAMIC_TOOL_SEARCH",
+        "DEPLOY_RAG_VLM_CAPTIONING",
+        "DEPLOY_RAG_CROSS_ENCODER_RERANK",
+        "DEPLOY_CUSTOM_HTTP_TOOLS",
+        "DEPLOY_COGNITIVE_MEMORY_HYBRID",
+        "DEPLOY_MEMORY_REFLECTOR",
+        "DEPLOY_CONTEXT_COMPACTION",
+        "DEPLOY_AGENT_SWARM_DELEGATION",
+        "DEPLOY_WORKFLOW_PARALLEL_WAVEFRONTS",
+        "DEPLOY_A2A_STREAMING",
+        "DEPLOY_MCP_STREAMABLE_HTTP",
+        "DEPLOY_SEMANTIC_GUARDRAILS",
+        "DEPLOY_TRACE_PAYLOAD_VAULT",
+        "DEPLOY_LIVE_COST_CIRCUIT_BREAKER",
+    ):
+        assert env.get(key) == "true", f"Expected {key}=true in deploy.yml"
+    assert env.get("DEPLOY_LANGGRAPH_CHECKPOINTER") == "postgres"
+    for forbidden in (
+        "AGENTICORG_OACP_DEMO_MERCHANT_ENABLED",
+        "PLURAL_PINE_LIVE_EXECUTION_ENABLED",
+        "AGENTICORG_MEDIA_MALWARE_SCAN_ENABLED",
+        "AGENTICORG_LIVEKIT_SIP_ENABLED",
+    ):
+        assert forbidden not in env
+
