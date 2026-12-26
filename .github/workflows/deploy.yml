@@ -860,6 +860,33 @@ jobs:
           PROD_API_URL: ${{ secrets.PROD_API_URL }}
           BEAT_SERVICE: ""
           PRESERVE_CUSTOMER_FLAGS: "1"
+          # Wave 2-4 resilience and runtime durability rollout flags.
+          DEPLOY_DB_SESSION_TIMEOUTS: "true"
+          DEPLOY_DURABLE_WORKFLOW_DISPATCH: "true"
+          DEPLOY_STREAMING_REDIS_REPLAY: "true"
+          DEPLOY_LANGGRAPH_CHECKPOINTER: "postgres"
+          DEPLOY_TOOL_TIMEOUT_ENFORCE: "true"
+          DEPLOY_CIRCUIT_BREAKER: "true"
+          DEPLOY_HYBRID_ASYNC_RUNS: "true"
+          DEPLOY_TWILIO_ASYNC_WEBHOOK: "true"
+          # Wave 3-6 self-contained Agent OS & multimodal capabilities (excludes external-sidecar, demo, and live-money flags).
+          DEPLOY_CHANNEL_MEDIA: "true"
+          DEPLOY_CODE_SANDBOX: "true"
+          DEPLOY_AGENTIC_BROWSER: "true"
+          DEPLOY_DYNAMIC_TOOL_SEARCH: "true"
+          DEPLOY_RAG_VLM_CAPTIONING: "true"
+          DEPLOY_RAG_CROSS_ENCODER_RERANK: "true"
+          DEPLOY_CUSTOM_HTTP_TOOLS: "true"
+          DEPLOY_COGNITIVE_MEMORY_HYBRID: "true"
+          DEPLOY_MEMORY_REFLECTOR: "true"
+          DEPLOY_CONTEXT_COMPACTION: "true"
+          DEPLOY_AGENT_SWARM_DELEGATION: "true"
+          DEPLOY_WORKFLOW_PARALLEL_WAVEFRONTS: "true"
+          DEPLOY_A2A_STREAMING: "true"
+          DEPLOY_MCP_STREAMABLE_HTTP: "true"
+          DEPLOY_SEMANTIC_GUARDRAILS: "true"
+          DEPLOY_TRACE_PAYLOAD_VAULT: "true"
+          DEPLOY_LIVE_COST_CIRCUIT_BREAKER: "true"
         run: |
           set -euo pipefail
           gcloud auth configure-docker "${GAR_REGION}-docker.pkg.dev" --quiet
