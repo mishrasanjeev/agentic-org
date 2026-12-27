@@ -2154,7 +2154,8 @@ async def create_agent(
     try:
         from auth.grantex_registration import register_agent
 
-        grantex_info = register_agent(
+        grantex_info = await asyncio.to_thread(
+            register_agent,
             name=agent.employee_name or agent.name,
             agent_type=agent.agent_type,
             domain=agent.domain,
@@ -2439,11 +2440,12 @@ async def delegate_to_agent(
         from auth.grantex_registration import setup_delegation
 
         child_scopes = child_grantex.get("grantex_scopes", [])
-        result = setup_delegation(
+        result = await asyncio.to_thread(
+            setup_delegation,
             parent_grant_token=body.get("parent_grant_token", ""),
             child_grantex_agent_id=child_grantex["grantex_agent_id"],
             child_scopes=child_scopes,
-            expires_in=body.get("expires_in", 28800),
+            expires_in=body.get("expires_in", "8h"),
         )
     except (KeyError, RuntimeError, TypeError, ValueError):
         logger.exception("delegation_failed")

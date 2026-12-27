@@ -14,9 +14,9 @@ to the auth service directly, and so tests can run against
 The endpoint shapes below follow the Grantex decision-grant API as published (``/v1/decisions/...``,
 ``spec/decision-grant.md``). They are exercised against a real auth service by
 ``ui/e2e/decision-grants.spec.ts`` (``make e2e-decisions``); the Python SDK's
-``Grantex(...).decisions`` client covers the same endpoints from grantex 0.6, which is not released
-yet. When it is, replace :class:`GrantexDecisionGrantService`'s request building with the SDK
-client (called off the event loop with ``asyncio.to_thread``) and keep this interface.
+``Grantex(...).decisions`` client covers the same endpoints (available in
+``grantex>=0.10``). Keep :class:`DecisionGrantService` as the stable internal
+interface so tests and async callers stay decoupled from transport details.
 
 Everything here is inert unless a tenant has ``governed_cases.enabled`` *and* the deployment sets
 ``AGENTICORG_CASE_DECISION_SERVICE=grantex``. Without it, decision requests are refused with
