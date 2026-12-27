@@ -114,6 +114,29 @@ npm publish --access public
 
 ### Step 2 — publish to registry.modelcontextprotocol.io
 
+**Automated via GitHub Actions OIDC (recommended, no stored registry secret):**
+
+[`.github/workflows/publish-mcp.yml`](../.github/workflows/publish-mcp.yml) validates both
+`mcp-server/server.json` (`io.github.mishrasanjeev/agenticorg`) and
+`mcp-server/shopping/server.json` (`io.github.mishrasanjeev/agenticorg-shopping`) on every
+PR touching `mcp-server/**`, and publishes both via GitHub Actions OIDC
+(`mcp-publisher login github-oidc` + `mcp-publisher publish --skip-existing`) using a
+pinned, Sigstore-verified `mcp-publisher` binary:
+
+```bash
+# Trigger manually on main after npm is live (or set publish_npm=true when NPM_TOKEN is configured):
+gh workflow run publish-mcp.yml --ref main \
+  -f publish_npm=false \
+  -f publish_stdio_registry=true \
+  -f publish_shopping_registry=true
+
+# Or push a release tag (runs npm publish if NPM_TOKEN is configured and not yet live, then publishes both MCP registry entries):
+git tag mcp-v5.3.0
+git push origin mcp-v5.3.0
+```
+
+**Manual local CLI fallback (interactive GitHub device-flow OAuth):**
+
 Install `mcp-publisher` CLI once per machine. PowerShell:
 
 ```powershell
@@ -122,7 +145,7 @@ Invoke-WebRequest -Uri "https://github.com/modelcontextprotocol/registry/release
 tar xf mcp-publisher.tar.gz mcp-publisher.exe
 ```
 
-Then from `mcp-server/`:
+Then from `mcp-server/` (and optionally `mcp-server/shopping/`):
 
 ```bash
 mcp-publisher validate       # catch schema failures (desc <=100 chars, etc.)
@@ -138,9 +161,11 @@ instead of a `mcp-publisher validate` later.
 
 ### Lockstep rule
 
-`mcp-server/package.json.version`, `server.json.version`, and
-`server.json.packages[0].version` must always move together. The
-sweep fails if any drifts.
+`mcp-server/package.json.version`, `mcp-server/server.json.version`,
+`mcp-server/server.json.packages[0].version`, and
+`mcp-server/shopping/server.json.version` must always move together. Both
+`scripts/consistency_sweep.py` and `.github/workflows/publish-mcp.yml` fail if
+any drifts.
 
 ## Version policy
 
