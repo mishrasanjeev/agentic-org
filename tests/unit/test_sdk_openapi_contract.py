@@ -144,8 +144,9 @@ def _make_recorder_handler(recorded: list[dict[str, Any]]):
     return _handler
 
 
-def test_sync_and_async_clients_expose_identical_22_resources() -> None:
+def test_sync_and_async_clients_expose_identical_29_resources() -> None:
     expected = {
+        "runs",
         "agents",
         "connectors",
         "sop",
@@ -168,6 +169,12 @@ def test_sync_and_async_clients_expose_identical_22_resources() -> None:
         "spend",
         "agent_teams",
         "traces",
+        "companies",
+        "idp",
+        "audit",
+        "operator_overrides",
+        "webhooks",
+        "prompt_templates",
     }
     sync_client = AgenticOrg(api_key="test-key", base_url="https://api.example.test")
     async_client = AsyncAgenticOrg(api_key="test-key", base_url="https://api.example.test")
@@ -179,8 +186,10 @@ def test_sync_and_async_clients_expose_identical_22_resources() -> None:
         sync_client.close()
 
 
-def test_sync_sdk_wave_1_to_6_contract_against_live_openapi() -> None:
+def test_sync_sdk_wave_1_to_6_contract_against_live_openapi(tmp_path: pathlib.Path) -> None:
     recorded: list[dict[str, Any]] = []
+    sample_doc = tmp_path / "invoice.pdf"
+    sample_doc.write_bytes(b"%PDF-1.4 sample")
     with AgenticOrg(
         api_key="test-key",
         base_url="https://api.example.test",
@@ -189,14 +198,30 @@ def test_sync_sdk_wave_1_to_6_contract_against_live_openapi() -> None:
         client.agents.list(domain="finance")
         client.agents.get(_AGENT_ID)
         client.agents.run(_AGENT_ID, inputs={"q": "hi"}, company_id=_COMPANY_ID)
+        client.agents.update(_AGENT_ID, name="Updated Bot")
+        client.agents.pause(_AGENT_ID)
+        client.agents.resume(_AGENT_ID)
+        client.agents.retire(_AGENT_ID)
+        client.agents.promote(_AGENT_ID)
+        client.agents.delete(_AGENT_ID)
         assert len(list(client.agents.stream(_AGENT_ID, replay_run_id=_RUN_ID, after_seq=1, last_event_id="1"))) == 2
         client.agents.delegate(_AGENT_ID, scopes=["finance:read"])
+
+        client.runs.get(_RUN_ID)
+        assert len(list(client.runs.stream(_RUN_ID, after="1", last_event_id="1"))) == 2
+        client.runs.cancel(_RUN_ID)
 
         assert len(list(client.a2a.stream_message("hello"))) == 2
         client.a2a.get_task(_RUN_ID)
         client.a2a.list_buyer_access("merchant-1")
         client.a2a.revoke_buyer_access(_ACCESS_ID)
         client.mcp.stream("tools/list")
+        assert len(list(client.mcp.stream_sse("tools/list", session_id="sess-1"))) == 2
+
+        client.workflows.list_runs("wf_1")
+        client.workflows.validate({"steps": []})
+        client.workflows.graph("wf_1")
+        client.workflows.delete("wf_1")
 
         client.media.upload(filename="doc.pdf", content=b"%PDF-1.4", mime_type="application/pdf")
         client.media.get(_ASSET_ID)
@@ -278,12 +303,53 @@ def test_sync_sdk_wave_1_to_6_contract_against_live_openapi() -> None:
         client.traces.get("run_trace_1")
         client.traces.delete("run_trace_1")
 
+        client.companies.list(search="acme")
+        client.companies.create(name="Acme Example", pan="AAAPL1234C")
+        client.companies.get(_COMPANY_ID)
+        client.companies.update(_COMPANY_ID, name="Acme Updated")
+        client.companies.delete(_COMPANY_ID)
+
+        client.idp.analyse(str(sample_doc))
+        client.idp.document_types()
+        client.idp.documents(limit=10)
+        client.idp.get_document("doc_1")
+        client.idp.classify_text("Invoice #101")
+
+        client.audit.list(event_type="agent_run")
+        client.audit.chain()
+        client.audit.verify_chain(from_seq=1, limit=50)
+        client.audit.enforce(result="allow")
+
+        client.operator_overrides.list(include_released=True)
+        client.operator_overrides.status()
+        client.operator_overrides.create(target_kind="tenant", reason="maintenance")
+        client.operator_overrides.release("ov_1")
+
+        client.webhooks.list()
+
+        client.prompt_templates.list(agent_type="ap_processor", domain="finance")
+        client.prompt_templates.create(
+            name="Invoice prompt",
+            agent_type="ap_processor",
+            domain="finance",
+            template_text="Process {{invoice_id}}",
+            variables=["invoice_id"],
+        )
+        client.prompt_templates.get("pt_1")
+        client.prompt_templates.update("pt_1", template_text="Process {{invoice_id}} carefully")
+        client.prompt_templates.history("pt_1")
+        client.prompt_templates.render("pt_1", {"invoice_id": "INV-1"})
+        client.prompt_templates.rollback("pt_1", history_id="hist_1")
+        client.prompt_templates.delete("pt_1")
+
     _assert_calls_match_openapi(recorded)
 
 
 @pytest.mark.asyncio
-async def test_async_sdk_wave_1_to_6_contract_and_path_guards() -> None:
+async def test_async_sdk_wave_1_to_6_contract_and_path_guards(tmp_path: pathlib.Path) -> None:
     recorded: list[dict[str, Any]] = []
+    sample_doc = tmp_path / "invoice.pdf"
+    sample_doc.write_bytes(b"%PDF-1.4 sample")
     async with AsyncAgenticOrg(
         api_key="test-key",
         base_url="https://api.example.test",
@@ -292,10 +358,20 @@ async def test_async_sdk_wave_1_to_6_contract_and_path_guards() -> None:
         await client.agents.list(domain="finance")
         await client.agents.get(_AGENT_ID)
         await client.agents.run(_AGENT_ID, inputs={"q": "hi"}, company_id=_COMPANY_ID)
+        await client.agents.update(_AGENT_ID, name="Updated Async")
+        await client.agents.pause(_AGENT_ID)
+        await client.agents.resume(_AGENT_ID)
+        await client.agents.retire(_AGENT_ID)
+        await client.agents.promote(_AGENT_ID)
+        await client.agents.delete(_AGENT_ID)
         assert len(
             [e async for e in client.agents.stream(_AGENT_ID, replay_run_id=_RUN_ID, after_seq=1, last_event_id="1")]
         ) == 2
         await client.agents.delegate(_AGENT_ID, scopes=["finance:read"])
+
+        await client.runs.get(_RUN_ID)
+        assert len([e async for e in client.runs.stream(_RUN_ID, after="1", last_event_id="1")]) == 2
+        await client.runs.cancel(_RUN_ID)
 
         assert (
             len([e async for e in client.a2a.stream_message("hello", agent_type="finance", company_id=_COMPANY_ID)])
@@ -305,6 +381,12 @@ async def test_async_sdk_wave_1_to_6_contract_and_path_guards() -> None:
         await client.a2a.list_buyer_access("merchant-1")
         await client.a2a.revoke_buyer_access(_ACCESS_ID)
         await client.mcp.stream("tools/list", params={"limit": 5})
+        assert len([e async for e in client.mcp.stream_sse("tools/list", session_id="sess-1")]) == 2
+
+        await client.workflows.list_runs("wf_1")
+        await client.workflows.validate({"steps": []})
+        await client.workflows.graph("wf_1")
+        await client.workflows.delete("wf_1")
 
         await client.media.upload(filename="doc.pdf", content=b"%PDF-1.4", mime_type="application/pdf")
         await client.media.get(_ASSET_ID, company_id=_COMPANY_ID)
@@ -392,7 +474,56 @@ async def test_async_sdk_wave_1_to_6_contract_and_path_guards() -> None:
         await client.traces.get("run_trace_2")
         await client.traces.delete("run_trace_2")
 
+        await client.companies.list(search="acme")
+        await client.companies.create(name="Acme Async", pan="AAAPL1234C")
+        await client.companies.get(_COMPANY_ID)
+        await client.companies.update(_COMPANY_ID, name="Acme Async 2")
+        await client.companies.delete(_COMPANY_ID)
+
+        await client.idp.analyse(str(sample_doc))
+        await client.idp.document_types()
+        await client.idp.documents(limit=10)
+        await client.idp.get_document("doc_1")
+        await client.idp.classify_text("Invoice #202")
+
+        await client.audit.list(event_type="agent_run")
+        await client.audit.chain()
+        await client.audit.verify_chain(from_seq=1, limit=50)
+        await client.audit.enforce(result="allow")
+
+        await client.operator_overrides.list(include_released=True)
+        await client.operator_overrides.status()
+        await client.operator_overrides.create(target_kind="tenant", reason="maintenance")
+        await client.operator_overrides.release("ov_1")
+
+        await client.webhooks.list()
+
+        await client.prompt_templates.list(agent_type="ap_processor", domain="finance")
+        await client.prompt_templates.create(
+            name="Invoice prompt",
+            agent_type="ap_processor",
+            domain="finance",
+            template_text="Process {{invoice_id}}",
+            variables=["invoice_id"],
+        )
+        await client.prompt_templates.get("pt_1")
+        await client.prompt_templates.update("pt_1", template_text="Process {{invoice_id}} carefully")
+        await client.prompt_templates.history("pt_1")
+        await client.prompt_templates.render("pt_1", {"invoice_id": "INV-1"})
+        await client.prompt_templates.rollback("pt_1", history_id="hist_1")
+        await client.prompt_templates.delete("pt_1")
+
         for bad in ("../admin", "a/b", "id?x=1", "id#frag", "..", ".", ""):
+            with pytest.raises(ValueError):
+                await client.runs.get(bad)
+            with pytest.raises(ValueError):
+                await client.companies.get(bad)
+            with pytest.raises(ValueError):
+                await client.idp.get_document(bad)
+            with pytest.raises(ValueError):
+                await client.operator_overrides.release(bad)
+            with pytest.raises(ValueError):
+                await client.prompt_templates.get(bad)
             with pytest.raises(ValueError):
                 await client.media.get(bad)
             with pytest.raises(ValueError):
@@ -412,7 +543,19 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
     recorded: list[dict[str, Any]] = []
 
     def _surface_handler(request: httpx.Request) -> httpx.Response:
-        recorded.append({"method": request.method, "path": request.url.path})
+        json_body: Any = None
+        content_type = request.headers.get("content-type", "")
+        if "json" in content_type and request.content:
+            json_body = json.loads(request.content.decode("utf-8"))
+        recorded.append(
+            {
+                "method": request.method,
+                "path": request.url.path,
+                "params": dict(request.url.params),
+                "json": json_body,
+                "headers": dict(request.headers),
+            }
+        )
         if request.url.path == "/api/v1/mcp/tools":
             return httpx.Response(200, json={"tools": [{"name": "t1"}]})
         if request.url.path == "/api/v1/connectors":
@@ -427,14 +570,12 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
             return httpx.Response(200, json={"workflows": []})
         if request.url.path == "/api/v1/knowledge/search":
             return httpx.Response(200, json={"results": []})
-        if request.url.path.startswith("/api/v1/voice/agents/") and request.url.path.endswith("/calls"):
-            return httpx.Response(200, json={"calls": []})
         if request.url.path == "/api/v1/rpa/scripts":
             return httpx.Response(200, json={"scripts": []})
         if request.url.path == "/api/v1/rpa/history":
             return httpx.Response(200, json={"runs": []})
-        if request.url.path == "/api/v1/bridges":
-            return httpx.Response(200, json={"bridges": []})
+        if request.url.path == "/api/v1/bridge/list":
+            return httpx.Response(200, json=[])
         return httpx.Response(200, json={"ok": True, "id": _RUN_ID})
 
     sample_file = tmp_path / "sop.txt"
@@ -445,7 +586,12 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
         base_url="https://api.example.test",
         transport=httpx.MockTransport(_surface_handler),
     ) as client:
-        await client.agents.create(name="Bot", domain="finance")
+        await client.agents.create(
+            name="Bot",
+            agent_type="ap_processor",
+            domain="finance",
+            company_id=_COMPANY_ID,
+        )
         await client.agents.generate("Automate invoice triage", deploy=True, company_id=_COMPANY_ID)
 
         await client.connectors.list(category="erp")
@@ -500,8 +646,16 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
         await client.knowledge.stats()
 
         await client.voice.status(agent_id=_AGENT_ID)
-        await client.voice.save_config({"provider": "deepgram"})
-        await client.voice.test_connection("deepgram", {"api_key": "placeholder"})
+        await client.voice.save_config(
+            {
+                "sip_provider": "twilio",
+                "credentials": {"api_key": "placeholder"},
+                "phone_number": "+15550100100",
+                "stt_engine": "deepgram",
+                "tts_engine": "sarvam",
+            }
+        )
+        await client.voice.test_connection("twilio", {"api_key": "placeholder"})
         await client.voice.runtime_health(_AGENT_ID)
         await client.voice.calls(_AGENT_ID, limit=10)
         await client.voice.place_outbound_call(agent_id=_AGENT_ID, to_number="+15550100100")
@@ -511,19 +665,28 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
         await client.rpa.run("sync_erp", params={"dry_run": True})
 
         await client.bridges.list()
-        await client.bridges.register({"name": "bridge-1", "endpoint": "https://bridge.example"})
+        await client.bridges.register(
+            {"tenant_id": "t_1", "connector_type": "tally", "hostname": "bridge.example"}
+        )
         await client.bridges.status("br_1")
         await client.bridges.deregister("br_1")
         await client.bridges.route("erp", {"v": 1})
 
-        await client.commerce.create_onboarding_packet({"merchant_id": "m_1"})
+        await client.commerce.create_onboarding_packet(
+            {
+                "merchant_id": "m_1",
+                "seller_agent_id": _AGENT_ID,
+                "merchant_display_name": "Merchant Example",
+                "commerce_categories": ["retail"],
+            }
+        )
         await client.commerce.onboarding_packet("pkt_1")
-        await client.commerce.configure_shopify({"shop_domain": "merchant.example"})
+        await client.commerce.configure_shopify({"merchant_id": "m_1", "shop_domain": "merchant.example"})
         await client.commerce.shopify_status("m_1")
-        await client.commerce.sync_shopify({"merchant_id": "m_1"})
-        await client.commerce.request_grantex_authority({"scope": "catalog:read"})
+        await client.commerce.sync_shopify({"packet_id": "pkt_1"})
+        await client.commerce.request_grantex_authority({"packet_id": "pkt_1", "evidence_id": "ev_1"})
         await client.commerce.cache_artifacts([{"kind": "catalog"}], buyer_agent_id="buyer_1")
-        await client.commerce.ask({"question": "shipping policy"})
+        await client.commerce.ask({"merchant_id": "m_1", "question": "shipping policy"})
         await client.commerce.products(merchant_id="m_1", seller_agent_id=_AGENT_ID, query="shoe")
         await client.commerce.protocol_adapters(merchant_id="m_1", seller_agent_id=_AGENT_ID, buyer_agent_id="buyer_1")
         await client.commerce.protocol_adapter(
@@ -534,10 +697,260 @@ async def test_async_sdk_full_resource_surface(tmp_path: pathlib.Path) -> None:
         )
         await client.commerce.bridge_surfaces()
         await client.commerce.verify_mandate_capability({"merchant_id": "m_1"})
-        await client.commerce.prepare_purchase({"merchant_id": "m_1"})
+        await client.commerce.prepare_purchase(
+            {
+                "merchant_id": "m_1",
+                "seller_agent_id": _AGENT_ID,
+                "product_ref_or_query": "canvas tote",
+            }
+        )
         await client.commerce.offline_pos_readiness()
-        await client.commerce.create_offline_pos_handoff({"merchant_id": "m_1"})
-        await client.commerce.confirm_offline_pos_handoff({"handoff_id": "h_1"})
-        await client.commerce.simulate_offline_pos_confirmation({"handoff_id": "h_1"})
+        await client.commerce.create_offline_pos_handoff(
+            {
+                "merchant_id": "m_1",
+                "seller_agent_id": _AGENT_ID,
+                "buyer_session_ref": "bs_1",
+                "product_ref_or_query": "canvas tote",
+                "store_id": "store_1",
+            }
+        )
+        await client.commerce.confirm_offline_pos_handoff(
+            {"packet_id": "pkt_1", "confirmation_status": "confirmed"}
+        )
+        await client.commerce.simulate_offline_pos_confirmation({"packet_id": "pkt_1"})
 
     assert len(recorded) >= 60
+    _assert_calls_match_openapi(recorded)
+
+
+def test_sdk_v06_hybrid_202_auto_follow_prefer_async_and_strict_uuid() -> None:
+    from agenticorg import AgenticOrgTimeoutError
+
+    polls = {"count": 0}
+    paths_seen: list[tuple[str, str, dict[str, str]]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        paths_seen.append((request.method, request.url.path, dict(request.headers)))
+        if request.url.path == f"/api/v1/agents/{_AGENT_ID}/run":
+            return httpx.Response(
+                202,
+                json={
+                    "run_id": "run_follow_1",
+                    "status": "queued",
+                    "status_url": "/api/v1/runs/run_follow_1",
+                    "stream_url": "/api/v1/runs/run_follow_1/stream",
+                    "cancel_url": "/api/v1/runs/run_follow_1/cancel",
+                },
+            )
+        if request.url.path == "/api/v1/runs/run_follow_1":
+            polls["count"] += 1
+            if polls["count"] == 1:
+                return httpx.Response(200, json={"run_id": "run_follow_1", "status": "running"})
+            return httpx.Response(
+                200,
+                json={
+                    "run_id": "run_follow_1",
+                    "status": "completed",
+                    "result": {
+                        "run_id": "run_follow_1",
+                        "status": "completed",
+                        "output": {"done": True},
+                        "confidence": 0.98,
+                    },
+                },
+            )
+        if request.url.path == "/api/v1/runs/run_slow":
+            return httpx.Response(200, json={"run_id": "run_slow", "status": "running"})
+        if request.url.path == "/api/v1/a2a/tasks":
+            if request.headers.get("prefer") == "respond-async":
+                return httpx.Response(
+                    202,
+                    json={
+                        "run_id": "run_async_1",
+                        "status": "queued",
+                        "status_url": "/api/v1/runs/run_async_1",
+                        "stream_url": "/api/v1/runs/run_async_1/stream",
+                        "cancel_url": "/api/v1/runs/run_async_1/cancel",
+                    },
+                )
+            return httpx.Response(200, json={"run_id": "run_slug", "status": "completed", "output": {"slug": True}})
+        return httpx.Response(404, json={"detail": "not found"})
+
+    with AgenticOrg(
+        api_key="test-key",
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(_handler),
+    ) as client:
+        # 1. Server-initiated 202 transparently auto-follows until completed
+        followed = client.agents.run(_AGENT_ID, poll_interval=0.01)
+        assert followed.status == "completed"
+        assert followed.output == {"done": True}
+        assert followed.is_pending is False
+        assert polls["count"] == 2
+
+        # 2. prefer_async=True returns 202 handle immediately with Prefer + Idempotency-Key
+        pending = client.agents.run(
+            "ap_processor",
+            company_id=_COMPANY_ID,
+            prefer_async=True,
+            idempotency_key="idem-py-1",
+        )
+        assert pending.run_id == "run_async_1"
+        assert pending.is_pending is True
+        assert pending.status_url == "/api/v1/runs/run_async_1"
+
+        # 3. 36-char non-UUID slug MUST route to /api/v1/a2a/tasks, not /agents/{id}/run
+        long_slug = "custom-finance-reconciliation-agent1"
+        assert len(long_slug) == 36
+        slug_res = client.agents.run(long_slug, company_id=_COMPANY_ID)
+        assert slug_res.output == {"slug": True}
+        assert paths_seen[-1][1] == "/api/v1/a2a/tasks"
+
+        # 4. runs.wait timeout raises AgenticOrgTimeoutError (subclass of httpx.TimeoutException)
+        with pytest.raises(AgenticOrgTimeoutError) as exc_info:
+            client.runs.wait("run_slow", timeout=0.05, poll_interval=0.01)
+        assert isinstance(exc_info.value, httpx.TimeoutException)
+
+
+def test_sdk_v06_retries_typed_errors_and_w3c_sse_stream() -> None:
+    from agenticorg import (
+        AgenticOrgError,
+        AuthenticationError,
+        NotFoundError,
+        PermissionDeniedError,
+        RateLimitError,
+        ServerError,
+        ValidationError,
+    )
+
+    counts = {"get_429": 0, "post_no_idem": 0, "post_idem": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/webhooks":
+            counts["get_429"] += 1
+            if counts["get_429"] == 1:
+                return httpx.Response(
+                    429,
+                    json={"error": {"code": "rate_limited", "message": "wait"}},
+                    headers={"Retry-After": "0"},
+                )
+            return httpx.Response(200, json={"items": [{"id": "wh_1"}]})
+        if request.url.path == "/api/v1/companies" and request.method == "POST":
+            if request.headers.get("idempotency-key"):
+                counts["post_idem"] += 1
+                if counts["post_idem"] == 1:
+                    return httpx.Response(503, json={"detail": "transient"})
+                return httpx.Response(201, json={"id": "co_ok"})
+            counts["post_no_idem"] += 1
+            return httpx.Response(503, json={"detail": "transient"})
+        if request.url.path == "/api/v1/companies/401":
+            return httpx.Response(401, json={"detail": "bad key"})
+        if request.url.path == "/api/v1/companies/403":
+            return httpx.Response(403, json={"error": {"code": "scope_denied", "message": "no scope"}})
+        if request.url.path == "/api/v1/companies/404":
+            return httpx.Response(404, json={"detail": "missing"})
+        if request.url.path == "/api/v1/companies/422":
+            return httpx.Response(422, json={"detail": "invalid"})
+        if request.url.path == "/api/v1/companies/429":
+            return httpx.Response(429, json={"detail": "slow"}, headers={"Retry-After": "3"})
+        if request.url.path == "/api/v1/runs/r_sse/stream":
+            sse = (
+                ": keepalive\n\n"
+                "id: evt-1\n"
+                "event: run.progress\n"
+                "data: {\n"
+                'data:   "pct": 50\n'
+                "data: }\n\n"
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        if request.url.path == "/api/v1/runs/r_denied/stream":
+            return httpx.Response(403, json={"error": {"code": "tenant_mismatch", "message": "forbidden"}})
+        return httpx.Response(500, json={"detail": "boom"})
+
+    with AgenticOrg(
+        api_key="test-key",
+        base_url="https://api.example.test",
+        max_retries=2,
+        retry_base_delay=0.001,
+        transport=httpx.MockTransport(_handler),
+    ) as client:
+        # GET 429 retries once and succeeds
+        assert client.webhooks.list()["items"][0]["id"] == "wh_1"
+        assert counts["get_429"] == 2
+
+        # Non-idempotent POST 503 does NOT retry and raises ServerError
+        with pytest.raises(ServerError) as s_err:
+            client.companies.create(name="NoRetry", pan="AAAPL1234C")
+        assert counts["post_no_idem"] == 1
+        assert isinstance(s_err.value, httpx.HTTPStatusError)
+        assert isinstance(s_err.value, AgenticOrgError)
+
+        # Typed status error classes
+        with pytest.raises(AuthenticationError):
+            client.companies.get("401")
+        with pytest.raises(PermissionDeniedError) as p_err:
+            client.companies.get("403")
+        assert p_err.value.code == "scope_denied"
+        with pytest.raises(NotFoundError):
+            client.companies.get("404")
+        with pytest.raises(ValidationError):
+            client.companies.get("422")
+
+        # Multi-line W3C SSE frame parsing + dict & attribute access + stream 403 body reading
+        events = list(client.runs.stream("r_sse"))
+        assert len(events) == 1
+        assert events[0].event == "run.progress"
+        assert events[0].id == "evt-1"
+        assert events[0]["pct"] == 50
+        assert events[0].data == {"pct": 50}
+
+        with pytest.raises(PermissionDeniedError) as stream_err:
+            list(client.runs.stream("r_denied"))
+        assert stream_err.value.code == "tenant_mismatch"
+
+    # RateLimitError exposes parsed retry_after when max_retries=0
+    with AgenticOrg(
+        api_key="test-key",
+        base_url="https://api.example.test",
+        max_retries=0,
+        transport=httpx.MockTransport(_handler),
+    ) as no_retry_client:
+        with pytest.raises(RateLimitError) as rl_err:
+            no_retry_client.companies.get("429")
+        assert rl_err.value.retry_after == 3.0
+
+
+def test_sdk_v06_cli_runs_and_grantex_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import agenticorg
+    from agenticorg import cli
+
+    captured: dict[str, Any] = {}
+
+    class _FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["init"] = kwargs
+            self.runs = self
+            self.operator_overrides = self
+
+        def get(self, run_id: str) -> dict[str, Any]:
+            captured["run_id"] = run_id
+            return {"run_id": run_id, "status": "completed"}
+
+        def status(self) -> dict[str, Any]:
+            return {"active": False}
+
+        def close(self) -> None:
+            captured["closed"] = True
+
+    monkeypatch.setattr(agenticorg, "AgenticOrg", _FakeClient)
+    cli.main(["--grantex-token", "gtx-tok", "runs", "get", "run_cli_1"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["run_id"] == "run_cli_1"
+    assert captured["init"]["grantex_token"] == "gtx-tok"
+    assert captured["closed"] is True
+
+    cli.main(["--api-key", "k1", "operator-overrides", "status"])
+    assert json.loads(capsys.readouterr().out)["active"] is False

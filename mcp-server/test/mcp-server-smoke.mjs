@@ -40,6 +40,18 @@ const api = http.createServer((req, res) => {
       });
     }
     if (req.method === "POST" && req.url === "/api/v1/a2a/tasks") {
+      if (req.headers.prefer === "respond-async") {
+        return json(
+          {
+            run_id: "run_mcp_async_1",
+            status: "queued",
+            status_url: "/api/v1/runs/run_mcp_async_1",
+            stream_url: "/api/v1/runs/run_mcp_async_1/stream",
+            cancel_url: "/api/v1/runs/run_mcp_async_1/cancel",
+          },
+          202,
+        );
+      }
       return json({
         run_id: "mcp_a2a_1",
         status: "completed",
@@ -48,6 +60,20 @@ const api = http.createServer((req, res) => {
         confidence: 0.93,
         runtime: "a2a",
         tool_calls: [{ tool: "grantex_commerce:buyer_discovery_preview" }],
+      });
+    }
+    if (req.method === "GET" && req.url === "/api/v1/runs/run_mcp_async_1") {
+      assert.equal(req.headers["content-type"], undefined, "GET must not send Content-Type");
+      return json({
+        run_id: "run_mcp_async_1",
+        status: "completed",
+        result: { output: { ok: true } },
+      });
+    }
+    if (req.method === "POST" && req.url === "/api/v1/runs/run_mcp_async_1/cancel") {
+      return json({
+        run_id: "run_mcp_async_1",
+        status: "cancelled",
       });
     }
     if (req.method === "POST" && req.url === "/api/v1/sop/parse-text") {
@@ -144,6 +170,8 @@ try {
   for (const expected of [
     "list_agents",
     "run_agent",
+    "get_run_status",
+    "cancel_run",
     "create_agent_from_sop",
     "list_connectors",
     "list_mcp_tools",
@@ -173,6 +201,31 @@ try {
   const runCall = calls.find((call) => call.path === "/api/v1/a2a/tasks");
   assert.equal(runCall.body.company_id, "00000000-0000-0000-0000-000000000001");
   assert.equal(runCall.body.context.company_id, runCall.body.company_id);
+
+  // Wave 4 durable run handoff via prefer_async + get_run_status + cancel_run
+  const asyncRun = await client.callTool({
+    name: "run_agent",
+    arguments: {
+      agent_type: "commerce_sales_agent",
+      company_id: "00000000-0000-0000-0000-000000000001",
+      prefer_async: true,
+      idempotency_key: "mcp-idem-1",
+    },
+  });
+  assert.match(asyncRun.content[0].text, /run_mcp_async_1/);
+  assert.match(asyncRun.content[0].text, /queued/);
+
+  const runStatus = await client.callTool({
+    name: "get_run_status",
+    arguments: { run_id: "run_mcp_async_1" },
+  });
+  assert.match(runStatus.content[0].text, /completed/);
+
+  const cancelled = await client.callTool({
+    name: "cancel_run",
+    arguments: { run_id: "run_mcp_async_1" },
+  });
+  assert.match(cancelled.content[0].text, /cancelled/);
 
   const listed = await client.callTool({ name: "list_mcp_tools", arguments: {} });
   assert.match(listed.content[0].text, /agenticorg_commerce_sales_agent/);
@@ -240,6 +293,8 @@ try {
 }
 
 assert.ok(calls.some((call) => call.path === "/api/v1/a2a/tasks"));
+assert.ok(calls.some((call) => call.path === "/api/v1/runs/run_mcp_async_1"));
+assert.ok(calls.some((call) => call.path === "/api/v1/runs/run_mcp_async_1/cancel"));
 assert.ok(calls.some((call) => call.path === "/api/v1/mcp/tools"));
 assert.ok(calls.some((call) => call.path === "/api/v1/commerce/runtime/products"));
 assert.ok(

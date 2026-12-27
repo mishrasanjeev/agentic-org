@@ -1,7 +1,7 @@
 {
   "name": "agenticorg-sdk",
-  "version": "0.5.0",
-  "description": "TypeScript SDK for AgenticOrg agents, chat, voice, MediaVault, memory, evals, guardrails, workflows, and commerce runtime",
+  "version": "0.6.0",
+  "description": "TypeScript SDK for AgenticOrg agents, durable runs, chat, voice, MediaVault, memory, evals, guardrails, workflows, and commerce runtime",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -16,7 +16,20 @@
     }
   ],
   "main": "dist/index.js",
+  "module": "dist/esm/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -33,10 +46,12 @@
   ],
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.esm.json && node -e \"require('fs').writeFileSync('dist/esm/package.json', JSON.stringify({ type: 'module' }, null, 2) + '\\n')\"",
     "test": "npm run build && node test/sdk-contract-smoke.mjs",
     "prepublishOnly": "npm run build"
   },

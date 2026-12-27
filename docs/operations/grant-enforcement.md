@@ -161,16 +161,14 @@ and increments `agenticorg_grant_enforcement_denials_total{mode, reason}`.
 | `unclassified` | Grantex denied in a way this platform cannot map: an unknown reason code (`unknown_reason_code`), a reason-code SDK that gave none (`no_reason_code`), or a 0.5.x message that matches none of the known ones (`unknown_message`). Still a denial; the event carries Grantex's text as `sdk_reason` |
 
 Reasons come from the Grantex SDK's `reason_code` and `sub_reason`, used
-exactly, when the SDK returns them (the Grantex 0.6 SDK onwards). The pinned SDK
-(`grantex==0.5.1`) predates reason codes, so a compatibility table in
-`auth/grant_enforcement.py` maps the exact denial messages 0.5.x builds - and
-only those - to the same reasons: token verification failures to
-`token_invalid` (`expired` for an expired token), a missing manifest or tool to
-`manifest_unknown_tool`, no scope for the connector to `tool_not_granted`, a
-lower permission to `permission_insufficient` and the amount-cap messages to
-`cap_exceeded`. Any other message is `unclassified`. Reason codes become exact,
-and cover purposes, decisions and regions, once the Grantex 0.6 SDK is
-published and pinned; the table is then removed.
+exactly, when the SDK returns them (the pinned `grantex==0.10.1` SDK returns
+structured reason codes directly). A compatibility table in
+`auth/grant_enforcement.py` remains only as a fallback for legacy 0.5.x denial
+messages, mapping token verification failures to `token_invalid` (`expired` for
+an expired token), a missing manifest or tool to `manifest_unknown_tool`, no
+scope for the connector to `tool_not_granted`, a lower permission to
+`permission_insufficient` and amount-cap messages to `cap_exceeded`. Any other
+message is `unclassified`.
 
 `runtime` says which path made the call (see Coverage).
 

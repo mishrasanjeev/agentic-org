@@ -1,5 +1,22 @@
 # agenticorg-sdk changelog
 
+## 0.6.0 - 2026-12-27
+
+Wave 4 durable hybrid runs, resilience hardening, typed errors, dual ESM+CJS exports, and 29-resource parity.
+
+### Added
+- **Durable hybrid execution (`client.runs`):** `get`, `stream` (`GET /api/v1/runs/{run_id}/stream` with `Last-Event-ID`/`after`), `wait`, and `cancel`.
+- **Transparent HTTP `202 Accepted` auto-follow** on hybrid endpoints (`agents.run`, `chat.query`, `mcp.call`, `rpa.run`, `evals.runDataset`, `idp.analyse`) with `preferAsync`, `wait`, `waitTimeoutMs`, `pollIntervalMs`, `idempotencyKey`, and caller `AbortSignal`. `AgentRunResult` now includes `status_url`, `stream_url`, `cancel_url`, and `is_pending`.
+- **7 new resources (29 total):** `runs`, `companies`, `idp`, `audit`, `operatorOverrides`, `webhooks`, and `promptTemplates`.
+- **Lifecycle & streaming additions:** `agents` (`update`, `delete`, `pause`, `resume`, `retire`, `promote`), `workflows` (`delete`, `listRuns`, `validate`, `graph`), and `mcp.streamSse`.
+- **Typed error hierarchy:** `AgenticOrgError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ValidationError`, `RateLimitError` (with `retryAfter`), `ServerError`, and `TimeoutError`.
+- **Safe automatic retries** (`maxRetries=2`, `retryBaseDelayMs=500`) on transient `429`/`502`/`503`/`504` and network errors for idempotent reads and requests carrying `Idempotency-Key`, honoring `Retry-After`.
+- **Dual ESM + CJS package `"exports"`** (`dist/esm/index.js` and `dist/index.js`) with `CHANGELOG.md` and `LICENSE` included in npm distribution.
+
+### Fixed
+- Replaced total-request stream timeout with per-chunk idle timeout and full W3C multi-line `data:` `SSEParser` in `HttpClient.streamSse`.
+- Strict UUID validation in `agents.run`, edge-safe `typeof process !== "undefined"` env lookup, and removed `Content-Type: application/json` from `GET`/`DELETE`/multipart requests.
+
 ## 0.5.0 - 2026-12-19
 
 Full Wave 1–6 parity, true incremental SSE streaming, and OpenAPI contract hardening.

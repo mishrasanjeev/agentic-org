@@ -9,15 +9,16 @@ TypeScript SDK for AgenticOrg - run AI agents, generate agents from plain
 English or SOPs, discover A2A/MCP tools, search knowledge, and create/run
 workflows.
 
-Version `0.4.0` adds runtime resources, A2A v1 seller access and `client.cases`.
-These methods are not available in `0.3.0`. Confirm that the reviewed release
-exists in your npm registry before installing it; publication is separate
-from a repository merge. A matching backend deployment is required.
+Version `0.6.0` adds Wave 4 durable hybrid runs (`client.runs`, transparent HTTP `202`
+auto-follow, `Prefer: respond-async`, `Idempotency-Key`), typed errors, safe transient retries,
+dual ESM+CJS `"exports"`, W3C SSE streaming with per-chunk idle timeout, and 29 resources.
+Confirm that the reviewed release exists in your npm registry before installing it;
+publication is separate from a repository merge. A matching backend deployment is required.
 
 ## Install
 
 ```bash
-npm install agenticorg-sdk@0.4.0
+npm install agenticorg-sdk@0.6.0
 ```
 
 ## Quickstart
@@ -146,24 +147,25 @@ the [A2A guide](../docs/a2a-interoperability.md).
 
 ## Resources
 
-All 22 resources are included in repository source (`0.5.0` target; `0.4.0` currently published on npm):
+All 29 resources are included in `0.6.0`:
 
 | Resource | Methods |
 |----------|---------|
-| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `stream(agentId, opts)`, `create(data)`, `generate(description, opts?)`, `delegate(agentId, body?)` |
+| `client.runs` | `get(runId)`, `stream(runId, opts?)`, `wait(runId, opts?)`, `cancel(runId)` |
+| `client.agents` | `list()`, `get(id)`, `run(type, opts)`, `stream(agentId, opts)`, `create(data)`, `update(id, fields)`, `delete(id)`, `pause(id)`, `resume(id)`, `retire(id)`, `promote(id)`, `generate(description, opts?)`, `delegate(agentId, body?)` |
 | `client.connectors` | `list(category?)`, `get(id)`, `health(id)`, `test(id)` |
 | `client.sop` | `parseText(text, domain?, llmModel?)`, `upload(file, filename, domain?)`, `deploy(config)` |
 | `client.a2a` | `agentCard()`, `agents()`, `standardAgentCard()`, `extendedAgentCard()`, `sendMessage()`, `streamMessage()`, `getTask()`, `createBuyerAccess()`, `listBuyerAccess()`, `revokeBuyerAccess()` |
-| `client.mcp` | `tools()`, `call(name, args?)`, `stream(method, params?, id?)` |
+| `client.mcp` | `tools()`, `call(name, args?, opts?)`, `stream(method, params?, id?, sessionId?)`, `streamSse(method, params?, id?, sessionId?)` |
 | `client.cases` | `submit(application, purpose, policyId?)`, `list({state?, limit?})`, `get(caseRef)`, `investigate(caseRef)` |
-| `client.workflows` | `templates()`, `list()`, `generate(description)`, `create(opts)`, `get(id)`, `run(id, opts?)`, `getRun(id)`, `cancelRun(id)` |
+| `client.workflows` | `templates()`, `list()`, `generate(description)`, `create(opts)`, `get(id)`, `delete(id)`, `run(id, opts?)`, `getRun(id)`, `cancelRun(id)`, `listRuns(id)`, `validate(def)`, `graph(id)` |
 | `client.knowledge` | `search()`, `supportedTypes()`, `upload()`, `documents()`, `delete()`, `health()`, `stats()` |
 | `client.voice` | `status()`, `saveConfig()`, `testConnection()`, `runtimeHealth()`, `calls()`, `placeOutboundCall()`, `engines()`, `transcribe()`, `synthesize()`, `synthesizeStream()`, `createSession()`, `listSessions()`, `getSession()`, `stepUp()`, `closeSession()` |
-| `client.rpa` | `scripts()`, `history()`, `run()` |
+| `client.rpa` | `scripts()`, `history()`, `run(scriptId, params?, opts?)` |
 | `client.bridges` | `register()`, `list()`, `status()`, `route()`, `deregister()` |
 | `client.commerce` | seller onboarding, Shopify sync, artifact cache, buyer ask, protocol adapters, mandate evidence, purchase/POS preparation |
 | `client.media` | `upload(file, filename?, opts?)`, `get(assetId, opts?)`, `download(assetId, opts?)`, `delete(assetId, opts?)` |
-| `client.chat` | `query()`, `history()`, `status()`, `listThreads()`, `createThread()`, `getThread()`, `updateThread()`, `deleteThread()`, `streamMessage()` |
+| `client.chat` | `query(q, opts?)`, `history()`, `status()`, `listThreads()`, `createThread()`, `getThread()`, `updateThread()`, `deleteThread()`, `streamMessage()` |
 | `client.memory` | `policy()`, `recall(subject, query?, limit?, opts?)`, `remember(data)`, `erase(subject, opts?)`, `prune()` |
 | `client.evals` | `summary()`, `listDatasets()`, `createDataset()`, `getDataset()`, `addDatasetVersion()`, `archiveDataset()`, `runDataset()`, `listRuns()`, `compareModels()`, `getRun()` |
 | `client.guardrails` | `status()`, `listRules()`, `evaluate(text, opts?)`, `check(text, stage?)`, `contentSafetyCheck(text, config?)` |
@@ -172,6 +174,12 @@ All 22 resources are included in repository source (`0.5.0` target; `0.4.0` curr
 | `client.spend` | `status()`, `coverage(opts?)`, `rollups(opts?)`, `gate(period)` |
 | `client.agentTeams` | `list(domain?)`, `get(teamId)`, `create(input)` |
 | `client.traces` | `store(input)`, `get(runId)`, `delete(runId)` |
+| `client.companies` | `list(opts?)`, `get(id)`, `create(input)`, `update(id, patch)`, `delete(id)` |
+| `client.idp` | `analyse(file, filename, opts?)`, `documentTypes()`, `documents(opts?)`, `getDocument(id)`, `classifyText(text)` |
+| `client.audit` | `list(opts?)`, `chain()`, `verifyChain(opts?)`, `enforce(opts?)` |
+| `client.operatorOverrides` | `list(opts?)`, `status()`, `create(input)`, `release(id)` |
+| `client.webhooks` | `list()` |
+| `client.promptTemplates` | `list(opts?)`, `get(id)`, `create(input)`, `update(id, patch)`, `delete(id)`, `history(id)`, `render(id, values?)`, `rollback(id, historyId)` |
 
 ```typescript
 const types = await client.knowledge.supportedTypes();
@@ -216,7 +224,7 @@ const current = await client.cases.get(record.case_ref as string);
 `investigate()` schedules work; it does not certify a completed investigation.
 The backend checks tenant enablement, role registration, the local case-purpose
 allowlist and delegated tool grants before provider calls. AgenticOrg's server-side call to the
-pinned Python Grantex SDK (`grantex==0.8.0`) passes no case id or purpose on that path, so
+pinned Python Grantex SDK (`grantex==0.10.1`) passes no case id or purpose on that path, so
 token-level case purpose and per-case caps are not checked there. Human-only decisions, withdrawal, screening review and
 information-request approval are not exposed through this API-key/agent-token
 client or the MCP agent catalog. See the [case lifecycle](../docs/governance/case-lifecycle.md)

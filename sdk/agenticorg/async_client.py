@@ -1,44 +1,65 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Asynchronous AgenticOrg Python SDK client with full 22-resource parity."""
+"""Asynchronous AgenticOrg Python SDK client with full v0.6.0 resource parity."""
 
 from __future__ import annotations
 
+import asyncio
+import mimetypes
 import os
 from collections.abc import AsyncIterator
 from datetime import date
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
 
+from ._resources_v06 import (
+    _AsyncAuditResource,
+    _AsyncCompaniesResource,
+    _AsyncIDPResource,
+    _AsyncOperatorOverridesResource,
+    _AsyncPromptTemplatesResource,
+    _AsyncRunsResource,
+    _AsyncWebhooksResource,
+    _send_async,
+)
+from ._transport import (
+    SSEParser,
+    build_hybrid_headers,
+    is_uuid,
+    should_wait_for_202,
+    unwrap_completed_run,
+)
 from .client import (
     _CASE_REF_RE,
     AgentRunResult,
     _default_date_window,
     _encode_segment,
     _json_or_empty,
-    _parse_sse_data_line,
     _to_agent_run_result,
 )
+from .errors import StreamEvent, araise_for_status_stream
 
 
 class _AsyncAgentsResource:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, runs: _AsyncRunsResource | None = None) -> None:
         self._http = http
+        self._runs = runs or _AsyncRunsResource(http)
 
     async def list(self, domain: str | None = None) -> list[dict[str, Any]]:
         params = {"domain": domain} if domain else {}
-        resp = await self._http.get("/api/v1/agents", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/agents", params=params)
         data = resp.json()
         return data.get("items", data) if isinstance(data, dict) else data
 
     async def get(self, agent_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
-            f"/api/v1/agents/{_encode_segment(agent_id, 'agent_id')}"
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/agents/{_encode_segment(agent_id, 'agent_id')}",
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def run(
@@ -49,6 +70,11 @@ class _AsyncAgentsResource:
         inputs: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
         company_id: str | None = None,
+        prefer_async: bool = False,
+        wait: bool | None = None,
+        wait_timeout: float = 300.0,
+        poll_interval: float = 1.0,
+        idempotency_key: str | None = None,
     ) -> AgentRunResult:
         payload: dict[str, Any] = {
             "action": action,
@@ -57,26 +83,70 @@ class _AsyncAgentsResource:
         }
         if company_id:
             payload["company_id"] = company_id
-        if "-" in agent_id_or_type and len(agent_id_or_type) > 30:
+        headers = build_hybrid_headers(prefer_async=prefer_async, idempotency_key=idempotency_key)
+        if is_uuid(agent_id_or_type):
             safe_id = _encode_segment(agent_id_or_type, "agent_id")
-            resp = await self._http.post(f"/api/v1/agents/{safe_id}/run", json=payload)
+            resp = await _send_async(
+                self._http,
+                "POST",
+                f"/api/v1/agents/{safe_id}/run",
+                json=payload,
+                headers=headers,
+            )
         else:
             if not company_id:
                 raise ValueError(
                     "company_id is required when running an agent by type "
                     "(POST /a2a/tasks); pass company_id=<company UUID>."
                 )
-            resp = await self._http.post(
+            resp = await _send_async(
+                self._http,
+                "POST",
                 "/api/v1/a2a/tasks",
                 json={"agent_type": agent_id_or_type, **payload},
+                headers=headers,
             )
-        resp.raise_for_status()
-        return _to_agent_run_result(resp.json())
+        body = resp.json()
+        if resp.status_code == 202 and should_wait_for_202(prefer_async=prefer_async, wait=wait):
+            run_id = str(body.get("run_id") or "")
+            if run_id:
+                final_run = await self._runs.wait(run_id, timeout=wait_timeout, poll_interval=poll_interval)
+                return _to_agent_run_result(unwrap_completed_run(final_run))
+        return _to_agent_run_result(body)
 
     async def create(self, **kwargs: Any) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/agents", json=kwargs)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/agents", json=kwargs)
         return resp.json()
+
+    async def update(self, agent_id: str, **fields: Any) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "PATCH", f"/api/v1/agents/{safe_id}", json=fields)
+        return resp.json()
+
+    async def delete(self, agent_id: str) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "DELETE", f"/api/v1/agents/{safe_id}")
+        return _json_or_empty(resp)
+
+    async def pause(self, agent_id: str) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "POST", f"/api/v1/agents/{safe_id}/pause")
+        return _json_or_empty(resp)
+
+    async def resume(self, agent_id: str) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "POST", f"/api/v1/agents/{safe_id}/resume")
+        return _json_or_empty(resp)
+
+    async def retire(self, agent_id: str) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "POST", f"/api/v1/agents/{safe_id}/retire")
+        return _json_or_empty(resp)
+
+    async def promote(self, agent_id: str) -> dict[str, Any]:
+        safe_id = _encode_segment(agent_id, "agent_id")
+        resp = await _send_async(self._http, "POST", f"/api/v1/agents/{safe_id}/promote")
+        return _json_or_empty(resp)
 
     async def generate(
         self,
@@ -88,8 +158,7 @@ class _AsyncAgentsResource:
         payload: dict[str, Any] = {"description": description, "deploy": deploy}
         if company_id:
             payload["company_id"] = company_id
-        resp = await self._http.post("/api/v1/agents/generate", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/agents/generate", json=payload)
         return resp.json()
 
     async def stream(
@@ -103,10 +172,8 @@ class _AsyncAgentsResource:
         replay_run_id: str | None = None,
         after_seq: int | None = None,
         last_event_id: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Stream SSE events (``text.delta``, ``tool.started``, ``tool.completed``,
-        ``citation.added``, ``run.completed``).
-        """
+    ) -> AsyncIterator[StreamEvent]:
+        """Stream W3C SSE events preserving ``event``, ``id``, and ``data``."""
         payload: dict[str, Any] = {
             "action": action,
             "inputs": inputs or {},
@@ -123,6 +190,7 @@ class _AsyncAgentsResource:
         if last_event_id:
             headers["Last-Event-ID"] = last_event_id
         safe_id = _encode_segment(agent_id, "agent_id")
+        parser = SSEParser()
         async with self._http.stream(
             "POST",
             f"/api/v1/agents/{safe_id}/run:stream",
@@ -130,16 +198,18 @@ class _AsyncAgentsResource:
             json=payload,
             headers=headers,
         ) as resp:
-            resp.raise_for_status()
+            await araise_for_status_stream(resp)
             async for line in resp.aiter_lines():
-                parsed = _parse_sse_data_line(line)
-                if parsed is not None:
-                    yield parsed
+                ev = parser.feed_line(line)
+                if ev is not None:
+                    yield ev
+            trailing = parser.flush()
+            if trailing is not None:
+                yield trailing
 
     async def delegate(self, agent_id: str, **kwargs: Any) -> dict[str, Any]:
         safe_id = _encode_segment(agent_id, "agent_id")
-        resp = await self._http.post(f"/api/v1/agents/{safe_id}/delegate", json=kwargs)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", f"/api/v1/agents/{safe_id}/delegate", json=kwargs)
         return resp.json()
 
 
@@ -149,30 +219,32 @@ class _AsyncConnectorsResource:
 
     async def list(self, category: str | None = None) -> list[dict[str, Any]]:
         params = {"category": category} if category else {}
-        resp = await self._http.get("/api/v1/connectors", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/connectors", params=params)
         data = resp.json()
         return data.get("items", data) if isinstance(data, dict) else data
 
     async def get(self, connector_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
-            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}"
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}",
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def health(self, connector_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
-            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/health"
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/health",
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def test(self, connector_id: str) -> dict[str, Any]:
-        resp = await self._http.post(
-            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/test"
+        resp = await _send_async(
+            self._http,
+            "POST",
+            f"/api/v1/connectors/{_encode_segment(connector_id, 'connector_id')}/test",
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -186,26 +258,29 @@ class _AsyncSOPResource:
         domain_hint: str = "",
         llm_model: str = "",
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
             "/api/v1/sop/parse-text",
             json={"text": text, "domain_hint": domain_hint, "llm_model": llm_model},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def upload(self, file_path: str, domain_hint: str = "") -> dict[str, Any]:
-        with open(file_path, "rb") as f:
-            resp = await self._http.post(
-                "/api/v1/sop/upload",
-                files={"file": f},
-                data={"domain_hint": domain_hint},
-            )
-        resp.raise_for_status()
+        path = Path(file_path)
+        raw_bytes = await asyncio.to_thread(path.read_bytes)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        resp = await _send_async(
+            self._http,
+            "POST",
+            "/api/v1/sop/upload",
+            files={"file": (path.name, raw_bytes, content_type)},
+            data={"domain_hint": domain_hint},
+        )
         return resp.json()
 
     async def deploy(self, config: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/sop/deploy", json={"config": config})
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/sop/deploy", json={"config": config})
         return resp.json()
 
 
@@ -214,27 +289,29 @@ class _AsyncA2AResource:
         self._http = http
 
     async def agent_card(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/a2a/agent-card")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/a2a/agent-card")
         return resp.json()
 
     async def agents(self) -> list[dict[str, Any]]:
-        resp = await self._http.get("/api/v1/a2a/agents")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/a2a/agents")
         return resp.json().get("agents", [])
 
     async def standard_agent_card(self) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/.well-known/agent-card.json", headers={"A2A-Version": "1.0"}
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def extended_agent_card(self) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/a2a/extendedAgentCard", headers={"A2A-Version": "1.0"}
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def send_message(
@@ -249,7 +326,10 @@ class _AsyncA2AResource:
             if not agent_type or not company_id:
                 raise ValueError("agent_type and company_id must be provided together")
             metadata = {"agentType": agent_type, "companyId": company_id}
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/a2a/message:send",
             json={
                 "message": {
@@ -265,7 +345,6 @@ class _AsyncA2AResource:
                 "A2A-Version": "1.0",
             },
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def stream_message(
@@ -274,12 +353,13 @@ class _AsyncA2AResource:
         *,
         agent_type: str | None = None,
         company_id: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncIterator[StreamEvent]:
         metadata: dict[str, str] = {}
         if agent_type is not None or company_id is not None:
             if not agent_type or not company_id:
                 raise ValueError("agent_type and company_id must be provided together")
             metadata = {"agentType": agent_type, "companyId": company_id}
+        parser = SSEParser()
         async with self._http.stream(
             "POST",
             "/api/v1/a2a/message:stream",
@@ -297,17 +377,21 @@ class _AsyncA2AResource:
                 "A2A-Version": "1.0",
             },
         ) as resp:
-            resp.raise_for_status()
+            await araise_for_status_stream(resp)
             async for line in resp.aiter_lines():
-                parsed = _parse_sse_data_line(line)
-                if parsed is not None:
-                    yield parsed
+                ev = parser.feed_line(line)
+                if ev is not None:
+                    yield ev
+            trailing = parser.flush()
+            if trailing is not None:
+                yield trailing
 
     async def get_task(self, task_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
-            f"/api/v1/a2a/tasks/{_encode_segment(task_id, 'task_id')}"
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/a2a/tasks/{_encode_segment(task_id, 'task_id')}",
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def create_buyer_access(
@@ -318,7 +402,9 @@ class _AsyncA2AResource:
         buyer_agent_id: str,
         expires_days: int = 7,
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
             "/api/v1/a2a/commerce/buyer-access",
             json={
                 "merchant_id": merchant_id,
@@ -327,43 +413,61 @@ class _AsyncA2AResource:
                 "expires_days": expires_days,
             },
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def list_buyer_access(self, merchant_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
             "/api/v1/a2a/commerce/buyer-access",
             params={"merchant_id": merchant_id},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def revoke_buyer_access(self, access_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
-            f"/api/v1/a2a/commerce/buyer-access/{_encode_segment(access_id, 'access_id')}"
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+            f"/api/v1/a2a/commerce/buyer-access/{_encode_segment(access_id, 'access_id')}",
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
 
 class _AsyncMCPResource:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, runs: _AsyncRunsResource | None = None) -> None:
         self._http = http
+        self._runs = runs or _AsyncRunsResource(http)
 
     async def tools(self) -> list[dict[str, Any]]:
-        resp = await self._http.get("/api/v1/mcp/tools")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/mcp/tools")
         return resp.json().get("tools", [])
 
     async def call(
-        self, tool_name: str, arguments: dict[str, Any] | None = None
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        prefer_async: bool = False,
+        wait: bool | None = None,
+        wait_timeout: float = 300.0,
+        poll_interval: float = 1.0,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        headers = build_hybrid_headers(prefer_async=prefer_async, idempotency_key=idempotency_key)
+        resp = await _send_async(
+            self._http,
+            "POST",
             "/api/v1/mcp/call",
             json={"name": tool_name, "arguments": arguments or {}},
+            headers=headers,
         )
-        resp.raise_for_status()
-        return resp.json()
+        body = resp.json()
+        if resp.status_code == 202 and should_wait_for_202(prefer_async=prefer_async, wait=wait):
+            run_id = str(body.get("run_id") or "")
+            if run_id:
+                final_run = await self._runs.wait(run_id, timeout=wait_timeout, poll_interval=poll_interval)
+                return unwrap_completed_run(final_run)
+        return body
 
     async def stream(
         self,
@@ -371,13 +475,39 @@ class _AsyncMCPResource:
         *,
         params: dict[str, Any] | None = None,
         request_id: str | int = 1,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
         if params is not None:
             payload["params"] = params
-        resp = await self._http.post("/api/v1/mcp/stream", json=payload)
-        resp.raise_for_status()
+        headers = {"Mcp-Session-Id": session_id} if session_id else None
+        resp = await _send_async(self._http, "POST", "/api/v1/mcp/stream", json=payload, headers=headers)
         return _json_or_empty(resp)
+
+    async def stream_sse(
+        self,
+        method: str,
+        *,
+        params: dict[str, Any] | None = None,
+        request_id: str | int = 1,
+        session_id: str | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        headers: dict[str, str] = {"Accept": "text/event-stream"}
+        if session_id:
+            headers["Mcp-Session-Id"] = session_id
+        parser = SSEParser()
+        async with self._http.stream("POST", "/api/v1/mcp/stream", json=payload, headers=headers) as resp:
+            await araise_for_status_stream(resp)
+            async for line in resp.aiter_lines():
+                ev = parser.feed_line(line)
+                if ev is not None:
+                    yield ev
+            trailing = parser.flush()
+            if trailing is not None:
+                yield trailing
 
 
 class _AsyncCasesResource:
@@ -394,8 +524,7 @@ class _AsyncCasesResource:
         payload: dict[str, Any] = {"application": application, "purpose": purpose}
         if policy_id is not None:
             payload["policy_id"] = policy_id
-        resp = await self._http.post("/api/v1/governed-cases", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/governed-cases", json=payload)
         return resp.json()
 
     async def list(
@@ -406,8 +535,7 @@ class _AsyncCasesResource:
         params: dict[str, Any] = {"limit": limit}
         if state is not None:
             params["state"] = state
-        resp = await self._http.get("/api/v1/governed-cases", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/governed-cases", params=params)
         return resp.json()["cases"]
 
     async def get(self, case_ref: str) -> dict[str, Any]:
@@ -415,8 +543,7 @@ class _AsyncCasesResource:
             raise ValueError(
                 "case_ref must be a case_ identifier with 24 lowercase hex characters"
             )
-        resp = await self._http.get(f"/api/v1/governed-cases/{quote(case_ref, safe='')}")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", f"/api/v1/governed-cases/{quote(case_ref, safe='')}")
         return resp.json()
 
     async def investigate(self, case_ref: str) -> dict[str, Any]:
@@ -424,10 +551,12 @@ class _AsyncCasesResource:
             raise ValueError(
                 "case_ref must be a case_ identifier with 24 lowercase hex characters"
             )
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/governed-cases/{quote(case_ref, safe='')}/investigate"
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -437,8 +566,7 @@ class _AsyncWorkflowsResource:
 
     async def templates(self, domain: str | None = None) -> list[dict[str, Any]]:
         params = {"domain": domain} if domain else {}
-        resp = await self._http.get("/api/v1/workflows/templates", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/workflows/templates", params=params)
         data = resp.json()
         return data.get("items", data) if isinstance(data, dict) else data
 
@@ -452,16 +580,17 @@ class _AsyncWorkflowsResource:
         params: dict[str, Any] = {"page": page, "per_page": per_page}
         if company_id:
             params["company_id"] = company_id
-        resp = await self._http.get("/api/v1/workflows", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/workflows", params=params)
         return resp.json()
 
     async def generate(self, description: str, *, deploy: bool = False) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/workflows/generate",
             json={"description": description, "deploy": deploy},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def create(
@@ -491,39 +620,79 @@ class _AsyncWorkflowsResource:
             "company_id": company_id,
         }
         payload.update({k: v for k, v in optional.items() if v is not None})
-        resp = await self._http.post("/api/v1/workflows", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/workflows", json=payload)
         return resp.json()
 
     async def get(self, workflow_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def run(
         self, workflow_id: str, *, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}/run",
             json={"payload": payload or {}},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def get_run(self, run_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/workflows/runs/{_encode_segment(run_id, 'run_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def cancel_run(self, run_id: str) -> dict[str, Any]:
-        resp = await self._http.post(
-            f"/api/v1/workflows/runs/{_encode_segment(run_id, 'run_id')}/cancel"
+        resp = await _send_async(
+            self._http,
+            "POST",
+            f"/api/v1/workflows/runs/{_encode_segment(run_id, 'run_id')}/cancel",
         )
-        resp.raise_for_status()
+        return resp.json()
+
+    async def list_runs(self, workflow_id: str, *, page: int = 1, per_page: int = 20) -> dict[str, Any]:
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}/runs",
+            params={"page": page, "per_page": per_page},
+        )
+        return resp.json()
+
+    async def delete(self, workflow_id: str) -> dict[str, Any]:
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+            f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}",
+        )
+        return _json_or_empty(resp)
+
+    async def validate(self, definition: dict[str, Any]) -> dict[str, Any]:
+        resp = await _send_async(
+            self._http,
+            "POST",
+            "/api/v1/workflows/validate",
+            json={"definition": definition},
+        )
+        return resp.json()
+
+    async def graph(self, workflow_id: str) -> dict[str, Any]:
+        resp = await _send_async(
+            self._http,
+            "GET",
+            f"/api/v1/workflows/{_encode_segment(workflow_id, 'workflow_id')}/graph",
+        )
         return resp.json()
 
 
@@ -532,17 +701,17 @@ class _AsyncKnowledgeResource:
         self._http = http
 
     async def search(self, query: str, *, top_k: int = 5) -> list[dict[str, Any]]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
             "/api/v1/knowledge/search",
             json={"query": query, "top_k": top_k},
         )
-        resp.raise_for_status()
         data = resp.json()
         return data.get("results", data) if isinstance(data, dict) else data
 
     async def supported_types(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/knowledge/supported-types")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/knowledge/supported-types")
         return resp.json()
 
     async def upload(
@@ -554,38 +723,43 @@ class _AsyncKnowledgeResource:
             "replace": str(duplicate_policy == "replace").lower(),
             "allow_duplicate": str(duplicate_policy == "allow_duplicate").lower(),
         }
-        with open(file_path, "rb") as file_handle:
-            resp = await self._http.post(
-                "/api/v1/knowledge/upload",
-                params=params,
-                files={"file": file_handle},
-            )
-        resp.raise_for_status()
+        path = Path(file_path)
+        raw_bytes = await asyncio.to_thread(path.read_bytes)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        resp = await _send_async(
+            self._http,
+            "POST",
+            "/api/v1/knowledge/upload",
+            params=params,
+            files={"file": (path.name, raw_bytes, content_type)},
+        )
         return resp.json()
 
     async def documents(self, *, page: int = 1, per_page: int = 20) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/knowledge/documents",
             params={"page": page, "per_page": per_page},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def delete(self, document_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/knowledge/documents/{_encode_segment(document_id, 'document_id')}"
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
     async def health(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/knowledge/health")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/knowledge/health")
         return resp.json()
 
     async def stats(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/knowledge/stats")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/knowledge/stats")
         return resp.json()
 
 
@@ -595,53 +769,58 @@ class _AsyncVoiceResource:
 
     async def status(self, *, agent_id: str | None = None) -> dict[str, Any]:
         params = {"agent_id": agent_id} if agent_id else None
-        resp = await self._http.get("/api/v1/voice/status", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/voice/status", params=params)
         return resp.json()
 
     async def save_config(self, config: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/voice/config", json=config)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/voice/config", json=config)
         return resp.json()
 
     async def test_connection(
         self, provider: str, credentials: dict[str, Any]
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/voice/test-connection",
             json={"provider": provider, "credentials": credentials},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def runtime_health(self, agent_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/voice/runtime/health", params={"agent_id": agent_id}
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def calls(self, agent_id: str, *, limit: int = 25) -> list[dict[str, Any]]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/voice/calls",
             params={"agent_id": agent_id, "limit": limit},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def place_outbound_call(
         self, *, agent_id: str, to_number: str
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/voice/calls/outbound",
             json={"agent_id": agent_id, "to_number": to_number},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def engines(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/voice/engines")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/voice/engines")
         return resp.json()
 
     async def transcribe(
@@ -668,12 +847,14 @@ class _AsyncVoiceResource:
             data["thread_id"] = thread_id
         if keyterms:
             data["keyterms"] = keyterms
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/voice/transcribe",
             files={"file": (filename, content, mime_type)},
             data=data,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def synthesize(
@@ -694,8 +875,7 @@ class _AsyncVoiceResource:
         }
         if voice is not None:
             payload["voice"] = voice
-        resp = await self._http.post("/api/v1/voice/synthesize:stream", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/voice/synthesize:stream", json=payload)
         return resp.content
 
     async def synthesize_stream(
@@ -706,7 +886,7 @@ class _AsyncVoiceResource:
         engine: str = "auto",
         voice: str | None = None,
         speaking_rate: float = 1.0,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncIterator[StreamEvent]:
         payload: dict[str, Any] = {
             "text": text,
             "language": language,
@@ -716,17 +896,21 @@ class _AsyncVoiceResource:
         }
         if voice is not None:
             payload["voice"] = voice
+        parser = SSEParser()
         async with self._http.stream(
             "POST",
             "/api/v1/voice/synthesize:stream",
             json=payload,
             headers={"Accept": "text/event-stream"},
         ) as resp:
-            resp.raise_for_status()
+            await araise_for_status_stream(resp)
             async for line in resp.aiter_lines():
-                parsed = _parse_sse_data_line(line)
-                if parsed is not None:
-                    yield parsed
+                ev = parser.feed_line(line)
+                if ev is not None:
+                    yield ev
+            trailing = parser.flush()
+            if trailing is not None:
+                yield trailing
 
     async def create_session(
         self,
@@ -758,8 +942,7 @@ class _AsyncVoiceResource:
             payload["company_id"] = company_id
         if realtime_provider:
             payload["realtime_provider"] = realtime_provider
-        resp = await self._http.post("/api/v1/voice/sessions", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/voice/sessions", json=payload)
         return resp.json()
 
     async def list_sessions(
@@ -774,15 +957,16 @@ class _AsyncVoiceResource:
             params["agent_id"] = agent_id
         if thread_id:
             params["thread_id"] = thread_id
-        resp = await self._http.get("/api/v1/voice/sessions", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/voice/sessions", params=params)
         return resp.json()
 
     async def get_session(self, session_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def step_up(
@@ -798,11 +982,13 @@ class _AsyncVoiceResource:
             payload["expected_dtmf_code"] = expected_dtmf_code
         if grant_token is not None:
             payload["grant_token"] = grant_token
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}/step-up",
             json=payload,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def close_session(
@@ -811,37 +997,55 @@ class _AsyncVoiceResource:
         *,
         save_recording_to_vault: bool = False,
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/voice/sessions/{_encode_segment(session_id, 'session_id')}/close",
             json={"save_recording_to_vault": save_recording_to_vault},
         )
-        resp.raise_for_status()
         return resp.json()
 
 
 class _AsyncRPAResource:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, runs: _AsyncRunsResource | None = None) -> None:
         self._http = http
+        self._runs = runs or _AsyncRunsResource(http)
 
     async def scripts(self) -> list[dict[str, Any]]:
-        resp = await self._http.get("/api/v1/rpa/scripts")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/rpa/scripts")
         return resp.json()
 
     async def history(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        resp = await self._http.get("/api/v1/rpa/history", params={"limit": limit})
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/rpa/history", params={"limit": limit})
         return resp.json()
 
     async def run(
-        self, script_id: str, *, params: dict[str, Any] | None = None
+        self,
+        script_id: str,
+        *,
+        params: dict[str, Any] | None = None,
+        prefer_async: bool = False,
+        wait: bool | None = None,
+        wait_timeout: float = 300.0,
+        poll_interval: float = 1.0,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        headers = build_hybrid_headers(prefer_async=prefer_async, idempotency_key=idempotency_key)
+        resp = await _send_async(
+            self._http,
+            "POST",
             f"/api/v1/rpa/scripts/{_encode_segment(script_id, 'script_id')}/run",
             json={"params": params or {}},
+            headers=headers,
         )
-        resp.raise_for_status()
-        return resp.json()
+        body = resp.json()
+        if resp.status_code == 202 and should_wait_for_202(prefer_async=prefer_async, wait=wait):
+            run_id = str(body.get("run_id") or "")
+            if run_id:
+                final_run = await self._runs.wait(run_id, timeout=wait_timeout, poll_interval=poll_interval)
+                return unwrap_completed_run(final_run)
+        return body
 
 
 class _AsyncBridgesResource:
@@ -849,37 +1053,41 @@ class _AsyncBridgesResource:
         self._http = http
 
     async def list(self) -> list[dict[str, Any]]:
-        resp = await self._http.get("/api/v1/bridge/list")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/bridge/list")
         return resp.json()
 
     async def register(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/bridge/register", json=data)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/bridge/register", json=data)
         return resp.json()
 
     async def status(self, bridge_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/bridge/{_encode_segment(bridge_id, 'bridge_id')}/status"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def deregister(self, bridge_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/bridge/{_encode_segment(bridge_id, 'bridge_id')}"
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
     async def route(
         self, connector_type: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/bridge/route/{_encode_segment(connector_type, 'connector_type')}",
             json=payload,
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -890,63 +1098,79 @@ class _AsyncCommerceResource:
         self._http = http
 
     async def create_onboarding_packet(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/seller-agents/onboarding-packets", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def onboarding_packet(self, packet_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"{self._PREFIX}/seller-agents/onboarding-packets/{_encode_segment(packet_id, 'packet_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def configure_shopify(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/seller-agents/connectors/shopify/credentials", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def shopify_status(self, merchant_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"{self._PREFIX}/seller-agents/connectors/shopify/status",
             params={"merchant_id": merchant_id},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def sync_shopify(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/seller-agents/shopify/sync", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def request_grantex_authority(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/authority/grantex/request", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def cache_artifacts(
         self, artifacts: list[dict[str, Any]], *, buyer_agent_id: str | None = None
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/artifacts/cache",
             json={"artifacts": artifacts, "buyer_agent_id": buyer_agent_id},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def ask(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/buyer-sessions/ask", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def products(
@@ -961,8 +1185,7 @@ class _AsyncCommerceResource:
             params["seller_agent_id"] = seller_agent_id
         if query:
             params["q"] = query
-        resp = await self._http.get(f"{self._PREFIX}/products", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", f"{self._PREFIX}/products", params=params)
         return resp.json()
 
     async def protocol_adapters(
@@ -975,10 +1198,12 @@ class _AsyncCommerceResource:
         params = {"merchant_id": merchant_id, "seller_agent_id": seller_agent_id}
         if buyer_agent_id:
             params["buyer_agent_id"] = buyer_agent_id
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"{self._PREFIX}/protocol-adapters", params=params
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def protocol_adapter(
@@ -992,56 +1217,63 @@ class _AsyncCommerceResource:
         params = {"merchant_id": merchant_id, "seller_agent_id": seller_agent_id}
         if buyer_agent_id:
             params["buyer_agent_id"] = buyer_agent_id
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"{self._PREFIX}/protocol-adapters/{_encode_segment(surface, 'surface')}",
             params=params,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def bridge_surfaces(self) -> dict[str, Any]:
-        resp = await self._http.get(f"{self._PREFIX}/bridges/surfaces")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", f"{self._PREFIX}/bridges/surfaces")
         return resp.json()
 
     async def verify_mandate_capability(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/providers/plural-pine/mandate-capability/verify", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def prepare_purchase(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(f"{self._PREFIX}/purchase/prepare", json=data)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", f"{self._PREFIX}/purchase/prepare", json=data)
         return resp.json()
 
     async def offline_pos_readiness(self) -> dict[str, Any]:
-        resp = await self._http.get(f"{self._PREFIX}/pos/offline/readiness")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", f"{self._PREFIX}/pos/offline/readiness")
         return resp.json()
 
     async def create_offline_pos_handoff(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/pos/offline/handoffs", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def confirm_offline_pos_handoff(self, data: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/pos/offline/confirmations", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def simulate_offline_pos_confirmation(
         self, data: dict[str, Any]
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"{self._PREFIX}/pos/offline/simulator/confirm", json=data
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -1068,21 +1300,25 @@ class _AsyncMediaResource:
             data["company_id"] = company_id
         if thread_id:
             data["thread_id"] = thread_id
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/media/uploads",
             files={"file": (filename, content, mime_type)},
             data=data,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def get(self, asset_id: str, *, company_id: str | None = None) -> dict[str, Any]:
         params = {"company_id": company_id} if company_id else None
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}",
             params=params,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def download(
@@ -1095,28 +1331,33 @@ class _AsyncMediaResource:
         params: dict[str, Any] = {"disposition": disposition}
         if company_id:
             params["company_id"] = company_id
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}/content",
             params=params,
         )
-        resp.raise_for_status()
         return resp.content
 
     async def delete(
         self, asset_id: str, *, company_id: str | None = None
     ) -> dict[str, Any]:
         params = {"company_id": company_id} if company_id else None
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/media/{_encode_segment(asset_id, 'asset_id')}",
             params=params,
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
 
 class _AsyncChatResource:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, runs: _AsyncRunsResource | None = None) -> None:
         self._http = http
+        self._runs = runs or _AsyncRunsResource(http)
 
     async def query(
         self,
@@ -1127,6 +1368,11 @@ class _AsyncChatResource:
         thread_id: str = "",
         attachments: list[str] | None = None,
         content_blocks: list[dict[str, Any]] | None = None,
+        prefer_async: bool = False,
+        wait: bool | None = None,
+        wait_timeout: float = 300.0,
+        poll_interval: float = 1.0,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "query": query,
@@ -1138,9 +1384,15 @@ class _AsyncChatResource:
             payload["attachments"] = attachments
         if content_blocks is not None:
             payload["content_blocks"] = content_blocks
-        resp = await self._http.post("/api/v1/chat/query", json=payload)
-        resp.raise_for_status()
-        return resp.json()
+        headers = build_hybrid_headers(prefer_async=prefer_async, idempotency_key=idempotency_key)
+        resp = await _send_async(self._http, "POST", "/api/v1/chat/query", json=payload, headers=headers)
+        body = resp.json()
+        if resp.status_code == 202 and should_wait_for_202(prefer_async=prefer_async, wait=wait):
+            run_id = str(body.get("run_id") or "")
+            if run_id:
+                final_run = await self._runs.wait(run_id, timeout=wait_timeout, poll_interval=poll_interval)
+                return unwrap_completed_run(final_run)
+        return body
 
     async def history(self, *, company_id: str = "", agent_id: str = "") -> dict[str, Any]:
         params: dict[str, str] = {}
@@ -1148,13 +1400,11 @@ class _AsyncChatResource:
             params["company_id"] = company_id
         if agent_id:
             params["agent_id"] = agent_id
-        resp = await self._http.get("/api/v1/chat/history", params=params or None)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/chat/history", params=params or None)
         return resp.json()
 
     async def status(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/chat/status")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/chat/status")
         return resp.json()
 
     async def list_threads(
@@ -1176,8 +1426,7 @@ class _AsyncChatResource:
             params["agent_id"] = agent_id
         if search:
             params["search"] = search
-        resp = await self._http.get("/api/v1/chat/threads", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/chat/threads", params=params)
         return resp.json()
 
     async def create_thread(
@@ -1190,16 +1439,17 @@ class _AsyncChatResource:
         payload: dict[str, Any] = {"company_id": company_id, "agent_id": agent_id}
         if title is not None:
             payload["title"] = title
-        resp = await self._http.post("/api/v1/chat/threads", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/chat/threads", json=payload)
         return resp.json()
 
     async def get_thread(self, thread_id: str, *, limit: int = 100) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}",
             params={"limit": limit},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def update_thread(
@@ -1217,18 +1467,22 @@ class _AsyncChatResource:
             payload["pinned"] = pinned
         if archived is not None:
             payload["archived"] = archived
-        resp = await self._http.patch(
+        resp = await _send_async(
+            self._http,
+            "PATCH",
+
             f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}",
             json=payload,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def delete_thread(self, thread_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}"
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
     async def stream_message(
@@ -1241,7 +1495,7 @@ class _AsyncChatResource:
         attachments: list[str] | None = None,
         content_blocks: list[dict[str, Any]] | None = None,
         parent_message_id: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncIterator[StreamEvent]:
         payload: dict[str, Any] = {
             "query": query,
             "company_id": company_id,
@@ -1253,17 +1507,21 @@ class _AsyncChatResource:
             payload["content_blocks"] = content_blocks
         if parent_message_id is not None:
             payload["parent_message_id"] = parent_message_id
+        parser = SSEParser()
         async with self._http.stream(
             "POST",
             f"/api/v1/chat/threads/{_encode_segment(thread_id, 'thread_id')}/messages:stream",
             json=payload,
             headers={"Accept": "text/event-stream"},
         ) as resp:
-            resp.raise_for_status()
+            await araise_for_status_stream(resp)
             async for line in resp.aiter_lines():
-                parsed = _parse_sse_data_line(line)
-                if parsed is not None:
-                    yield parsed
+                ev = parser.feed_line(line)
+                if ev is not None:
+                    yield ev
+            trailing = parser.flush()
+            if trailing is not None:
+                yield trailing
 
 
 class _AsyncMemoryResource:
@@ -1271,8 +1529,7 @@ class _AsyncMemoryResource:
         self._http = http
 
     async def policy(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/memory/policy")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/memory/policy")
         return resp.json()
 
     async def recall(
@@ -1288,8 +1545,7 @@ class _AsyncMemoryResource:
             params["q"] = query
         if agent_id:
             params["agent_id"] = agent_id
-        resp = await self._http.get("/api/v1/memory", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/memory", params=params)
         return resp.json()
 
     async def remember(
@@ -1312,8 +1568,7 @@ class _AsyncMemoryResource:
             payload["agent_id"] = agent_id
         if retention_days is not None:
             payload["retention_days"] = retention_days
-        resp = await self._http.post("/api/v1/memory", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/memory", json=payload)
         return resp.json()
 
     async def erase(
@@ -1322,31 +1577,31 @@ class _AsyncMemoryResource:
         params: dict[str, Any] = {"subject": subject}
         if agent_id:
             params["agent_id"] = agent_id
-        resp = await self._http.delete("/api/v1/memory", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "DELETE", "/api/v1/memory", params=params)
         return _json_or_empty(resp)
 
     async def prune(self) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/memory/prune")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/memory/prune")
         return resp.json()
 
 
 class _AsyncEvalsResource:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, runs: _AsyncRunsResource | None = None) -> None:
         self._http = http
+        self._runs = runs or _AsyncRunsResource(http)
 
     async def summary(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/evals")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/evals")
         return resp.json()
 
     async def list_datasets(self, *, include_archived: bool = False) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/eval-datasets",
             params={"include_archived": include_archived},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def create_dataset(
@@ -1362,15 +1617,16 @@ class _AsyncEvalsResource:
             payload["description"] = description
         if note is not None:
             payload["note"] = note
-        resp = await self._http.post("/api/v1/eval-datasets", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/eval-datasets", json=payload)
         return resp.json()
 
     async def get_dataset(self, dataset_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def add_dataset_version(
@@ -1386,18 +1642,22 @@ class _AsyncEvalsResource:
             payload["note"] = note
         if expected_latest is not None:
             payload["expected_latest"] = expected_latest
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/versions",
             json=payload,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def archive_dataset(self, dataset_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}"
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
     async def run_dataset(
@@ -1415,6 +1675,11 @@ class _AsyncEvalsResource:
         judge_model: str | None = None,
         prompt_label: str | None = None,
         store: bool = True,
+        prefer_async: bool = False,
+        wait: bool | None = None,
+        wait_timeout: float = 300.0,
+        poll_interval: float = 1.0,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
@@ -1436,36 +1701,51 @@ class _AsyncEvalsResource:
             payload["judge_model"] = judge_model
         if prompt_label is not None:
             payload["prompt_label"] = prompt_label
-        resp = await self._http.post(
+        headers = build_hybrid_headers(prefer_async=prefer_async, idempotency_key=idempotency_key)
+        resp = await _send_async(
+            self._http,
+            "POST",
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/run",
             json=payload,
+            headers=headers,
         )
-        resp.raise_for_status()
-        return resp.json()
+        body = resp.json()
+        if resp.status_code == 202 and should_wait_for_202(prefer_async=prefer_async, wait=wait):
+            run_id = str(body.get("run_id") or "")
+            if run_id:
+                final_run = await self._runs.wait(run_id, timeout=wait_timeout, poll_interval=poll_interval)
+                return unwrap_completed_run(final_run)
+        return body
 
     async def list_runs(self, dataset_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/runs"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def compare_models(
         self, dataset_id: str, *, version: int | None = None
     ) -> dict[str, Any]:
         params = {"version": version} if version is not None else None
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/eval-datasets/{_encode_segment(dataset_id, 'dataset_id')}/compare",
             params=params,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def get_run(self, run_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/eval-runs/{_encode_segment(run_id, 'run_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -1474,16 +1754,17 @@ class _AsyncGuardrailsResource:
         self._http = http
 
     async def status(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/guardrails/status")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/guardrails/status")
         return resp.json()
 
     async def list_rules(self, *, include_disabled: bool = False) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/guardrails/rules",
             params={"include_disabled": include_disabled},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def evaluate(
@@ -1508,8 +1789,7 @@ class _AsyncGuardrailsResource:
             payload["context"] = context
         if user_input is not None:
             payload["user_input"] = user_input
-        resp = await self._http.post("/api/v1/guardrails/evaluate", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/guardrails/evaluate", json=payload)
         return resp.json()
 
     async def check(
@@ -1536,8 +1816,7 @@ class _AsyncGuardrailsResource:
         payload: dict[str, Any] = {"text": text}
         if config is not None:
             payload["config"] = config
-        resp = await self._http.post("/api/v1/content-safety/check", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/content-safety/check", json=payload)
         return resp.json()
 
 
@@ -1566,8 +1845,7 @@ class _AsyncApprovalsResource:
             params["domain"] = domain
         if priority is not None:
             params["priority"] = priority
-        resp = await self._http.get("/api/v1/approvals", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/approvals", params=params)
         return resp.json()
 
     async def list_pending(
@@ -1593,11 +1871,13 @@ class _AsyncApprovalsResource:
         decision: str,
         notes: str = "",
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/approvals/{_encode_segment(hitl_id, 'hitl_id')}/decide",
             json={"decision": decision, "notes": notes},
         )
-        resp.raise_for_status()
         return resp.json()
 
 
@@ -1606,49 +1886,55 @@ class _AsyncToolRegistryResource:
         self._http = http
 
     async def list(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/tools/registry")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/tools/registry")
         return resp.json()
 
     async def register(self, registration: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post("/api/v1/tools/registry", json=registration)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/tools/registry", json=registration)
         return resp.json()
 
     async def check(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             "/api/v1/tools/registry/check",
             params={"name": name},
             json={"params": params},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def upsert_http_tool(
         self, name: str, config: dict[str, Any]
     ) -> dict[str, Any]:
-        resp = await self._http.put(
+        resp = await _send_async(
+            self._http,
+            "PUT",
+
             f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}",
             json=config,
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def get_http_tool(self, name: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def invoke_http_tool(
         self, name: str, params: dict[str, Any]
     ) -> dict[str, Any]:
-        resp = await self._http.post(
+        resp = await _send_async(
+            self._http,
+            "POST",
+
             f"/api/v1/tools/registry-http/{_encode_segment(name, 'name')}/invoke",
             json={"params": params},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def import_openapi(
@@ -1670,8 +1956,7 @@ class _AsyncToolRegistryResource:
         }
         if base_url_override is not None:
             payload["base_url_override"] = base_url_override
-        resp = await self._http.post("/api/v1/tools/registry-openapi/import", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/tools/registry-openapi/import", json=payload)
         return resp.json()
 
 
@@ -1680,8 +1965,7 @@ class _AsyncSpendResource:
         self._http = http
 
     async def status(self) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/spend/status")
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/spend/status")
         return resp.json()
 
     async def coverage(
@@ -1691,11 +1975,13 @@ class _AsyncSpendResource:
         end: str | date | None = None,
     ) -> dict[str, Any]:
         start_str, end_str = _default_date_window(start, end)
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             "/api/v1/spend/coverage",
             params={"start": start_str, "end": end_str},
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def rollups(
@@ -1720,13 +2006,11 @@ class _AsyncSpendResource:
             params["usage_type"] = usage_type
         if org_node_id:
             params["org_node_id"] = org_node_id
-        resp = await self._http.get("/api/v1/spend/rollups", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/spend/rollups", params=params)
         return resp.json()
 
     async def gate(self, period: str) -> dict[str, Any]:
-        resp = await self._http.get("/api/v1/spend/gate", params={"period": period})
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/spend/gate", params={"period": period})
         return resp.json()
 
 
@@ -1736,15 +2020,16 @@ class _AsyncAgentTeamsResource:
 
     async def list(self, *, domain: str | None = None) -> dict[str, Any]:
         params = {"domain": domain} if domain else None
-        resp = await self._http.get("/api/v1/agent-teams", params=params)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "GET", "/api/v1/agent-teams", params=params)
         return resp.json()
 
     async def get(self, team_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/agent-teams/{_encode_segment(team_id, 'team_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def create(
@@ -1762,8 +2047,7 @@ class _AsyncAgentTeamsResource:
         }
         if domain is not None:
             payload["domain"] = domain
-        resp = await self._http.post("/api/v1/agent-teams", json=payload)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/agent-teams", json=payload)
         return resp.json()
 
 
@@ -1788,27 +2072,30 @@ class _AsyncTracesResource:
         }
         if agent_id is not None:
             body["agent_id"] = agent_id
-        resp = await self._http.post("/api/v1/traces/vault", json=body)
-        resp.raise_for_status()
+        resp = await _send_async(self._http, "POST", "/api/v1/traces/vault", json=body)
         return resp.json()
 
     async def get(self, run_id: str) -> dict[str, Any]:
-        resp = await self._http.get(
+        resp = await _send_async(
+            self._http,
+            "GET",
+
             f"/api/v1/traces/vault/{_encode_segment(run_id, 'run_id')}"
         )
-        resp.raise_for_status()
         return resp.json()
 
     async def delete(self, run_id: str) -> dict[str, Any]:
-        resp = await self._http.delete(
+        resp = await _send_async(
+            self._http,
+            "DELETE",
+
             f"/api/v1/traces/vault/{_encode_segment(run_id, 'run_id')}"
         )
-        resp.raise_for_status()
         return _json_or_empty(resp)
 
 
 class AsyncAgenticOrg:
-    """Async AgenticOrg Python SDK client with full 22-resource parity."""
+    """Async AgenticOrg Python SDK client with full v0.6.0 resource parity."""
 
     def __init__(
         self,
@@ -1817,6 +2104,8 @@ class AsyncAgenticOrg:
         base_url: str | None = None,
         grantex_token: str | None = None,
         timeout: float = 60.0,
+        max_retries: int = 2,
+        retry_base_delay: float = 0.5,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._api_key = api_key or os.getenv("AGENTICORG_API_KEY", "")
@@ -1837,28 +2126,38 @@ class AsyncAgenticOrg:
         if transport is not None:
             client_kwargs["transport"] = transport
         self._http = httpx.AsyncClient(**client_kwargs)
-        self.agents = _AsyncAgentsResource(self._http)
+        self._http._ao_max_retries = max_retries
+        self._http._ao_retry_base_delay = retry_base_delay
+
+        self.runs = _AsyncRunsResource(self._http)
+        self.agents = _AsyncAgentsResource(self._http, self.runs)
         self.connectors = _AsyncConnectorsResource(self._http)
         self.sop = _AsyncSOPResource(self._http)
         self.a2a = _AsyncA2AResource(self._http)
-        self.mcp = _AsyncMCPResource(self._http)
+        self.mcp = _AsyncMCPResource(self._http, self.runs)
         self.cases = _AsyncCasesResource(self._http)
         self.workflows = _AsyncWorkflowsResource(self._http)
         self.knowledge = _AsyncKnowledgeResource(self._http)
         self.voice = _AsyncVoiceResource(self._http)
-        self.rpa = _AsyncRPAResource(self._http)
+        self.rpa = _AsyncRPAResource(self._http, self.runs)
         self.bridges = _AsyncBridgesResource(self._http)
         self.commerce = _AsyncCommerceResource(self._http)
         self.media = _AsyncMediaResource(self._http)
-        self.chat = _AsyncChatResource(self._http)
+        self.chat = _AsyncChatResource(self._http, self.runs)
         self.memory = _AsyncMemoryResource(self._http)
-        self.evals = _AsyncEvalsResource(self._http)
+        self.evals = _AsyncEvalsResource(self._http, self.runs)
         self.guardrails = _AsyncGuardrailsResource(self._http)
         self.approvals = _AsyncApprovalsResource(self._http)
         self.tool_registry = _AsyncToolRegistryResource(self._http)
         self.spend = _AsyncSpendResource(self._http)
         self.agent_teams = _AsyncAgentTeamsResource(self._http)
         self.traces = _AsyncTracesResource(self._http)
+        self.companies = _AsyncCompaniesResource(self._http)
+        self.idp = _AsyncIDPResource(self._http, self.runs)
+        self.audit = _AsyncAuditResource(self._http)
+        self.operator_overrides = _AsyncOperatorOverridesResource(self._http)
+        self.webhooks = _AsyncWebhooksResource(self._http)
+        self.prompt_templates = _AsyncPromptTemplatesResource(self._http)
 
     async def aclose(self) -> None:
         await self._http.aclose()

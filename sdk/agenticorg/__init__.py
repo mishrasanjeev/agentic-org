@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """AgenticOrg Python SDK - run agents, generate agents/workflows, use KB and MCP.
 
 Quickstart:
@@ -14,6 +15,32 @@ Quickstart:
 
 from .async_client import AsyncAgenticOrg
 from .client import AgenticOrg, AgentRunResult
+from .errors import (
+    AgenticOrgError,
+    AgenticOrgTimeoutError,
+    APIError,
+    AuthenticationError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitError,
+    ServerError,
+    StreamEvent,
+    ValidationError,
+)
 
-__all__ = ["AgenticOrg", "AgentRunResult", "AsyncAgenticOrg"]
-__version__ = "0.5.0"
+__all__ = [
+    "APIError",
+    "AgentRunResult",
+    "AgenticOrg",
+    "AgenticOrgError",
+    "AgenticOrgTimeoutError",
+    "AsyncAgenticOrg",
+    "AuthenticationError",
+    "NotFoundError",
+    "PermissionDeniedError",
+    "RateLimitError",
+    "ServerError",
+    "StreamEvent",
+    "ValidationError",
+]
+__version__ = "0.6.0"

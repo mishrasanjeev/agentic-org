@@ -1,5 +1,24 @@
 # AgenticOrg Python SDK changelog
 
+## 0.6.0 - 2026-12-27
+
+Wave 4 durable hybrid runs, resilience hardening, typed errors, W3C SSE parser, and 29-resource parity.
+
+### Added
+- **Durable hybrid execution (`client.runs`):** `get`, `stream` (with `Last-Event-ID` / `after` replay), `wait`, and `cancel` for `GET/POST /api/v1/runs/{run_id}*`.
+- **Transparent HTTP `202 Accepted` auto-follow** on hybrid endpoints (`agents.run`, `chat.query`, `mcp.call`, `rpa.run`, `evals.run_dataset`, `idp.analyse`) with `prefer_async`, `wait`, `wait_timeout`, `poll_interval`, and `idempotency_key`. `AgentRunResult` now exposes `status_url`, `stream_url`, `cancel_url`, and `is_pending`.
+- **7 new sync & async resources (29 total):** `runs`, `companies`, `idp`, `audit`, `operator_overrides`, `webhooks`, and `prompt_templates`.
+- **Lifecycle & streaming additions:** `agents` (`update`, `delete`, `pause`, `resume`, `retire`, `promote`), `workflows` (`delete`, `list_runs`, `validate`, `graph`), and `mcp.stream_sse`.
+- **Typed error hierarchy** (backward-compatible subclasses of `httpx.HTTPStatusError` / `httpx.TimeoutException`): `AgenticOrgError`, `APIError`, `AuthenticationError` (401), `PermissionDeniedError` (403), `NotFoundError` (404), `ValidationError` (400/422), `RateLimitError` (429 with `retry_after`), `ServerError` (5xx), and `AgenticOrgTimeoutError`.
+- **Safe automatic retries** (`max_retries=2`, `retry_base_delay=0.5`) with jittered exponential backoff and `Retry-After` parsing on transient `429`/`502`/`503`/`504` and transport errors for idempotent reads and mutations carrying `Idempotency-Key`.
+- **W3C `SSEParser` & `StreamEvent`** preserving `event:`, `id:`, and multi-line `data:` while remaining dict-compatible (`event["delta"]`, `event.event`, `event.id`, `event.data`).
+- **PEP 561 `py.typed` marker** and expanded CLI (`--grantex-token`, `runs`, `companies`, `chat query`, `approvals`, `audit`, `operator-overrides`, plus `--async`/`--no-wait`/`--idempotency-key` on `agents run`).
+
+### Fixed
+- Strict UUID validation in `agents.run` (fixes routing bug for 36-character non-UUID agent type names).
+- Offloaded file reads in async `sop.upload`, `knowledge.upload`, and `idp.analyse` via `asyncio.to_thread` to prevent event-loop blocking.
+- Read streaming error response bodies before raising typed `APIError` on failed SSE streams.
+
 ## 0.5.0 - 2026-12-19
 
 Full Wave 1–6 parity, sync/async unification, and OpenAPI contract hardening.

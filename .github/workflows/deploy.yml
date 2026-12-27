@@ -241,6 +241,9 @@ jobs:
       - name: Build and test TypeScript SDK
         working-directory: sdk-ts
         run: npm ci --no-audit --no-fund && npm test
+      - name: Build and test MCP Server
+        working-directory: mcp-server
+        run: npm ci --no-audit --no-fund && npm test
       - name: Test UI
         working-directory: ui
         run: npm test

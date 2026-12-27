@@ -6,12 +6,12 @@
     "url": "https://github.com/mishrasanjeev/agentic-org",
     "source": "github"
   },
-  "version": "5.2.0",
+  "version": "5.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "agenticorg-mcp-server",
-      "version": "5.2.0",
+      "version": "5.3.0",
       "transport": {
         "type": "stdio"
       },
@@ -58,7 +58,15 @@
     },
     {
       "name": "run_agent",
-      "description": "Submit a tenant-authenticated, company-scoped request to the configured A2A endpoint."
+      "description": "Submit a tenant-authenticated, company-scoped request to the configured A2A endpoint (supports prefer_async and idempotency_key)."
+    },
+    {
+      "name": "get_run_status",
+      "description": "Read the status and result of a durable Wave 4 run handle returned by an HTTP 202 response."
+    },
+    {
+      "name": "cancel_run",
+      "description": "Request cancellation of an in-flight durable Wave 4 run."
     },
     {
       "name": "get_agent_details",
