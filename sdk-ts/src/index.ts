@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * AgenticOrg TypeScript SDK
  *
@@ -13,14 +14,69 @@
  * ```
  */
 
+import {
+  AgenticOrgError,
+  AuthenticationError,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+  ServerError,
+  SSEParser,
+  StreamEvent,
+  TimeoutError,
+  ValidationError,
+  buildApiError,
+  parseRetryAfterMs,
+} from "./errors.js";
+import {
+  AuditResource,
+  CompaniesResource,
+  HttpClientLike,
+  HybridRunOptions,
+  IDPResource,
+  OperatorOverridesResource,
+  PromptTemplatesResource,
+  RawHttpResult,
+  RequestOptions,
+  RunsResource,
+  WebhooksResource,
+  buildHybridHeaders,
+  encodePathSegment,
+  shouldWaitFor202,
+  unwrapCompletedRun,
+} from "./resources-v06.js";
+
+export {
+  AgenticOrgError,
+  AuthenticationError,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+  ServerError,
+  SSEParser,
+  TimeoutError,
+  ValidationError,
+  RunsResource,
+  CompaniesResource,
+  IDPResource,
+  AuditResource,
+  OperatorOverridesResource,
+  WebhooksResource,
+  PromptTemplatesResource,
+};
+export type { AgenticOrgErrorOptions, StreamEvent } from "./errors.js";
+export type { HybridRunOptions, RequestOptions } from "./resources-v06.js";
+
 export interface AgenticOrgConfig {
   apiKey?: string;
   grantexToken?: string;
   baseUrl?: string;
   timeout?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
 }
 
-export interface RunOptions {
+export interface RunOptions extends HybridRunOptions {
   action?: string;
   inputs?: Record<string, unknown>;
   context?: Record<string, unknown>;
@@ -36,13 +92,12 @@ export interface GenerateAgentOptions {
 /**
  * Canonical response shape for every agent-execution endpoint.
  * Mirrors `docs/api/agent-run-contract.md`. Both `/agents/{id}/run`
- * (canonical after PR-A) and `/a2a/tasks` (legacy-wrapped
- * `{id, result:{output,confidence}}`) normalize into this via
- * {@link toAgentRunResult}.
+ * (canonical after PR-A), Wave 4 HTTP 202 async handles, and `/a2a/tasks`
+ * normalize into this via {@link toAgentRunResult}.
  */
 export interface AgentRunResult {
   run_id: string;
-  status: string; // completed | failed | hitl_triggered | budget_exceeded
+  status: string; // completed | failed | hitl_triggered | budget_exceeded | queued | running
   output: Record<string, unknown>;
   confidence: number;
   reasoning_trace: string[];
@@ -55,6 +110,10 @@ export interface AgentRunResult {
   explanation: Record<string, unknown> | null;
   hitl_trigger: string | null;
   error: string | null;
+  status_url: string | null;
+  stream_url: string | null;
+  cancel_url: string | null;
+  is_pending: boolean;
   /** Raw response body, for power users / legacy-field access. */
   raw: Record<string, unknown>;
 }
@@ -64,14 +123,12 @@ export type AgentResult = AgentRunResult;
 
 /**
  * Normalize any agent-run response body into the canonical
- * {@link AgentRunResult}. Accepts three input shapes:
- *  1. Canonical: top-level `run_id`, `output`, `confidence`.
- *  2. Legacy `/agents/{id}/run`: `task_id` instead of `run_id`.
- *  3. Legacy `/a2a/tasks`: `id` + nested `result: {output, confidence}`.
+ * {@link AgentRunResult}. Accepts canonical, Wave 4 HTTP 202, and legacy shapes.
  */
 export function toAgentRunResult(payload: Record<string, unknown>): AgentRunResult {
   const p = payload ?? {};
   const runId = (p.run_id ?? p.task_id ?? p.id ?? "") as string;
+  const status = String(p.status ?? "");
 
   let output: Record<string, unknown>;
   if ("output" in p) {
@@ -91,7 +148,7 @@ export function toAgentRunResult(payload: Record<string, unknown>): AgentRunResu
 
   return {
     run_id: String(runId),
-    status: String(p.status ?? ""),
+    status,
     output,
     confidence,
     reasoning_trace: Array.isArray(p.reasoning_trace) ? (p.reasoning_trace as string[]) : [],
@@ -106,6 +163,10 @@ export function toAgentRunResult(payload: Record<string, unknown>): AgentRunResu
     explanation: (p.explanation as Record<string, unknown> | null | undefined) ?? null,
     hitl_trigger: (p.hitl_trigger as string | null | undefined) ?? null,
     error: (p.error as string | null | undefined) ?? null,
+    status_url: (p.status_url as string | null | undefined) ?? null,
+    stream_url: (p.stream_url as string | null | undefined) ?? null,
+    cancel_url: (p.cancel_url as string | null | undefined) ?? null,
+    is_pending: status === "queued" || status === "running",
     raw: p,
   };
 }
@@ -126,8 +187,9 @@ export interface MCPTool {
 }
 
 export interface MCPCallResult {
-  content: Array<{ type: string; text: string }>;
-  isError: boolean;
+  content?: Array<{ type: string; text: string }>;
+  isError?: boolean;
+  [key: string]: unknown;
 }
 
 export interface SOPParseResult {
@@ -158,11 +220,17 @@ export interface KnowledgeSearchResult {
   document_name: string;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const MAX_RETRY_DELAY_MS = 10_000;
+
+function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}
+
 function encodeSegment(value: string, label: string): string {
-  if (!value || value === "." || value === ".." || /[/\\?#\u0000-\u001f\u007f]/.test(value)) {
-    throw new Error(`Invalid ${label}: must be a single non-empty path segment`);
-  }
-  return encodeURIComponent(value);
+  return encodePathSegment(value, label);
 }
 
 function defaultDateWindow(start?: string, end?: string, days = 30): { start: string; end: string } {
@@ -172,24 +240,127 @@ function defaultDateWindow(start?: string, end?: string, days = 30): { start: st
   return { start: start ?? startDefault, end: endDate };
 }
 
-export interface StreamEvent {
-  event: string;
-  id?: string;
-  data: Record<string, unknown>;
+function readEnv(name: string): string | undefined {
+  if (typeof process !== "undefined" && process.env) {
+    return process.env[name];
+  }
+  return undefined;
+}
+
+function hasIdempotencyKey(headers: Record<string, string>): boolean {
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === "idempotency-key" && v.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeRetryDelayMs(attempt: number, baseDelayMs: number, retryAfterMs?: number): number {
+  if (retryAfterMs !== undefined) {
+    return Math.min(Math.max(0, retryAfterMs), MAX_RETRY_DELAY_MS);
+  }
+  const backoff = Math.min(MAX_RETRY_DELAY_MS, baseDelayMs * 2 ** attempt);
+  const jitter = Math.random() * Math.min(250, backoff * 0.25);
+  return Math.min(MAX_RETRY_DELAY_MS, Math.round(backoff + jitter));
+}
+
+function combineSignals(timeoutMs: number, callerSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) return timeoutSignal;
+  const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === "function") {
+    return anyFn([callerSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const abortWith = (reason: unknown) => {
+    if (!controller.signal.aborted) controller.abort(reason);
+  };
+  if (callerSignal.aborted) {
+    abortWith(callerSignal.reason);
+  } else {
+    callerSignal.addEventListener("abort", () => abortWith(callerSignal.reason), { once: true });
+    timeoutSignal.addEventListener("abort", () => abortWith(timeoutSignal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
+function isTimeoutError(err: unknown, callerSignal?: AbortSignal): boolean {
+  if (callerSignal?.aborted) return false;
+  if (err && typeof err === "object") {
+    const name = (err as { name?: string }).name;
+    if (name === "TimeoutError" || name === "AbortError") return true;
+  }
+  return false;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new Error("Operation aborted"));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Operation aborted"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  callerSignal?: AbortSignal,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+  if (callerSignal?.aborted) {
+    throw callerSignal.reason ?? new Error("Stream aborted");
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new TimeoutError(`SSE stream idle timeout after ${idleTimeoutMs}ms`));
+        }, idleTimeoutMs);
+        if (callerSignal) {
+          onAbort = () => reject(callerSignal.reason ?? new Error("Stream aborted"));
+          callerSignal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (callerSignal && onAbort) callerSignal.removeEventListener("abort", onAbort);
+  }
 }
 
 export interface AgentStreamOptions extends RunOptions {
   replayRunId?: string;
   afterSeq?: number;
   lastEventId?: string;
+  idleTimeoutMs?: number;
 }
 
-class HttpClient {
+class HttpClient implements HttpClientLike {
   private baseUrl: string;
   private headers: Record<string, string>;
   private timeout: number;
+  private maxRetries: number;
+  private retryBaseDelayMs: number;
 
-  constructor(baseUrl: string, headers: Record<string, string>, timeout: number) {
+  constructor(
+    baseUrl: string,
+    headers: Record<string, string>,
+    timeout: number,
+    maxRetries = 2,
+    retryBaseDelayMs = 500,
+  ) {
     let trimmed = baseUrl;
     while (trimmed.endsWith("/")) {
       trimmed = trimmed.slice(0, -1);
@@ -197,6 +368,8 @@ class HttpClient {
     this.baseUrl = trimmed;
     this.headers = headers;
     this.timeout = timeout;
+    this.maxRetries = Math.max(0, maxRetries);
+    this.retryBaseDelayMs = Math.max(10, retryBaseDelayMs);
   }
 
   private buildUrl(path: string, params?: Record<string, string>): URL {
@@ -215,24 +388,107 @@ class HttpClient {
     return JSON.parse(text);
   }
 
-  async get(path: string, params?: Record<string, string>, extraHeaders: Record<string, string> = {}): Promise<unknown> {
+  private async fetchWithRetry(
+    url: string,
+    init: {
+      method?: string;
+      headers: Record<string, string>;
+      body?: RequestInit["body"];
+    },
+    callerSignal?: AbortSignal,
+  ): Promise<Response> {
+    const method = (init.method ?? "GET").toUpperCase();
+    const canRetry = IDEMPOTENT_METHODS.has(method) || hasIdempotencyKey(init.headers);
+    const retries = canRetry ? this.maxRetries : 0;
+
+    let attempt = 0;
+    while (true) {
+      let resp: Response;
+      try {
+        const fetchInit: RequestInit = {
+          headers: init.headers,
+          signal: combineSignals(this.timeout, callerSignal),
+        };
+        if (init.method) fetchInit.method = init.method;
+        if (init.body !== undefined) fetchInit.body = init.body;
+        resp = await fetch(url, fetchInit);
+      } catch (err) {
+        if (callerSignal?.aborted) {
+          throw err;
+        }
+        const timedOut = isTimeoutError(err, callerSignal);
+        if (attempt < retries) {
+          const delay = computeRetryDelayMs(attempt, this.retryBaseDelayMs);
+          attempt += 1;
+          await sleepAbortable(delay, callerSignal);
+          continue;
+        }
+        if (timedOut) {
+          throw new TimeoutError(`Request timed out after ${this.timeout}ms`, { cause: err });
+        }
+        throw err;
+      }
+
+      if (RETRYABLE_STATUSES.has(resp.status) && attempt < retries) {
+        const retryAfterMs = parseRetryAfterMs(resp.headers.get("retry-after"));
+        await resp.body?.cancel().catch(() => {});
+        const delay = computeRetryDelayMs(attempt, this.retryBaseDelayMs, retryAfterMs);
+        attempt += 1;
+        await sleepAbortable(delay, callerSignal);
+        continue;
+      }
+
+      if (!resp.ok) {
+        throw await buildApiError(resp);
+      }
+      return resp;
+    }
+  }
+
+  async get(
+    path: string,
+    params?: Record<string, string>,
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const url = this.buildUrl(path, params);
-    const resp = await fetch(url.toString(), {
-      headers: { ...this.headers, ...extraHeaders },
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    const resp = await this.fetchWithRetry(
+      url.toString(),
+      { headers: { ...this.headers, ...extraHeaders } },
+      signal,
+    );
     return this.parseJsonResponse(resp);
   }
 
-  async getBytes(path: string, params?: Record<string, string>): Promise<ArrayBuffer> {
+  async getBytes(path: string, params?: Record<string, string>, signal?: AbortSignal): Promise<ArrayBuffer> {
     const url = this.buildUrl(path, params);
-    const resp = await fetch(url.toString(), {
-      headers: this.headers,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    const resp = await this.fetchWithRetry(url.toString(), { headers: { ...this.headers } }, signal);
     return resp.arrayBuffer();
+  }
+
+  async postRaw(
+    path: string,
+    body?: unknown,
+    contentType = "application/json",
+    extraHeaders: Record<string, string> = {},
+    params?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<RawHttpResult> {
+    const headers: Record<string, string> = { ...this.headers, ...extraHeaders };
+    if (body !== undefined || contentType !== "application/json") {
+      headers["Content-Type"] = contentType;
+    }
+    const resp = await this.fetchWithRetry(
+      this.buildUrl(path, params).toString(),
+      {
+        method: "POST",
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      signal,
+    );
+    const data = await this.parseJsonResponse(resp);
+    return { status: resp.status, headers: resp.headers, data };
   }
 
   async post(
@@ -241,127 +497,151 @@ class HttpClient {
     contentType = "application/json",
     extraHeaders: Record<string, string> = {},
     params?: Record<string, string>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
-    const resp = await fetch(this.buildUrl(path, params).toString(), {
-      method: "POST",
-      headers: { ...this.headers, "Content-Type": contentType, ...extraHeaders },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return this.parseJsonResponse(resp);
+    const res = await this.postRaw(path, body, contentType, extraHeaders, params, signal);
+    return res.data;
   }
 
-  async postBytes(path: string, body?: unknown): Promise<ArrayBuffer> {
-    const resp = await fetch(this.buildUrl(path).toString(), {
-      method: "POST",
-      headers: { ...this.headers, "Content-Type": "application/json" },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  async postBytes(path: string, body?: unknown, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const resp = await this.fetchWithRetry(
+      this.buildUrl(path).toString(),
+      {
+        method: "POST",
+        headers: { ...this.headers, "Content-Type": "application/json" },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      signal,
+    );
     return resp.arrayBuffer();
   }
 
-  async put(path: string, body?: unknown): Promise<unknown> {
-    const resp = await fetch(this.buildUrl(path).toString(), {
-      method: "PUT",
-      headers: { ...this.headers, "Content-Type": "application/json" },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  async put(
+    path: string,
+    body?: unknown,
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const resp = await this.fetchWithRetry(
+      this.buildUrl(path).toString(),
+      {
+        method: "PUT",
+        headers: { ...this.headers, "Content-Type": "application/json", ...extraHeaders },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      signal,
+    );
     return this.parseJsonResponse(resp);
   }
 
-  async patch(path: string, body?: unknown): Promise<unknown> {
-    const resp = await fetch(this.buildUrl(path).toString(), {
-      method: "PATCH",
-      headers: { ...this.headers, "Content-Type": "application/json" },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  async patch(
+    path: string,
+    body?: unknown,
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const resp = await this.fetchWithRetry(
+      this.buildUrl(path).toString(),
+      {
+        method: "PATCH",
+        headers: { ...this.headers, "Content-Type": "application/json", ...extraHeaders },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      signal,
+    );
     return this.parseJsonResponse(resp);
   }
 
-  async delete(path: string, params?: Record<string, string>): Promise<unknown> {
-    const resp = await fetch(this.buildUrl(path, params).toString(), {
-      method: "DELETE",
-      headers: this.headers,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  async delete(path: string, params?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+    const resp = await this.fetchWithRetry(
+      this.buildUrl(path, params).toString(),
+      {
+        method: "DELETE",
+        headers: { ...this.headers },
+      },
+      signal,
+    );
     return this.parseJsonResponse(resp);
   }
 
-  async upload(path: string, form: FormData, params?: Record<string, string>): Promise<unknown> {
-    const headers = { ...this.headers };
+  async uploadRaw(
+    path: string,
+    form: FormData,
+    params?: Record<string, string>,
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<RawHttpResult> {
+    const headers: Record<string, string> = { ...this.headers, ...extraHeaders };
     delete headers["Content-Type"];
     const url = this.buildUrl(path, params);
-    const resp = await fetch(url.toString(), {
-      method: "POST",
-      headers,
-      body: form,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-    return this.parseJsonResponse(resp);
+    const resp = await this.fetchWithRetry(
+      url.toString(),
+      {
+        method: "POST",
+        headers,
+        body: form,
+      },
+      signal,
+    );
+    const data = await this.parseJsonResponse(resp);
+    return { status: resp.status, headers: resp.headers, data };
+  }
+
+  async upload(
+    path: string,
+    form: FormData,
+    params?: Record<string, string>,
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const res = await this.uploadRaw(path, form, params, extraHeaders, signal);
+    return res.data;
   }
 
   async *streamSse(
     path: string,
     body?: unknown,
-    options: { params?: Record<string, string>; headers?: Record<string, string> } = {},
+    options: {
+      method?: "GET" | "POST";
+      params?: Record<string, string>;
+      headers?: Record<string, string>;
+      signal?: AbortSignal;
+      idleTimeoutMs?: number;
+    } = {},
   ): AsyncGenerator<StreamEvent> {
-    const resp = await fetch(this.buildUrl(path, options.params).toString(), {
-      method: "POST",
-      headers: { ...this.headers, Accept: "text/event-stream", ...(options.headers ?? {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeout),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-
-    let currentEvent = "message";
-    let currentId: string | undefined;
-
-    const processLine = (rawLine: string): StreamEvent | null => {
-      const line = rawLine.trim();
-      if (!line) {
-        currentEvent = "message";
-        currentId = undefined;
-        return null;
-      }
-      if (line.startsWith(":")) {
-        return null;
-      }
-      if (line.startsWith("event:")) {
-        currentEvent = line.slice(6).trim() || "message";
-        return null;
-      }
-      if (line.startsWith("id:")) {
-        currentId = line.slice(3).trim() || undefined;
-        return null;
-      }
-      if (line.startsWith("data:")) {
-        const dataRaw = line.slice(5).trim();
-        if (!dataRaw || dataRaw === "[DONE]") return null;
-        let parsed: Record<string, unknown> = { raw: dataRaw };
-        try {
-          const decoded = JSON.parse(dataRaw);
-          parsed =
-            decoded && typeof decoded === "object" && !Array.isArray(decoded)
-              ? (decoded as Record<string, unknown>)
-              : { data: decoded };
-        } catch {
-          parsed = { raw: dataRaw };
-        }
-        return currentId !== undefined
-          ? { event: currentEvent, id: currentId, data: parsed }
-          : { event: currentEvent, data: parsed };
-      }
-      return null;
+    const method = options.method ?? "POST";
+    const headers: Record<string, string> = {
+      ...this.headers,
+      Accept: "text/event-stream",
+      ...(options.headers ?? {}),
     };
+    if (method !== "GET" && body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    const fetchInit: RequestInit = {
+      method,
+      headers,
+      signal: options.signal ?? undefined,
+    };
+    if (method !== "GET" && body !== undefined) {
+      fetchInit.body = JSON.stringify(body);
+    }
+
+    const idleTimeoutMs = options.idleTimeoutMs ?? this.timeout;
+    let resp: Response;
+    try {
+      resp = await fetch(this.buildUrl(path, options.params).toString(), fetchInit);
+    } catch (err) {
+      if (isTimeoutError(err, options.signal)) {
+        throw new TimeoutError(`SSE connection timed out after ${idleTimeoutMs}ms`, { cause: err });
+      }
+      throw err;
+    }
+    if (!resp.ok) {
+      throw await buildApiError(resp);
+    }
+
+    const parser = new SSEParser();
 
     if (resp.body && typeof resp.body.getReader === "function") {
       const reader = resp.body.getReader();
@@ -369,23 +649,29 @@ class HttpClient {
       let buffer = "";
       try {
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await readChunkWithIdleTimeout(
+            reader,
+            idleTimeoutMs,
+            options.signal,
+          );
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() ?? "";
           for (const rawLine of lines) {
-            const ev = processLine(rawLine);
+            const ev = parser.feedLine(rawLine);
             if (ev) yield ev;
           }
         }
         buffer += decoder.decode();
         if (buffer.length > 0) {
           for (const rawLine of buffer.split(/\r?\n/)) {
-            const ev = processLine(rawLine);
+            const ev = parser.feedLine(rawLine);
             if (ev) yield ev;
           }
         }
+        const trailing = parser.flush();
+        if (trailing) yield trailing;
       } finally {
         reader.releaseLock();
       }
@@ -394,14 +680,19 @@ class HttpClient {
 
     const text = await resp.text();
     for (const rawLine of text.split(/\r?\n/)) {
-      const ev = processLine(rawLine);
+      const ev = parser.feedLine(rawLine);
       if (ev) yield ev;
     }
+    const trailing = parser.flush();
+    if (trailing) yield trailing;
   }
 }
 
 class AgentsResource {
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private runs: RunsResource,
+  ) {}
 
   async list(domain?: string): Promise<Record<string, unknown>[]> {
     const params = domain ? { domain } : undefined;
@@ -422,13 +713,18 @@ class AgentsResource {
     if (options.companyId) {
       payload.company_id = options.companyId;
     }
+    const headers = buildHybridHeaders(options);
 
-    let raw: Record<string, unknown>;
-    if (agentIdOrType.includes("-") && agentIdOrType.length > 30) {
-      raw = (await this.http.post(
+    let res: RawHttpResult;
+    if (isUuid(agentIdOrType)) {
+      res = await this.http.postRaw(
         `/api/v1/agents/${encodeSegment(agentIdOrType, "agentId")}/run`,
         payload,
-      )) as Record<string, unknown>;
+        "application/json",
+        headers,
+        undefined,
+        options.signal,
+      );
     } else {
       // The server requires company_id on /a2a/tasks (400 otherwise).
       if (!options.companyId) {
@@ -436,10 +732,30 @@ class AgentsResource {
           "companyId is required when running an agent by type (POST /a2a/tasks)",
         );
       }
-      raw = (await this.http.post("/api/v1/a2a/tasks", {
-        agent_type: agentIdOrType,
-        ...payload,
-      })) as Record<string, unknown>;
+      res = await this.http.postRaw(
+        "/api/v1/a2a/tasks",
+        {
+          agent_type: agentIdOrType,
+          ...payload,
+        },
+        "application/json",
+        headers,
+        undefined,
+        options.signal,
+      );
+    }
+
+    const raw = (res.data ?? {}) as Record<string, unknown>;
+    if (res.status === 202 && shouldWaitFor202(options)) {
+      const runId = String(raw.run_id ?? "");
+      if (runId) {
+        const finalRun = await this.runs.wait(runId, {
+          timeoutMs: options.waitTimeoutMs,
+          pollIntervalMs: options.pollIntervalMs,
+          signal: options.signal,
+        });
+        return toAgentRunResult(unwrapCompletedRun(finalRun));
+      }
     }
     return toAgentRunResult(raw);
   }
@@ -468,12 +784,51 @@ class AgentsResource {
       {
         params: Object.keys(params).length > 0 ? params : undefined,
         headers: Object.keys(headers).length > 0 ? headers : undefined,
+        signal: options.signal,
+        idleTimeoutMs: options.idleTimeoutMs,
       },
     );
   }
 
   async create(data: Record<string, unknown>): Promise<Record<string, unknown>> {
     return (await this.http.post("/api/v1/agents", data)) as Record<string, unknown>;
+  }
+
+  async update(agentId: string, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.patch(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}`,
+      fields,
+    )) as Record<string, unknown>;
+  }
+
+  async delete(agentId: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}`,
+    )) as Record<string, unknown>;
+  }
+
+  async pause(agentId: string): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/pause`,
+    )) as Record<string, unknown>;
+  }
+
+  async resume(agentId: string): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/resume`,
+    )) as Record<string, unknown>;
+  }
+
+  async retire(agentId: string): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/retire`,
+    )) as Record<string, unknown>;
+  }
+
+  async promote(agentId: string): Promise<Record<string, unknown>> {
+    return (await this.http.post(
+      `/api/v1/agents/${encodeSegment(agentId, "agentId")}/promote`,
+    )) as Record<string, unknown>;
   }
 
   async generate(
@@ -631,28 +986,78 @@ class A2AResource {
 }
 
 class MCPResource {
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private runs: RunsResource,
+  ) {}
 
   async tools(): Promise<MCPTool[]> {
     const data = (await this.http.get("/api/v1/mcp/tools")) as any;
     return data.tools ?? [];
   }
 
-  async call(toolName: string, args?: Record<string, unknown>): Promise<MCPCallResult> {
-    return (await this.http.post("/api/v1/mcp/call", {
-      name: toolName,
-      arguments: args ?? {},
-    })) as MCPCallResult;
+  async call(
+    toolName: string,
+    args?: Record<string, unknown>,
+    options: HybridRunOptions = {},
+  ): Promise<MCPCallResult> {
+    const headers = buildHybridHeaders(options);
+    const res = await this.http.postRaw(
+      "/api/v1/mcp/call",
+      {
+        name: toolName,
+        arguments: args ?? {},
+      },
+      "application/json",
+      headers,
+      undefined,
+      options.signal,
+    );
+    const body = (res.data ?? {}) as Record<string, unknown>;
+    if (res.status === 202 && shouldWaitFor202(options)) {
+      const runId = String(body.run_id ?? "");
+      if (runId) {
+        const finalRun = await this.runs.wait(runId, {
+          timeoutMs: options.waitTimeoutMs,
+          pollIntervalMs: options.pollIntervalMs,
+          signal: options.signal,
+        });
+        return unwrapCompletedRun(finalRun) as MCPCallResult;
+      }
+    }
+    return body as MCPCallResult;
   }
 
   async stream(
     method: string,
     params?: Record<string, unknown>,
     id: string | number = 1,
+    sessionId?: string,
   ): Promise<Record<string, unknown>> {
     const payload: Record<string, unknown> = { jsonrpc: "2.0", id, method };
     if (params !== undefined) payload.params = params;
-    return (await this.http.post("/api/v1/mcp/stream", payload)) as Record<string, unknown>;
+    const headers: Record<string, string> = sessionId ? { "Mcp-Session-Id": sessionId } : {};
+    return (await this.http.post("/api/v1/mcp/stream", payload, "application/json", headers)) as Record<
+      string,
+      unknown
+    >;
+  }
+
+  async *streamSse(
+    method: string,
+    params?: Record<string, unknown>,
+    id: string | number = 1,
+    options: { sessionId?: string; signal?: AbortSignal; idleTimeoutMs?: number } = {},
+  ): AsyncGenerator<StreamEvent> {
+    const payload: Record<string, unknown> = { jsonrpc: "2.0", id, method };
+    if (params !== undefined) payload.params = params;
+    const headers: Record<string, string> = {};
+    if (options.sessionId) headers["Mcp-Session-Id"] = options.sessionId;
+    yield* this.http.streamSse("/api/v1/mcp/stream", payload, {
+      headers,
+      signal: options.signal,
+      idleTimeoutMs: options.idleTimeoutMs,
+    });
   }
 }
 
@@ -740,6 +1145,12 @@ class WorkflowsResource {
     return (await this.http.get(`/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}`)) as Record<string, unknown>;
   }
 
+  async delete(workflowId: string): Promise<Record<string, unknown>> {
+    return (await this.http.delete(
+      `/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}`,
+    )) as Record<string, unknown>;
+  }
+
   async run(workflowId: string, options: WorkflowRunOptions = {}): Promise<Record<string, unknown>> {
     return (await this.http.post(`/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}/run`, {
       payload: options.payload ?? {},
@@ -752,6 +1163,32 @@ class WorkflowsResource {
 
   async cancelRun(runId: string): Promise<Record<string, unknown>> {
     return (await this.http.post(`/api/v1/workflows/runs/${encodeSegment(runId, "runId")}/cancel`)) as Record<string, unknown>;
+  }
+
+  async listRuns(
+    workflowId: string,
+    options: { page?: number; perPage?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    return (await this.http.get(
+      `/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}/runs`,
+      {
+        page: String(options.page ?? 1),
+        per_page: String(options.perPage ?? 20),
+      },
+    )) as Record<string, unknown>;
+  }
+
+  async validate(definition: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (await this.http.post("/api/v1/workflows/validate", { definition })) as Record<
+      string,
+      unknown
+    >;
+  }
+
+  async graph(workflowId: string): Promise<Record<string, unknown>> {
+    return (await this.http.get(
+      `/api/v1/workflows/${encodeSegment(workflowId, "workflowId")}/graph`,
+    )) as Record<string, unknown>;
   }
 }
 
@@ -980,7 +1417,10 @@ class VoiceResource {
 }
 
 class RPAResource {
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private runs: RunsResource,
+  ) {}
 
   async scripts(): Promise<Record<string, unknown>[]> {
     return (await this.http.get("/api/v1/rpa/scripts")) as Record<string, unknown>[];
@@ -991,8 +1431,33 @@ class RPAResource {
   }
 
   /** Run an RPA script. The selected script may perform external actions. */
-  async run(scriptId: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    return (await this.http.post(`/api/v1/rpa/scripts/${encodeSegment(scriptId, "scriptId")}/run`, { params })) as Record<string, unknown>;
+  async run(
+    scriptId: string,
+    params: Record<string, unknown> = {},
+    options: HybridRunOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const headers = buildHybridHeaders(options);
+    const res = await this.http.postRaw(
+      `/api/v1/rpa/scripts/${encodeSegment(scriptId, "scriptId")}/run`,
+      { params },
+      "application/json",
+      headers,
+      undefined,
+      options.signal,
+    );
+    const body = (res.data ?? {}) as Record<string, unknown>;
+    if (res.status === 202 && shouldWaitFor202(options)) {
+      const runId = String(body.run_id ?? "");
+      if (runId) {
+        const finalRun = await this.runs.wait(runId, {
+          timeoutMs: options.waitTimeoutMs,
+          pollIntervalMs: options.pollIntervalMs,
+          signal: options.signal,
+        });
+        return unwrapCompletedRun(finalRun);
+      }
+    }
+    return body;
   }
 }
 
@@ -1175,11 +1640,14 @@ class MediaResource {
 }
 
 class ChatResource {
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private runs: RunsResource,
+  ) {}
 
   async query(
     query: string,
-    options: {
+    options: HybridRunOptions & {
       companyId?: string;
       agentId?: string;
       threadId?: string;
@@ -1195,7 +1663,28 @@ class ChatResource {
     };
     if (options.attachments !== undefined) payload.attachments = options.attachments;
     if (options.contentBlocks !== undefined) payload.content_blocks = options.contentBlocks;
-    return (await this.http.post("/api/v1/chat/query", payload)) as Record<string, unknown>;
+    const headers = buildHybridHeaders(options);
+    const res = await this.http.postRaw(
+      "/api/v1/chat/query",
+      payload,
+      "application/json",
+      headers,
+      undefined,
+      options.signal,
+    );
+    const body = (res.data ?? {}) as Record<string, unknown>;
+    if (res.status === 202 && shouldWaitFor202(options)) {
+      const runId = String(body.run_id ?? "");
+      if (runId) {
+        const finalRun = await this.runs.wait(runId, {
+          timeoutMs: options.waitTimeoutMs,
+          pollIntervalMs: options.pollIntervalMs,
+          signal: options.signal,
+        });
+        return unwrapCompletedRun(finalRun);
+      }
+    }
+    return body;
   }
 
   async history(options: { companyId?: string; agentId?: string } = {}): Promise<Record<string, unknown>> {
@@ -1343,7 +1832,10 @@ class MemoryResource {
 }
 
 class EvalsResource {
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private runs: RunsResource,
+  ) {}
 
   async summary(): Promise<Record<string, unknown>> {
     return (await this.http.get("/api/v1/evals")) as Record<string, unknown>;
@@ -1390,7 +1882,7 @@ class EvalsResource {
 
   async runDataset(
     datasetId: string,
-    input: {
+    input: HybridRunOptions & {
       model: string;
       version?: number;
       system?: string;
@@ -1417,10 +1909,28 @@ class EvalsResource {
     if (input.judges !== undefined) payload.judges = input.judges;
     if (input.judgeModel !== undefined) payload.judge_model = input.judgeModel;
     if (input.promptLabel !== undefined) payload.prompt_label = input.promptLabel;
-    return (await this.http.post(
+    const headers = buildHybridHeaders(input);
+    const res = await this.http.postRaw(
       `/api/v1/eval-datasets/${encodeSegment(datasetId, "datasetId")}/run`,
       payload,
-    )) as Record<string, unknown>;
+      "application/json",
+      headers,
+      undefined,
+      input.signal,
+    );
+    const body = (res.data ?? {}) as Record<string, unknown>;
+    if (res.status === 202 && shouldWaitFor202(input)) {
+      const runId = String(body.run_id ?? "");
+      if (runId) {
+        const finalRun = await this.runs.wait(runId, {
+          timeoutMs: input.waitTimeoutMs,
+          pollIntervalMs: input.pollIntervalMs,
+          signal: input.signal,
+        });
+        return unwrapCompletedRun(finalRun);
+      }
+    }
+    return body;
   }
 
   async listRuns(datasetId: string): Promise<Record<string, unknown>> {
@@ -1692,6 +2202,7 @@ class TracesResource {
 }
 
 export class AgenticOrg {
+  public runs: RunsResource;
   public agents: AgentsResource;
   public connectors: ConnectorsResource;
   public sop: SOPResource;
@@ -1715,12 +2226,24 @@ export class AgenticOrg {
   public spend: SpendResource;
   public agentTeams: AgentTeamsResource;
   public traces: TracesResource;
+  public companies: CompaniesResource;
+  public idp: IDPResource;
+  public audit: AuditResource;
+  public operatorOverrides: OperatorOverridesResource;
+  public webhooks: WebhooksResource;
+  public promptTemplates: PromptTemplatesResource;
 
   constructor(config: AgenticOrgConfig = {}) {
-    const apiKey = config.apiKey ?? process.env.AGENTICORG_API_KEY ?? "";
-    const grantexToken = config.grantexToken ?? process.env.AGENTICORG_GRANTEX_TOKEN ?? "";
-    const baseUrl = (config.baseUrl ?? process.env.AGENTICORG_BASE_URL ?? "https://app.agenticorg.ai").replace(/\/$/, "");
+    const apiKey = config.apiKey ?? readEnv("AGENTICORG_API_KEY") ?? "";
+    const grantexToken = config.grantexToken ?? readEnv("AGENTICORG_GRANTEX_TOKEN") ?? "";
+    const baseUrl = (
+      config.baseUrl ??
+      readEnv("AGENTICORG_BASE_URL") ??
+      "https://app.agenticorg.ai"
+    ).replace(/\/$/, "");
     const timeout = config.timeout ?? 60000;
+    const maxRetries = config.maxRetries ?? 2;
+    const retryBaseDelayMs = config.retryBaseDelayMs ?? 500;
 
     if (!apiKey && !grantexToken) {
       throw new Error(
@@ -1730,33 +2253,39 @@ export class AgenticOrg {
 
     const token = grantexToken || apiKey;
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     };
 
-    const http = new HttpClient(baseUrl, headers, timeout);
+    const http = new HttpClient(baseUrl, headers, timeout, maxRetries, retryBaseDelayMs);
 
-    this.agents = new AgentsResource(http);
+    this.runs = new RunsResource(http);
+    this.agents = new AgentsResource(http, this.runs);
     this.connectors = new ConnectorsResource(http);
     this.sop = new SOPResource(http);
     this.a2a = new A2AResource(http);
-    this.mcp = new MCPResource(http);
+    this.mcp = new MCPResource(http, this.runs);
     this.cases = new CasesResource(http);
     this.workflows = new WorkflowsResource(http);
     this.knowledge = new KnowledgeResource(http);
     this.voice = new VoiceResource(http);
-    this.rpa = new RPAResource(http);
+    this.rpa = new RPAResource(http, this.runs);
     this.bridges = new BridgesResource(http);
     this.commerce = new CommerceResource(http);
     this.media = new MediaResource(http);
-    this.chat = new ChatResource(http);
+    this.chat = new ChatResource(http, this.runs);
     this.memory = new MemoryResource(http);
-    this.evals = new EvalsResource(http);
+    this.evals = new EvalsResource(http, this.runs);
     this.guardrails = new GuardrailsResource(http);
     this.approvals = new ApprovalsResource(http);
     this.toolRegistry = new ToolRegistryResource(http);
     this.spend = new SpendResource(http);
     this.agentTeams = new AgentTeamsResource(http);
     this.traces = new TracesResource(http);
+    this.companies = new CompaniesResource(http);
+    this.idp = new IDPResource(http, this.runs);
+    this.audit = new AuditResource(http);
+    this.operatorOverrides = new OperatorOverridesResource(http);
+    this.webhooks = new WebhooksResource(http);
+    this.promptTemplates = new PromptTemplatesResource(http);
   }
 }

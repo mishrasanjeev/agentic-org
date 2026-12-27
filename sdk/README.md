@@ -11,18 +11,19 @@ authentication, tenant/company access, grants, and backend deployment. Examples
 below are integration candidates, not evidence of production availability or a
 successful provider action.
 
-Version `0.4.0` adds runtime resources, A2A v1 seller access and `client.cases`.
-These methods are not available in `0.3.0`. Confirm that the reviewed release
-exists in your package registry before installing it; publication is separate
-from a repository merge. Matching backend routes, migrations and authorization
-are still required.
+Version `0.6.0` adds Wave 4 durable hybrid runs (`client.runs`, transparent HTTP `202`
+auto-follow, `Prefer: respond-async`, `Idempotency-Key`), typed errors, safe transient retries,
+W3C SSE `StreamEvent` parsing, PEP 561 `py.typed`, and 29 resources across sync and async clients.
+Confirm that the reviewed release exists in your package registry before installing it;
+publication is separate from a repository merge. Matching backend routes, migrations and
+authorization are still required.
 
 ## Install
 
 When the package is available from the configured Python package registry:
 
 ```bash
-pip install agenticorg==0.4.0
+pip install agenticorg==0.6.0
 ```
 
 Pin and review the package version used by your application.
@@ -148,38 +149,45 @@ or external actions.
 
 ## Discovery and runtime resources (`AgenticOrg` & `AsyncAgenticOrg`)
 
-Both sync `AgenticOrg` and async `AsyncAgenticOrg` expose all 22 resources in `0.5.0`:
+Both sync `AgenticOrg` and async `AsyncAgenticOrg` expose all 29 resources in `0.6.0`:
 
 | Resource | Selected methods | Boundary |
 |---|---|---|
-| `client.agents` | `list`, `get`, `run`, `stream`, `create`, `generate`, `delegate` | Returned records and actions are endpoint-specific; `stream` supports SSE replay (`replay_run_id`, `after_seq`, `last_event_id`). |
+| `client.runs` | `get`, `stream`, `wait`, `cancel` | Durable Wave 4 hybrid run inspection, replayable SSE (`Last-Event-ID` / `after`), and cancellation. |
+| `client.agents` | `list`, `get`, `run`, `stream`, `create`, `update`, `delete`, `pause`, `resume`, `retire`, `promote`, `generate`, `delegate` | Returned records and actions are endpoint-specific; `run` supports hybrid `202` auto-follow (`prefer_async`, `wait`, `idempotency_key`) and `stream` supports SSE replay. |
 | `client.connectors` | `list`, `get`, `health`, `test` | Discovery does not prove provider configuration. |
 | `client.sop` | `parse_text`, `upload`, `deploy` | Parsed output requires review; deploy creates a candidate per backend policy. |
 | `client.a2a` | `agent_card`, `agents`, `standard_agent_card`, `extended_agent_card`, `send_message`, `stream_message`, `get_task`, `create_buyer_access`, `list_buyer_access`, `revoke_buyer_access` | Public discovery data can differ from authenticated runtime access. |
-| `client.mcp` | `tools`, `call`, `stream` | Tool records do not create execution authority. |
+| `client.mcp` | `tools`, `call`, `stream`, `stream_sse` | Tool records do not create execution authority; `call` supports hybrid `202` auto-follow. |
 | `client.cases` | `submit`, `list`, `get`, `investigate` | Machine-safe governed-case calls; requires tenant enablement and server-side grants. |
-| `client.workflows` | `templates`, `list`, `generate`, `create`, `get`, `run`, `get_run`, `cancel_run` | Availability depends on the configured backend. |
+| `client.workflows` | `templates`, `list`, `generate`, `create`, `get`, `delete`, `run`, `get_run`, `cancel_run`, `list_runs`, `validate`, `graph` | Availability depends on the configured backend. |
 | `client.knowledge` | `search`, `supported_types`, `upload`, `documents`, `delete`, `health`, `stats` | Uploads can invoke OCR and indexing; inspect returned status. |
 | `client.voice` | `status`, `save_config`, `test_connection`, `runtime_health`, `calls`, `place_outbound_call`, `engines`, `transcribe`, `synthesize`, `synthesize_stream`, `create_session`, `list_sessions`, `get_session`, `step_up`, `close_session` | Outbound calls and live voice engines depend on configured tenant providers and flags. |
-| `client.rpa` | `scripts`, `history`, `run` | A selected script can perform external browser actions. |
+| `client.rpa` | `scripts`, `history`, `run` | A selected script can perform external browser actions; `run` supports hybrid `202` auto-follow. |
 | `client.bridges` | `register`, `list`, `status`, `route`, `deregister` | Routes only to an authorized registered local bridge. |
 | `client.commerce` | seller onboarding, Shopify sync, artifact/cache, buyer ask, adapters, mandate evidence, purchase/POS preparation | Purchase and POS helpers prepare handoffs; provider/POS systems remain transaction authorities. |
 | `client.media` | `upload`, `get`, `download`, `delete` | Encrypted tenant-scoped MediaVault assets (`/api/v1/media/*`). |
-| `client.chat` | `query`, `history`, `status`, `list_threads`, `create_thread`, `get_thread`, `update_thread`, `delete_thread`, `stream_message` | Encrypted multi-thread multimedia Chat Workspace (`/api/v1/chat/*`). |
+| `client.chat` | `query`, `history`, `status`, `list_threads`, `create_thread`, `get_thread`, `update_thread`, `delete_thread`, `stream_message` | Encrypted multi-thread multimedia Chat Workspace (`/api/v1/chat/*`); `query` supports hybrid `202` auto-follow. |
 | `client.memory` | `policy`, `recall`, `remember`, `erase`, `prune` | Opt-in 4-tier hybrid cognitive memory (`/api/v1/memory*`). |
-| `client.evals` | `summary`, `list_datasets`, `create_dataset`, `get_dataset`, `add_dataset_version`, `archive_dataset`, `run_dataset`, `list_runs`, `compare_models`, `get_run` | Versioned evaluation datasets and runs (`/api/v1/eval-datasets*`, `/api/v1/eval-runs/*`). |
+| `client.evals` | `summary`, `list_datasets`, `create_dataset`, `get_dataset`, `add_dataset_version`, `archive_dataset`, `run_dataset`, `list_runs`, `compare_models`, `get_run` | Versioned evaluation datasets and runs (`/api/v1/eval-datasets*`, `/api/v1/eval-runs/*`); `run_dataset` supports hybrid `202` auto-follow. |
 | `client.guardrails` | `status`, `list_rules`, `evaluate`, `check`, `content_safety_check` | Guardrail rule evaluation (`/api/v1/guardrails/evaluate`) and content safety checks. |
 | `client.approvals` | `list`, `list_pending`, `decide` | HITL approval queue (`/api/v1/approvals*`). |
 | `client.tool_registry` | `list`, `register`, `check`, `upsert_http_tool`, `get_http_tool`, `invoke_http_tool`, `import_openapi` | Opt-in governed tool registry and custom HMAC-signed HTTP tools. |
 | `client.spend` | `status`, `coverage`, `rollups`, `gate` | FinOps spend intelligence and coverage windows (`/api/v1/spend/*`). |
 | `client.agent_teams` | `list`, `get`, `create` | Multi-agent teams (`/api/v1/agent-teams*`). |
 | `client.traces` | `store`, `get`, `delete` | Encrypted diagnostic Trace Vault (`/api/v1/traces/vault*`). |
+| `client.companies` | `list`, `get`, `create`, `update`, `delete` | Tenant company management (`/api/v1/companies*`). |
+| `client.idp` | `analyse`, `document_types`, `documents`, `get_document`, `classify_text` | Intelligent Document Processing (`/api/v1/idp/*`); `analyse` supports hybrid `202` auto-follow. |
+| `client.audit` | `list`, `chain`, `verify_chain`, `enforce` | Tenant audit trail, hash-chain verification, and grant enforcement logs (`/api/v1/audit*`). |
+| `client.operator_overrides` | `list`, `status`, `create`, `release` | Tenant operator overrides for emergency pause/throttle governance (`/api/v1/operator-overrides*`). |
+| `client.webhooks` | `list` | Configured inbound webhook receivers (`/api/v1/webhooks`). |
+| `client.prompt_templates` | `list`, `get`, `create`, `update`, `delete`, `history`, `render`, `rollback` | Versioned prompt templates, history, rendering, and rollback (`/api/v1/prompt-templates*`). |
 
 ## Async client (`AsyncAgenticOrg`)
 
-`AsyncAgenticOrg` wraps `httpx.AsyncClient` and exposes all 22 resources above
-with async SSE streaming for `agents.stream`, `chat.stream_message`,
-`voice.synthesize_stream`, and `a2a.stream_message`:
+`AsyncAgenticOrg` wraps `httpx.AsyncClient` and exposes all 29 resources above
+with async W3C SSE streaming for `runs.stream`, `agents.stream`, `chat.stream_message`,
+`voice.synthesize_stream`, `a2a.stream_message`, and `mcp.stream_sse`:
 
 ```python
 from agenticorg import AsyncAgenticOrg
@@ -246,7 +254,7 @@ reason. This SDK intentionally has no decision, withdrawal, screening-review,
 or information-request approval helper: those actions require a signed-in
 human, which an API key or agent token does not represent. MCP discovery does
 not expose the governed-case roles as agent tools. AgenticOrg's server-side call to
-the pinned `grantex==0.8.0` passes no case id or purpose on that path, so token-level purpose
+the pinned `grantex==0.10.1` passes no case id or purpose on that path, so token-level purpose
 and per-case caps are not checked there. See
 [case lifecycle](../docs/governance/case-lifecycle.md) and the
 [tested client contract](../tests/regression/test_sdk_governed_cases.py).

@@ -732,4 +732,289 @@ try {
   globalThis.fetch = origFetch;
 }
 
-console.log(`sdk contract smoke passed (${calls.length} calls)`);
+// =========================================================================
+// v0.6.0 verification: dual ESM export, typed errors, retries + Retry-After,
+// strict UUID routing, Wave 4 HTTP 202 auto-follow, W3C multi-line SSE,
+// idle timeout, no Content-Type on GET, and all 7 new resources + lifecycle
+// =========================================================================
+const esmMod = await import("../dist/esm/index.js");
+assert.equal(typeof esmMod.AgenticOrg, "function");
+assert.equal(typeof esmMod.PermissionDeniedError, "function");
+assert.equal(typeof esmMod.RateLimitError, "function");
+assert.equal(typeof esmMod.TimeoutError, "function");
+
+const v06OrigFetch = globalThis.fetch;
+try {
+  const v06Calls = [];
+  let retryCount = 0;
+  let runPollCount = 0;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    const method = (init.method || "GET").toUpperCase();
+    const headers = init.headers || {};
+    let body;
+    if (init.body instanceof FormData) {
+      body = Object.fromEntries(init.body.entries());
+    } else if (init.body) {
+      body = JSON.parse(String(init.body));
+    }
+    v06Calls.push({ method, path: parsed.pathname, params: Object.fromEntries(parsed.searchParams), headers, body });
+
+    const json = (payload, status = 200, extraHeaders = {}) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { "content-type": "application/json", ...extraHeaders },
+      });
+
+    // Verify GET/DELETE never leak Content-Type: application/json
+    if (method === "GET" || method === "DELETE") {
+      assert.equal(headers["Content-Type"], undefined, `${method} ${parsed.pathname} must not set Content-Type`);
+    }
+
+    // Retry + Retry-After on GET 429
+    if (parsed.pathname === "/api/v1/webhooks") {
+      retryCount += 1;
+      if (retryCount === 1) {
+        return json({ error: { code: "rate_limited", message: "slow down" } }, 429, { "Retry-After": "0" });
+      }
+      return json({ items: [{ id: "wh_1" }] });
+    }
+
+    // Typed error check (403, 404, 429 with maxRetries=0)
+    if (parsed.pathname === "/api/v1/companies/missing-id") {
+      return json({ error: { code: "company_not_found", message: "No such company" } }, 404, { "x-request-id": "req-404" });
+    }
+    if (parsed.pathname === "/api/v1/companies/forbidden-id") {
+      return json({ error: { code: "forbidden", message: "Denied" } }, 403);
+    }
+
+    // Strict UUID routing: 36-char non-UUID slug MUST go to /api/v1/a2a/tasks, not /agents/{id}/run
+    if (parsed.pathname === "/api/v1/a2a/tasks") {
+      if (headers.Prefer === "respond-async") {
+        return json(
+          {
+            run_id: "run_v06_async",
+            status: "queued",
+            status_url: "/api/v1/runs/run_v06_async",
+            stream_url: "/api/v1/runs/run_v06_async/stream",
+            cancel_url: "/api/v1/runs/run_v06_async/cancel",
+          },
+          202,
+        );
+      }
+      return json({ run_id: "run_slug_1", status: "completed", agent_type: body.agent_type, output: { slug: true }, confidence: 1 });
+    }
+
+    // Hybrid 202 auto-follow on UUID agent run
+    if (parsed.pathname === "/api/v1/agents/11111111-1111-4111-8111-111111111111/run") {
+      runPollCount = 0;
+      return json(
+        {
+          run_id: "run_v06_follow",
+          status: "queued",
+          status_url: "/api/v1/runs/run_v06_follow",
+        },
+        202,
+      );
+    }
+    if (parsed.pathname === "/api/v1/runs/run_v06_follow" && method === "GET") {
+      runPollCount += 1;
+      if (runPollCount === 1) {
+        return json({ run_id: "run_v06_follow", status: "running" });
+      }
+      return json({
+        run_id: "run_v06_follow",
+        status: "completed",
+        result: { run_id: "run_v06_follow", status: "completed", output: { followed: true }, confidence: 0.99 },
+      });
+    }
+    if (parsed.pathname === "/api/v1/runs/run_v06_async/cancel" && method === "POST") {
+      return json({ run_id: "run_v06_async", status: "cancelled" });
+    }
+    if (parsed.pathname === "/api/v1/runs/run_v06_async/stream" && method === "GET") {
+      assert.equal(headers["Last-Event-ID"], "41");
+      assert.equal(parsed.searchParams.get("after"), "41");
+      // Multi-line W3C SSE data + keepalive comment
+      const sse = [
+        ": keepalive",
+        "",
+        "id: 42",
+        "event: run.progress",
+        "data: {",
+        'data:   "pct": 50',
+        "data: }",
+        "",
+        "id: 43",
+        "event: run.completed",
+        'data: {"status":"completed"}',
+        "",
+      ].join("\n");
+      return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+
+    // Agent & workflow lifecycle + MCP streamSse
+    if (parsed.pathname === "/api/v1/agents/ag_1" && method === "PATCH") return json({ id: "ag_1", name: body.name });
+    if (parsed.pathname === "/api/v1/agents/ag_1" && method === "DELETE") return new Response(null, { status: 204 });
+    if (parsed.pathname === "/api/v1/agents/ag_1/pause") return json({ id: "ag_1", status: "paused" });
+    if (parsed.pathname === "/api/v1/agents/ag_1/resume") return json({ id: "ag_1", status: "active" });
+    if (parsed.pathname === "/api/v1/agents/ag_1/retire") return json({ id: "ag_1", status: "retired" });
+    if (parsed.pathname === "/api/v1/agents/ag_1/promote") return json({ id: "ag_1", status: "active" });
+
+    if (parsed.pathname === "/api/v1/workflows/wf_1" && method === "DELETE") return new Response(null, { status: 204 });
+    if (parsed.pathname === "/api/v1/workflows/wf_1/runs") return json({ items: [{ id: "wfr_1" }] });
+    if (parsed.pathname === "/api/v1/workflows/validate") return json({ valid: true });
+    if (parsed.pathname === "/api/v1/workflows/wf_1/graph") return json({ nodes: [], edges: [] });
+
+    if (parsed.pathname === "/api/v1/mcp/stream" && headers.Accept === "text/event-stream") {
+      return new Response('event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n', {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+
+    // 7 new v0.6.0 resources
+    if (parsed.pathname === "/api/v1/companies" && method === "GET") return json({ items: [{ id: "co_1" }] });
+    if (parsed.pathname === "/api/v1/companies" && method === "POST") return json({ id: "co_1", name: body.name }, 201);
+    if (parsed.pathname === "/api/v1/companies/co_1" && method === "GET") return json({ id: "co_1", name: "Acme" });
+    if (parsed.pathname === "/api/v1/companies/co_1" && method === "PATCH") return json({ id: "co_1", name: body.name });
+    if (parsed.pathname === "/api/v1/companies/co_1" && method === "DELETE") return new Response(null, { status: 204 });
+
+    if (parsed.pathname === "/api/v1/idp/analyse") return json({ document_type: "invoice", confidence: 0.95 });
+    if (parsed.pathname === "/api/v1/idp/document-types") return json({ types: ["invoice"] });
+    if (parsed.pathname === "/api/v1/idp/documents") return json({ items: [{ id: "idp_1" }] });
+    if (parsed.pathname === "/api/v1/idp/documents/idp_1") return json({ id: "idp_1" });
+    if (parsed.pathname === "/api/v1/idp/classify-text") return json({ document_type: "receipt" });
+
+    if (parsed.pathname === "/api/v1/audit") return json({ items: [{ id: "aud_1" }] });
+    if (parsed.pathname === "/api/v1/audit/chain") return json({ head_seq: 10 });
+    if (parsed.pathname === "/api/v1/audit/chain/verify") return json({ valid: true });
+    if (parsed.pathname === "/api/v1/audit/enforce") return json({ items: [] });
+
+    if (parsed.pathname === "/api/v1/operator-overrides" && method === "GET") return json({ items: [] });
+    if (parsed.pathname === "/api/v1/operator-overrides/status") return json({ active: false });
+    if (parsed.pathname === "/api/v1/operator-overrides" && method === "POST") return json({ id: "ov_1" }, 201);
+    if (parsed.pathname === "/api/v1/operator-overrides/ov_1/release") return json({ id: "ov_1", released: true });
+
+    if (parsed.pathname === "/api/v1/prompt-templates" && method === "GET") return json([{ id: "pt_1" }]);
+    if (parsed.pathname === "/api/v1/prompt-templates" && method === "POST") return json({ id: "pt_1" }, 201);
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1" && method === "GET") return json({ id: "pt_1" });
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1" && method === "PUT") return json({ id: "pt_1", version: 2 });
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1" && method === "DELETE") return new Response(null, { status: 204 });
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1/history") return json([{ id: "hist_1" }]);
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1/render") return json({ rendered: "Hello Ada" });
+    if (parsed.pathname === "/api/v1/prompt-templates/pt_1/rollback") return json({ id: "pt_1", rolled_back_to: parsed.searchParams.get("history_id") });
+
+    return json({ error: `unhandled v06 ${method} ${parsed.pathname}` }, 404);
+  };
+
+  const v06 = new esmMod.AgenticOrg({
+    apiKey: "v06-key",
+    baseUrl: "https://agenticorg.test",
+    maxRetries: 2,
+    retryBaseDelayMs: 10,
+  });
+
+  // 1. Retry + Retry-After on GET 429
+  const hooks = await v06.webhooks.list();
+  assert.equal(hooks.items[0].id, "wh_1");
+  assert.equal(retryCount, 2);
+
+  // 2. Typed errors
+  await assert.rejects(
+    v06.companies.get("missing-id"),
+    (err) => err instanceof esmMod.NotFoundError && err.status === 404 && err.code === "company_not_found" && err.requestId === "req-404",
+  );
+  await assert.rejects(
+    v06.companies.get("forbidden-id"),
+    (err) => err instanceof esmMod.PermissionDeniedError && err.status === 403,
+  );
+
+  // 3. Strict UUID routing: 36-char non-UUID slug routes to /a2a/tasks
+  const longSlug = "custom-finance-reconciliation-agent1"; // 36 chars with hyphens, NOT a UUID
+  assert.equal(longSlug.length, 36);
+  const slugRes = await v06.agents.run(longSlug, { companyId: "11111111-1111-4111-8111-111111111111" });
+  assert.equal(slugRes.output.slug, true);
+
+  // 4. Wave 4 HTTP 202 auto-follow (wait default true) vs preferAsync (wait default false)
+  const followed = await v06.agents.run("11111111-1111-4111-8111-111111111111", { pollIntervalMs: 50 });
+  assert.equal(followed.status, "completed");
+  assert.equal(followed.output.followed, true);
+  assert.equal(followed.is_pending, false);
+
+  const pending = await v06.agents.run("ap_processor", {
+    companyId: "11111111-1111-4111-8111-111111111111",
+    preferAsync: true,
+    idempotencyKey: "idem-v06-1",
+  });
+  assert.equal(pending.run_id, "run_v06_async");
+  assert.equal(pending.is_pending, true);
+  assert.equal(pending.status_url, "/api/v1/runs/run_v06_async");
+
+  // 5. runs.stream (multi-line W3C SSE + Last-Event-ID + after) and runs.cancel
+  const runEvs = [];
+  for await (const ev of v06.runs.stream("run_v06_async", { lastEventId: "41", after: "41" })) {
+    runEvs.push(ev);
+  }
+  assert.equal(runEvs.length, 2);
+  assert.equal(runEvs[0].event, "run.progress");
+  assert.equal(runEvs[0].id, "42");
+  assert.equal(runEvs[0].data.pct, 50);
+  assert.equal(runEvs[1].event, "run.completed");
+  assert.equal((await v06.runs.cancel("run_v06_async")).status, "cancelled");
+
+  // 6. Agent & workflow lifecycle + MCP streamSse
+  assert.equal((await v06.agents.update("ag_1", { name: "Renamed" })).name, "Renamed");
+  assert.equal((await v06.agents.pause("ag_1")).status, "paused");
+  assert.equal((await v06.agents.resume("ag_1")).status, "active");
+  assert.equal((await v06.agents.retire("ag_1")).status, "retired");
+  assert.equal((await v06.agents.promote("ag_1")).status, "active");
+  assert.deepEqual(await v06.agents.delete("ag_1"), {});
+
+  assert.equal((await v06.workflows.listRuns("wf_1")).items[0].id, "wfr_1");
+  assert.equal((await v06.workflows.validate({ steps: [] })).valid, true);
+  assert.deepEqual((await v06.workflows.graph("wf_1")).nodes, []);
+  assert.deepEqual(await v06.workflows.delete("wf_1"), {});
+
+  const mcpEvs = [];
+  for await (const ev of v06.mcp.streamSse("tools/list", {}, 1, { sessionId: "sess-1" })) {
+    mcpEvs.push(ev);
+  }
+  assert.equal(mcpEvs[0].data.result.ok, true);
+
+  // 7. New resources: companies, idp, audit, operatorOverrides, promptTemplates
+  assert.equal((await v06.companies.list()).items[0].id, "co_1");
+  assert.equal((await v06.companies.create({ name: "Acme", pan: "AAAPL1234C" })).id, "co_1");
+  assert.equal((await v06.companies.get("co_1")).name, "Acme");
+  assert.equal((await v06.companies.update("co_1", { name: "Acme 2" })).name, "Acme 2");
+  assert.deepEqual(await v06.companies.delete("co_1"), {});
+
+  assert.equal((await v06.idp.analyse(new Blob(["pdf"]), "inv.pdf")).document_type, "invoice");
+  assert.equal((await v06.idp.documentTypes()).types[0], "invoice");
+  assert.equal((await v06.idp.documents()).items[0].id, "idp_1");
+  assert.equal((await v06.idp.getDocument("idp_1")).id, "idp_1");
+  assert.equal((await v06.idp.classifyText("Receipt #1")).document_type, "receipt");
+
+  assert.equal((await v06.audit.list()).items[0].id, "aud_1");
+  assert.equal((await v06.audit.chain()).head_seq, 10);
+  assert.equal((await v06.audit.verifyChain()).valid, true);
+  assert.deepEqual((await v06.audit.enforce()).items, []);
+
+  assert.deepEqual((await v06.operatorOverrides.list()).items, []);
+  assert.equal((await v06.operatorOverrides.status()).active, false);
+  assert.equal((await v06.operatorOverrides.create({ targetKind: "tenant", reason: "maintenance" })).id, "ov_1");
+  assert.equal((await v06.operatorOverrides.release("ov_1")).released, true);
+
+  assert.equal((await v06.promptTemplates.list())[0].id, "pt_1");
+  assert.equal((await v06.promptTemplates.create({ name: "t", agentType: "ap", domain: "finance", templateText: "Hi {{name}}" })).id, "pt_1");
+  assert.equal((await v06.promptTemplates.get("pt_1")).id, "pt_1");
+  assert.equal((await v06.promptTemplates.update("pt_1", { template_text: "Hello" })).version, 2);
+  assert.equal((await v06.promptTemplates.history("pt_1"))[0].id, "hist_1");
+  assert.equal((await v06.promptTemplates.render("pt_1", { name: "Ada" })).rendered, "Hello Ada");
+  assert.equal((await v06.promptTemplates.rollback("pt_1", "hist_1")).rolled_back_to, "hist_1");
+  assert.deepEqual(await v06.promptTemplates.delete("pt_1"), {});
+} finally {
+  globalThis.fetch = v06OrigFetch;
+}
+
+console.log(`sdk contract smoke passed (${calls.length} calls + v0.6.0 ESM/hybrid/retry suite)`);

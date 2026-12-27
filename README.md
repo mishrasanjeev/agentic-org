@@ -160,7 +160,7 @@ are refused unless the active role agent, registered tools, exact local case
 purpose, and delegated grant all authorize the call. This case-specific check
 is strict even if general tool enforcement is in `off` or `warn` mode.
 
-AgenticOrg pins `grantex==0.7.1` and calls its enforcement check with the
+AgenticOrg pins `grantex==0.10.1` and calls its enforcement check with the
 grant token, connector, tool and any numeric amount. It does not pass a case id or case
 purpose, so a token's case purpose and per-case caps are **not** checked on
 this path. The role's `case_purposes` list is a local AgenticOrg control, and
@@ -510,15 +510,18 @@ See [sdk/README.md](sdk/README.md).
     agenticorg agents list
     agenticorg a2a card
 
-SDK `0.4.0` covers agents, workflows, connector diagnostics, knowledge/OCR,
-voice, RPA, local bridges, and the seller-commerce runtime. Repository source
-also includes `AsyncAgenticOrg` with streaming runs (`agents.stream`) and
-`media`, `voice.create_session`, `memory`, `evals`, `guardrails`, `approvals`,
-`tool_registry`, and `spend` resources. External-action methods such as
-outbound calls, RPA runs, connector sync, and bridge routing remain explicit
-calls and still require tenant authorization. Server features may require a
-newer deployment than the installed client, so relying parties should check
-package and server release notes.
+SDK `0.6.0` covers all 29 resources across synchronous `AgenticOrg` and
+asynchronous `AsyncAgenticOrg` clients, including Wave 4 durable hybrid runs
+(`client.runs`, transparent HTTP `202` auto-follow, `Prefer: respond-async`,
+`Idempotency-Key`), typed errors, safe transient retries, W3C SSE streaming,
+PEP 561 `py.typed`, agents, workflows, companies, IDP, audit, operator overrides,
+webhooks, prompt templates, connector diagnostics, knowledge/OCR, media, voice,
+memory, evals, guardrails, approvals, tool registry, spend, RPA, local bridges,
+and the seller-commerce runtime. External-action methods such as outbound calls,
+RPA runs, connector sync, and bridge routing remain explicit calls and still
+require tenant authorization. Server features may require a newer deployment
+than the installed client, so relying parties should check package and server
+release notes.
 
 ### TypeScript SDK
 
@@ -526,10 +529,12 @@ See [sdk-ts/README.md](sdk-ts/README.md).
 
     npm install agenticorg-sdk
 
-The TypeScript `0.4.0` resource surface mirrors the Python runtime coverage,
-including knowledge/OCR, voice, RPA, bridges, and commerce preparation APIs;
-repository source also adds `agents.stream`, `voice.createSession`, `media`,
-`memory`, `evals`, `guardrails`, `approvals`, `toolRegistry`, and `spend`.
+The TypeScript `0.6.0` resource surface (dual ESM+CJS) mirrors all 29 Python
+resources, including `client.runs`, transparent HTTP `202` auto-follow, typed
+errors, safe transient retries, W3C SSE streaming, `companies`, `idp`, `audit`,
+`operatorOverrides`, `webhooks`, `promptTemplates`, `agents.stream`,
+`voice.createSession`, `media`, `memory`, `evals`, `guardrails`, `approvals`,
+`toolRegistry`, `spend`, knowledge/OCR, RPA, bridges, and commerce APIs.
 
 ### MCP server
 

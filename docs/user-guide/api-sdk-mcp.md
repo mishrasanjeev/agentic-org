@@ -45,7 +45,7 @@ client = AgenticOrg(
 agents = client.agents.list()
 ```
 
-Repository source for both the Python (`AsyncAgenticOrg`) and TypeScript (`agenticorg-sdk`) SDKs also exposes streaming agent runs (`agents.stream`), media, voice session, cognitive memory, eval dataset, guardrail evaluation, approval, tool-registry and spend helpers. Pin the reviewed Python `agenticorg==0.4.0` or TypeScript `agenticorg-sdk@0.4.0` release after checking registry availability. The MCP adapter release target is `agenticorg-mcp-server@5.0.0`; its execution and SOP submission tools require `company_id`. Verify publication, installed version and backend deployment separately; a repository merge alone does not update an installed client.
+Repository source for both the Python (`AgenticOrg` / `AsyncAgenticOrg`) and TypeScript (`agenticorg-sdk`) SDKs exposes all 29 resources, including Wave 4 durable hybrid runs (`client.runs`, transparent HTTP `202` auto-follow, `Prefer: respond-async`, `Idempotency-Key`), streaming agent runs (`agents.stream`), companies, IDP, audit, operator overrides, webhooks, prompt templates, media, voice session, cognitive memory, eval dataset, guardrail evaluation, approval, tool-registry and spend helpers. Pin the reviewed Python `agenticorg==0.6.0` or TypeScript `agenticorg-sdk@0.6.0` release after checking registry availability. The MCP adapter release target is `agenticorg-mcp-server@5.3.0` (adding `get_run_status` and `cancel_run`); its execution and SOP submission tools require `company_id`. Verify publication, installed version and backend deployment separately; a repository merge alone does not update an installed client.
 
 ## Connect MCP and streaming A2A
 

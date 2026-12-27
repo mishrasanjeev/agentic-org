@@ -60,35 +60,102 @@ function encodePathSegment(value: string, label: string): string {
   return encodeURIComponent(trimmed);
 }
 
-function authHeaders(): Record<string, string> {
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 2;
+
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) return Math.min(10_000, Math.max(0, Math.round(seconds * 1000)));
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) return Math.min(10_000, Math.max(0, parsed - Date.now()));
+  return undefined;
+}
+
+function authHeaders(includeJsonContentType = true): Record<string, string> {
   const token = GRANTEX_TOKEN || API_KEY;
   if (!token) {
     throw new Error("Set AGENTICORG_API_KEY or AGENTICORG_GRANTEX_TOKEN env var");
   }
-  return {
-    "Content-Type": "application/json",
+  const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
   };
+  if (includeJsonContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+  return headers;
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  canRetry: boolean,
+): Promise<Response> {
+  const retries = canRetry ? MAX_RETRIES : 0;
+  let attempt = 0;
+  while (true) {
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, Math.min(10_000, 300 * 2 ** attempt)));
+        attempt += 1;
+        continue;
+      }
+      throw err;
+    }
+    if (RETRYABLE_STATUSES.has(resp.status) && attempt < retries) {
+      const delay =
+        parseRetryAfterMs(resp.headers.get("retry-after")) ?? Math.min(10_000, 300 * 2 ** attempt);
+      await resp.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, delay));
+      attempt += 1;
+      continue;
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    return resp;
+  }
 }
 
 async function apiGet(path: string): Promise<unknown> {
-  const resp = await fetch(`${BASE_URL}${path}`, {
-    headers: authHeaders(),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  const resp = await fetchWithRetry(
+    `${BASE_URL}${path}`,
+    { headers: authHeaders(false) },
+    true,
+  );
   return resp.json();
 }
 
-async function apiPost(path: string, body: unknown): Promise<unknown> {
-  const resp = await fetch(`${BASE_URL}${path}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-  return resp.json();
+async function apiPost(
+  path: string,
+  body?: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<unknown> {
+  const headers: Record<string, string> = {
+    ...authHeaders(body !== undefined),
+    ...extraHeaders,
+  };
+  const hasIdempotencyKey = Object.entries(headers).some(
+    ([k, v]) => k.toLowerCase() === "idempotency-key" && v.trim().length > 0,
+  );
+  const resp = await fetchWithRetry(
+    `${BASE_URL}${path}`,
+    {
+      method: "POST",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    },
+    hasIdempotencyKey,
+  );
+  if (resp.status === 204) return {};
+  const text = await resp.text();
+  return text.trim() ? JSON.parse(text) : {};
 }
 
 // MCP Server
@@ -143,16 +210,61 @@ server.tool(
     company_id: z.string().min(1).describe("Company UUID in the authenticated tenant"),
     action: z.string().optional().default("process").describe("Action to perform (default: 'process')"),
     inputs: z.record(z.string(), z.unknown()).optional().default({}).describe("Input data for the agent (key-value pairs)"),
+    prefer_async: z
+      .boolean()
+      .optional()
+      .describe("When true, sends Prefer: respond-async so long runs return a durable run_id handle immediately."),
+    idempotency_key: z
+      .string()
+      .optional()
+      .describe("Optional Idempotency-Key header for safe retry deduplication."),
   },
-  async ({ agent_type, company_id, action, inputs }) => {
-    const result = await apiPost("/api/v1/a2a/tasks", {
-      agent_type,
-      company_id,
-      action,
-      inputs,
-      context: { company_id },
-    });
+  async ({ agent_type, company_id, action, inputs, prefer_async, idempotency_key }) => {
+    const extraHeaders: Record<string, string> = {};
+    if (prefer_async) extraHeaders.Prefer = "respond-async";
+    if (idempotency_key) extraHeaders["Idempotency-Key"] = idempotency_key;
+    const result = await apiPost(
+      "/api/v1/a2a/tasks",
+      {
+        agent_type,
+        company_id,
+        action,
+        inputs,
+        context: { company_id },
+      },
+      extraHeaders,
+    );
     return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+  },
+);
+
+// Tool: get_run_status
+
+server.tool(
+  "get_run_status",
+  "Read the status and result of a durable Wave 4 run handle returned by an HTTP 202 response.",
+  {
+    run_id: z.string().min(1).describe("Durable run ID returned by an async/hybrid execution endpoint"),
+  },
+  async ({ run_id }) => {
+    const safeId = encodePathSegment(run_id, "run_id");
+    const data = await apiGet(`/api/v1/runs/${safeId}`);
+    return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+  },
+);
+
+// Tool: cancel_run
+
+server.tool(
+  "cancel_run",
+  "Request cancellation of an in-flight durable Wave 4 run.",
+  {
+    run_id: z.string().min(1).describe("Durable run ID to cancel"),
+  },
+  async ({ run_id }) => {
+    const safeId = encodePathSegment(run_id, "run_id");
+    const data = await apiPost(`/api/v1/runs/${safeId}/cancel`);
+    return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
   },
 );
 

@@ -19,9 +19,10 @@ def test_python_sdk_release_version_matches_cli_package_metadata() -> None:
 
     assert match
     assert pyproject["project"]["name"] == "agenticorg"
-    assert pyproject["project"]["version"] == "0.5.0"
+    assert pyproject["project"]["version"] == "0.6.0"
     assert match.group(1) == pyproject["project"]["version"]
     assert pyproject["project"]["scripts"]["agenticorg"] == "agenticorg.cli:main"
+    assert (ROOT / "sdk" / "agenticorg" / "py.typed").is_file()
 
 
 def test_root_package_exposes_direct_cli_and_sdk_package() -> None:
@@ -42,8 +43,12 @@ def test_typescript_sdk_release_metadata_uses_published_package_name() -> None:
     source = (ROOT / "sdk-ts" / "src" / "index.ts").read_text(encoding="utf-8")
 
     assert package_json["name"] == "agenticorg-sdk"
-    assert package_json["version"] == "0.5.0"
+    assert package_json["version"] == "0.6.0"
     assert package_json["engines"]["node"] == ">=20.0.0"
+    assert package_json["exports"]["."]["import"]["default"] == "./dist/esm/index.js"
+    assert package_json["exports"]["."]["require"]["default"] == "./dist/index.js"
+    assert "CHANGELOG.md" in package_json["files"]
+    assert "LICENSE" in package_json["files"]
     assert package_lock["version"] == package_json["version"]
     assert package_lock["packages"][""]["version"] == package_json["version"]
     assert 'from "agenticorg-sdk"' in source
@@ -56,7 +61,7 @@ def test_mcp_server_release_metadata_is_lockstep_and_runtime_truthful() -> None:
     server_json = _read_json("mcp-server/server.json")
     readme = (ROOT / "mcp-server" / "README.md").read_text(encoding="utf-8")
 
-    assert package_json["version"] == "5.2.0"
+    assert package_json["version"] == "5.3.0"
     assert package_lock["version"] == package_json["version"]
     assert package_lock["packages"][""]["version"] == package_json["version"]
     assert server_json["version"] == package_json["version"]
@@ -76,6 +81,8 @@ def test_mcp_server_release_metadata_is_lockstep_and_runtime_truthful() -> None:
     expected_tools = {
         "list_agents",
         "run_agent",
+        "get_run_status",
+        "cancel_run",
         "get_agent_details",
         "create_agent_from_sop",
         "deploy_agent",

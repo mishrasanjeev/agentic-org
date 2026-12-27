@@ -1,5 +1,15 @@
 # agenticorg-mcp-server changelog
 
+## 5.3.0 - 2026-12-27
+
+### Added
+- Wave 4 durable hybrid run tools: `get_run_status` (`GET /api/v1/runs/{run_id}`) and `cancel_run` (`POST /api/v1/runs/{run_id}/cancel`).
+- Optional `prefer_async` (`Prefer: respond-async`) and `idempotency_key` (`Idempotency-Key`) parameters on `run_agent`.
+- Safe transient retry/backoff with `Retry-After` handling on `429`/`502`/`503`/`504` and network errors for `GET` requests and idempotent `POST` requests carrying `Idempotency-Key`.
+
+### Fixed
+- Stopped sending `Content-Type: application/json` on `GET` requests.
+
 ## 5.2.0 - 2026-12-19
 
 ### Release metadata
