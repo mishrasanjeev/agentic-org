@@ -1,0 +1,311 @@
+name: Publish MCP Server
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mcp-server/**"
+      - ".github/workflows/publish-mcp.yml"
+  push:
+    tags:
+      - "mcp-v*"
+  workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: >-
+          Publish agenticorg-mcp-server to npm if its package.json version is not
+          yet live (requires NPM_TOKEN secret).
+        required: false
+        default: false
+        type: boolean
+      publish_stdio_registry:
+        description: >-
+          Publish mcp-server/server.json (io.github.mishrasanjeev/agenticorg) to
+          registry.modelcontextprotocol.io via GitHub OIDC.
+        required: false
+        default: true
+        type: boolean
+      publish_shopping_registry:
+        description: >-
+          Publish mcp-server/shopping/server.json
+          (io.github.mishrasanjeev/agenticorg-shopping) to
+          registry.modelcontextprotocol.io via GitHub OIDC.
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mcp-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.45
+  NODE_VERSION: "22.22.0"
+
+jobs:
+  validate-mcp:
+    name: Validate MCP server and registry manifests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+
+      - name: Install locked MCP server dependencies
+        run: npm --prefix mcp-server ci --no-audit --no-fund
+
+      - name: Build and test MCP server
+        run: npm --prefix mcp-server test
+
+      - name: Verify lockstep versions across package.json and server manifests
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+
+          const pkg = JSON.parse(readFileSync("mcp-server/package.json", "utf8"));
+          const stdio = JSON.parse(readFileSync("mcp-server/server.json", "utf8"));
+          const shopping = JSON.parse(readFileSync("mcp-server/shopping/server.json", "utf8"));
+          const npmPkgVersion = stdio.packages?.[0]?.version;
+
+          if (!pkg.version) throw new Error("mcp-server/package.json missing version");
+          if (stdio.version !== pkg.version) {
+            throw new Error(`mcp-server/server.json version (${stdio.version}) != package.json (${pkg.version})`);
+          }
+          if (npmPkgVersion !== pkg.version) {
+            throw new Error(`mcp-server/server.json packages[0].version (${npmPkgVersion}) != package.json (${pkg.version})`);
+          }
+          if (shopping.version !== pkg.version) {
+            throw new Error(`mcp-server/shopping/server.json version (${shopping.version}) != package.json (${pkg.version})`);
+          }
+          console.log(`Lockstep MCP version verified: ${pkg.version}`);
+          JS
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and Sigstore-verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+          rm -f "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/$archive.sigstore.json"
+
+      - name: Validate stdio MCP registry manifest
+        working-directory: mcp-server
+        run: '"$RUNNER_TEMP/mcp-publisher" validate'
+
+      - name: Validate hosted shopping MCP registry manifest
+        working-directory: mcp-server/shopping
+        run: '"$RUNNER_TEMP/mcp-publisher" validate'
+
+  publish-mcp:
+    name: Publish MCP server to npm and MCP Registry
+    needs: [validate-mcp]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/mcp-v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+
+      - name: Install locked MCP server dependencies and build
+        run: |
+          npm --prefix mcp-server ci --no-audit --no-fund
+          npm --prefix mcp-server run build
+
+      - name: Publish npm package when requested and not yet live
+        working-directory: mcp-server
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_NPM: ${{ inputs.publish_npm }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] && [ "$PUBLISH_NPM" != "true" ]; then
+            echo "Skipping npm publish (publish_npm=false)."
+            exit 0
+          fi
+
+          pkg_name="$(node -p "require('./package.json').name")"
+          pkg_version="$(node -p "require('./package.json').version")"
+          existing="$(npm view --registry=https://registry.npmjs.org --prefer-online -- "${pkg_name}@${pkg_version}" version 2>/dev/null || true)"
+          if [ "$existing" = "$pkg_version" ]; then
+            echo "${pkg_name}@${pkg_version} is already live on npm; skipping npm publish."
+            exit 0
+          fi
+
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "ERROR: ${pkg_name}@${pkg_version} is not yet published on npm and secrets.NPM_TOKEN is not configured." >&2
+            echo "Add NPM_TOKEN in repository Actions secrets or publish the npm tarball first." >&2
+            exit 1
+          fi
+
+          npm publish --access public
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and Sigstore-verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+          rm -f "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/$archive.sigstore.json"
+
+      - name: Wait for npm versions referenced in mcp-server/server.json
+        timeout-minutes: 10
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_STDIO: ${{ inputs.publish_stdio_registry }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] && [ "$PUBLISH_STDIO" != "true" ]; then
+            echo "Skipping npm wait (publish_stdio_registry=false)."
+            exit 0
+          fi
+
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          import { setTimeout as sleep } from "node:timers/promises";
+
+          const { packages = [] } = JSON.parse(readFileSync("mcp-server/server.json", "utf8"));
+          const npm = "https://registry.npmjs.org";
+          for (const { registryType, identifier, version, registryBaseUrl } of packages) {
+            if (registryType !== "npm") continue;
+            if (registryBaseUrl && registryBaseUrl !== npm) {
+              throw new Error(`Expected public npm registry, got ${registryBaseUrl}`);
+            }
+            if (!identifier || !version) {
+              throw new Error("Missing npm package identifier or version in mcp-server/server.json");
+            }
+            const url = `${npm}/${encodeURIComponent(identifier)}/${encodeURIComponent(version)}`;
+            console.log("Waiting for npm release:", url);
+            while (true) {
+              const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
+              if (res.status === 404) {
+                await res.body?.cancel();
+                await sleep(15000);
+                continue;
+              }
+              if (!res.ok) {
+                throw new Error(`npm registry returned HTTP ${res.status} for ${url}`);
+              }
+              const meta = await res.json();
+              if (meta.name !== identifier || meta.version !== version) {
+                throw new Error(`Unexpected npm metadata for ${identifier}@${version}`);
+              }
+              console.log(`Confirmed ${identifier}@${version} on npm.`);
+              break;
+            }
+          }
+          JS
+
+      - name: Authenticate to MCP Registry via GitHub OIDC
+        run: '"$RUNNER_TEMP/mcp-publisher" login github-oidc'
+
+      - name: Publish io.github.mishrasanjeev/agenticorg to MCP Registry
+        working-directory: mcp-server
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_STDIO: ${{ inputs.publish_stdio_registry }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] && [ "$PUBLISH_STDIO" != "true" ]; then
+            echo "Skipping stdio MCP Registry publish (publish_stdio_registry=false)."
+            exit 0
+          fi
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing --retry-timeout 5m
+
+      - name: Publish io.github.mishrasanjeev/agenticorg-shopping to MCP Registry
+        working-directory: mcp-server/shopping
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_SHOPPING: ${{ inputs.publish_shopping_registry }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] && [ "$PUBLISH_SHOPPING" != "true" ]; then
+            echo "Skipping shopping MCP Registry publish (publish_shopping_registry=false)."
+            exit 0
+          fi
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing --retry-timeout 5m
+
+      - name: Verify published MCP Registry listings
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_STDIO: ${{ inputs.publish_stdio_registry }}
+          PUBLISH_SHOPPING: ${{ inputs.publish_shopping_registry }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+
+          const checks = [];
+          const isPush = process.env.EVENT_NAME === "push";
+          if (isPush || process.env.PUBLISH_STDIO === "true") {
+            checks.push(JSON.parse(readFileSync("mcp-server/server.json", "utf8")));
+          }
+          if (isPush || process.env.PUBLISH_SHOPPING === "true") {
+            checks.push(JSON.parse(readFileSync("mcp-server/shopping/server.json", "utf8")));
+          }
+
+          for (const manifest of checks) {
+            const url = `https://registry.modelcontextprotocol.io/v0.1/servers/${encodeURIComponent(manifest.name)}/versions/latest`;
+            const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+            if (!res.ok) {
+              throw new Error(`Registry verification failed (${res.status}) for ${manifest.name}`);
+            }
+            const body = await res.json();
+            const liveVersion = body?.server?.version;
+            const status = body?._meta?.["io.modelcontextprotocol.registry/official"]?.status;
+            if (liveVersion !== manifest.version || status !== "active") {
+              throw new Error(
+                `Expected ${manifest.name}@${manifest.version} (active), got ${liveVersion} (${status})`
+              );
+            }
+            console.log(`Verified MCP Registry: ${manifest.name}@${liveVersion} (${status})`);
+          }
+          JS

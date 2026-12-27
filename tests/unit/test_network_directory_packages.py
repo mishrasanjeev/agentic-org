@@ -130,3 +130,26 @@ def test_network_terms_page_shows_the_accepted_terms_version() -> None:
     assert "I remain the seller and take payment myself." in " ".join(checkbox.split())
     assert "I remain the seller and take payment myself." in " ".join(page.split())
     assert "/network-terms" in _ui_routes()
+
+
+def test_mcp_publish_workflow_uses_pinned_sigstore_oidc() -> None:
+    import yaml
+
+    wf_path = ROOT / ".github" / "workflows" / "publish-mcp.yml"
+    raw = wf_path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(raw)
+
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    assert jobs["validate-mcp"]["permissions"] == {"contents": "read"}
+    assert jobs["publish-mcp"]["permissions"] == {"contents": "read", "id-token": "write"}
+
+    # Pinned mcp-publisher release verified via Sigstore Cosign, never mutable /releases/latest.
+    pinned_ver = workflow["env"]["MCP_PUBLISHER_VERSION"]
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", pinned_ver), pinned_ver
+    assert "/releases/latest/" not in raw
+    assert "cosign verify-blob" in raw
+    assert "login github-oidc" in raw
+    assert "--skip-existing" in raw
+    assert "mcp-server/shopping" in raw
+
