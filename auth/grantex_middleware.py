@@ -58,6 +58,7 @@ from core.config import (
 logger = structlog.get_logger()
 
 _JWKS_TTL_SECONDS = 300.0
+_JWKS_STALE_GRACE_SECONDS = 300.0
 _JWKS_NEGATIVE_TTL_SECONDS = 60.0
 _JWKS_FETCH_TIMEOUT_SECONDS = 5.0
 
@@ -123,11 +124,41 @@ def _is_grantex_token(token: str) -> bool:
     return isinstance(issuer, str) and issuer.rstrip("/") == expected_issuer
 
 
-# ── Process-level JWKS cache keyed by (jwks_uri, kid) ─────────────────────
+# ── Process-level JWKS cache keyed by (jwks_uri, kid) with single-flight + SWR ───
+
+_JWKS_MAX_ENTRIES = 256
+_JWKS_STRIPE_COUNT = 64
 
 _jwks_lock = threading.Lock()
-_jwks_keys: dict[tuple[str, str], tuple[float, Any]] = {}  # -> (expires_at, key)
+_jwks_keys: dict[tuple[str, str], tuple[float, float, Any]] = {}  # -> (fresh_until, stale_until, key)
 _jwks_negative: dict[tuple[str, str], float] = {}  # -> expires_at
+_jwks_stripe_locks: tuple[threading.Lock, ...] = tuple(threading.Lock() for _ in range(_JWKS_STRIPE_COUNT))
+
+
+def _jwks_stripe_lock(cache_key: tuple[str, str]) -> threading.Lock:
+    return _jwks_stripe_locks[hash(cache_key) % _JWKS_STRIPE_COUNT]
+
+
+def _set_jwks_negative_locked(cache_key: tuple[str, str], expires_at: float) -> None:
+    if cache_key not in _jwks_negative and len(_jwks_negative) >= _JWKS_MAX_ENTRIES:
+        now = time.monotonic()
+        for k in [key for key, exp in _jwks_negative.items() if exp <= now]:
+            _jwks_negative.pop(k, None)
+        if len(_jwks_negative) >= _JWKS_MAX_ENTRIES:
+            oldest = min(_jwks_negative, key=lambda key: _jwks_negative[key])
+            _jwks_negative.pop(oldest, None)
+    _jwks_negative[cache_key] = expires_at
+
+
+def _set_jwks_key_locked(cache_key: tuple[str, str], entry: tuple[float, float, Any]) -> None:
+    if cache_key not in _jwks_keys and len(_jwks_keys) >= _JWKS_MAX_ENTRIES:
+        now = time.monotonic()
+        for k in [key for key, val in _jwks_keys.items() if val[1] <= now]:
+            _jwks_keys.pop(k, None)
+        if len(_jwks_keys) >= _JWKS_MAX_ENTRIES:
+            oldest = min(_jwks_keys, key=lambda key: _jwks_keys[key][1])
+            _jwks_keys.pop(oldest, None)
+    _jwks_keys[cache_key] = entry
 
 
 def _reset_jwks_cache() -> None:  # test hook
@@ -137,7 +168,16 @@ def _reset_jwks_cache() -> None:  # test hook
 
 
 def _cached_signing_key(jwks_uri: str, kid: str) -> Any:
-    """Return the RSA key for ``kid`` from cache or a bounded JWKS fetch."""
+    """Return the RSA key for ``kid`` with single-flight coalescing and SWR fallback.
+
+    - Fresh hit (``now < fresh_until``): returned immediately without I/O.
+    - Negative cache hit: rejected immediately without I/O.
+    - Expired / missing hit: acquires a striped single-flight lock so concurrent
+      requests coalesce into one JWKS fetch; if a transient network/5xx error
+      occurs while a previously-verified key is still within its SWR grace
+      window (``now < stale_until``), serves the stale key and logs a warning
+      rather than hard-failing all active tokens for 60 seconds.
+    """
     import httpx
     from jwt.algorithms import RSAAlgorithm
 
@@ -146,41 +186,70 @@ def _cached_signing_key(jwks_uri: str, kid: str) -> Any:
     with _jwks_lock:
         hit = _jwks_keys.get(cache_key)
         if hit is not None and hit[0] > now:
-            return hit[1]
+            return hit[2]
         negative_until = _jwks_negative.get(cache_key)
         if negative_until is not None and negative_until > now:
             raise GrantexAuthError("unknown kid (negative cache)")
 
-    try:
-        resp = httpx.get(jwks_uri, timeout=_JWKS_FETCH_TIMEOUT_SECONDS)
-        resp.raise_for_status()
-        jwks = resp.json()
-    # enterprise-gate: broad-except-ok reason=jwks-fetch-failure-is-negatively-cached-and-rejects-the-token
-    except Exception as exc:
+    key_lock = _jwks_stripe_lock(cache_key)
+    with key_lock:
+        now = time.monotonic()
+        stale_key: Any = None
         with _jwks_lock:
-            _jwks_negative[cache_key] = time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS
-        raise GrantexAuthError(f"JWKS fetch failed: {exc}") from exc
+            hit = _jwks_keys.get(cache_key)
+            if hit is not None:
+                if hit[0] > now:
+                    return hit[2]
+                if hit[1] > now:
+                    stale_key = hit[2]
+            negative_until = _jwks_negative.get(cache_key)
+            if negative_until is not None and negative_until > now:
+                raise GrantexAuthError("unknown kid (negative cache)")
 
-    raw_keys = jwks.get("keys", []) if isinstance(jwks, dict) else []
-    matched = [
-        key
-        for key in raw_keys
-        if isinstance(key, dict) and key.get("kid") == kid and key.get("kty") == "RSA"
-    ]
-    if len(matched) != 1:
+        try:
+            resp = httpx.get(jwks_uri, timeout=_JWKS_FETCH_TIMEOUT_SECONDS)
+            resp.raise_for_status()
+            jwks = resp.json()
+        # enterprise-gate: broad-except-ok reason=jwks-fetch-failure-falls-back-to-swr-or-negative-cache
+        except Exception as exc:
+            if stale_key is not None:
+                logger.warning("grantex_jwks_refresh_failed_serving_stale", error_type=type(exc).__name__)
+                return stale_key
+            with _jwks_lock:
+                _set_jwks_negative_locked(cache_key, time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS)
+            raise GrantexAuthError(f"JWKS fetch failed: {exc}") from exc
+
+        raw_keys = jwks.get("keys", []) if isinstance(jwks, dict) else []
+        matched = [
+            key
+            for key in raw_keys
+            if isinstance(key, dict) and key.get("kid") == kid and key.get("kty") == "RSA"
+        ]
+        if len(matched) != 1:
+            with _jwks_lock:
+                _jwks_keys.pop(cache_key, None)
+                _set_jwks_negative_locked(cache_key, time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS)
+            raise GrantexAuthError(f"no unique RSA key for kid={kid!r}")
+        try:
+            signing_key = RSAAlgorithm.from_jwk(matched[0])
+        # enterprise-gate: broad-except-ok reason=malformed-jwk-is-negatively-cached-and-rejects-the-token
+        except Exception as exc:
+            with _jwks_lock:
+                _jwks_keys.pop(cache_key, None)
+                _set_jwks_negative_locked(cache_key, time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS)
+            raise GrantexAuthError(f"invalid JWK: {exc}") from exc
+        fetched_at = time.monotonic()
         with _jwks_lock:
-            _jwks_negative[cache_key] = time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS
-        raise GrantexAuthError(f"no unique RSA key for kid={kid!r}")
-    try:
-        signing_key = RSAAlgorithm.from_jwk(matched[0])
-    # enterprise-gate: broad-except-ok reason=malformed-jwk-is-negatively-cached-and-rejects-the-token
-    except Exception as exc:
-        with _jwks_lock:
-            _jwks_negative[cache_key] = time.monotonic() + _JWKS_NEGATIVE_TTL_SECONDS
-        raise GrantexAuthError(f"invalid JWK: {exc}") from exc
-    with _jwks_lock:
-        _jwks_keys[cache_key] = (time.monotonic() + _JWKS_TTL_SECONDS, signing_key)
-    return signing_key
+            _jwks_negative.pop(cache_key, None)
+            _set_jwks_key_locked(
+                cache_key,
+                (
+                    fetched_at + _JWKS_TTL_SECONDS,
+                    fetched_at + _JWKS_TTL_SECONDS + _JWKS_STALE_GRACE_SECONDS,
+                    signing_key,
+                ),
+            )
+        return signing_key
 
 
 @dataclass(frozen=True)
@@ -468,14 +537,20 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
         finally:
             reset_identity(token)
 
+    _BUYER_A2A_PATHS: frozenset[str] = frozenset(
+        {
+            "/api/v1/a2a/message:send",
+            "/api/v1/a2a/message:stream",
+            "/api/v1/a2a/extendedAgentCard",
+        }
+    )
+
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.method == "OPTIONS":
             return await call_next(request)
         # Buyer credentials are never tenant API credentials.
         buyer_auth = request.headers.get("Authorization", "").startswith("Bearer ao_buyer_")
-        if buyer_auth and request.url.path not in {
-            "/api/v1/a2a/message:send", "/api/v1/a2a/extendedAgentCard",
-        }:
+        if buyer_auth and request.url.path not in self._BUYER_A2A_PATHS:
             return JSONResponse(status_code=403, content={"detail": "Buyer credential is A2A-only"})
         if request.url.path in self.EXEMPT_PATHS or request.url.path.startswith(self.EXEMPT_PREFIXES):
             return await call_next(request)
@@ -515,11 +590,7 @@ class GrantexAuthMiddleware(BaseHTTPMiddleware):
                 status_code=401,
                 content={"detail": "Missing session cookie or Authorization header"},
             )
-        if token.startswith("ao_buyer_") and (
-            not auth_header or request.url.path not in {
-                "/api/v1/a2a/message:send", "/api/v1/a2a/extendedAgentCard",
-            }
-        ):
+        if token.startswith("ao_buyer_") and (not auth_header or request.url.path not in self._BUYER_A2A_PATHS):
             return JSONResponse(status_code=403, content={"detail": "Buyer credential is A2A-only"})
 
         # Downstream handlers must operate on the exact credential this

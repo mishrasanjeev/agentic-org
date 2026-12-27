@@ -64,22 +64,51 @@ def registration_scopes(tool_scopes: Iterable[str], route_scopes: Iterable[str])
     return bounded_scopes([*tool_scopes, *route_scopes])
 
 
+def _normalize_expires_in(value: str | int | None) -> str:
+    """Convert integer seconds (e.g. 28800) to a Grantex duration string (e.g. '8h' or '90s')."""
+    if value is None:
+        return "8h"
+    if isinstance(value, bool):
+        raise ValueError("expires_in must be a duration string or positive integer seconds")
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError("expires_in must be a positive number of seconds")
+        if value % 3600 == 0:
+            return f"{value // 3600}h"
+        if value % 60 == 0:
+            return f"{value // 60}m"
+        return f"{value}s"
+    text = str(value).strip()
+    if not text:
+        return "8h"
+    if text.isdigit():
+        return _normalize_expires_in(int(text))
+    return text
+
+
 def update_agent_scopes(client: Any, grantex_agent_id: str, scopes: Iterable[str]) -> None:
     """Replace a registered agent's scopes on Grantex. Blocking: call it off the event loop.
 
-    Compatibility: the Grantex Python SDK's ``agents.update`` (0.5.x, and its
-    main branch at the time of writing) sends ``POST /v1/agents/{id}``, a route
-    the Grantex auth service does not serve - it serves ``PATCH`` - so the SDK
-    call always fails. Until the SDK is fixed this sends the ``PATCH`` through
-    the SDK's own HTTP client (same key, base URL and error mapping). Grantex
-    refuses duplicate scopes and more than 100; pass ``bounded_scopes`` output.
-    Any failure raises. See FINDINGS.md A-42.
+    Uses the official ``Grantex.agents.update`` PATCH API on ``grantex>=0.10.1``
+    and falls back to ``client._http.patch`` for test doubles and older stubs.
+    Grantex refuses duplicate scopes and more than 100; pass ``bounded_scopes``
+    output. Any failure raises.
     """
+    scope_list = list(scopes)
+    try:
+        from grantex import Grantex
+
+        is_sdk_client = isinstance(client, Grantex)
+    except ImportError:
+        is_sdk_client = False
+    if is_sdk_client:
+        client.agents.update(grantex_agent_id, scopes=scope_list)
+        return
     http = getattr(client, "_http", None)
     send_patch = getattr(http, "patch", None)
     if not callable(send_patch):
         raise RuntimeError("the Grantex client cannot send PATCH requests")
-    send_patch(f"/v1/agents/{quote(grantex_agent_id, safe='')}", {"scopes": list(scopes)})
+    send_patch(f"/v1/agents/{quote(grantex_agent_id, safe='')}", {"scopes": scope_list})
 
 
 def _get_grantex_client():
@@ -172,7 +201,7 @@ def setup_delegation(
     parent_grant_token: str,
     child_grantex_agent_id: str,
     child_scopes: list[str],
-    expires_in: str = "8h",
+    expires_in: str | int = "8h",
 ) -> dict[str, Any] | None:
     """Delegate a subset of parent's scopes to a child agent.
 
@@ -184,11 +213,12 @@ def setup_delegation(
         return None
 
     try:
+        duration = _normalize_expires_in(expires_in)
         result = client.grants.delegate(
             parent_grant_token=parent_grant_token,
             sub_agent_id=child_grantex_agent_id,
             scopes=child_scopes,
-            expires_in=expires_in,
+            expires_in=duration,
         )
         logger.info(
             "delegation_created",

@@ -12,6 +12,7 @@ runtime called them, and tool-call auditing lives in
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import os
 import threading
@@ -30,6 +31,23 @@ logger = structlog.get_logger()
 # never observe a client before all 53 pre-built manifests are registered.
 _grantex_client: Grantex | None = None
 _grantex_client_lock = threading.Lock()
+
+
+def get_async_grantex_client() -> Any:
+    """Create a native ``AsyncGrantex`` client for non-blocking asyncio callers.
+
+    Requires ``grantex>=0.10.0``; callers should manage its lifecycle with
+    ``async with get_async_grantex_client() as client:``.
+    """
+    from grantex import AsyncGrantex
+
+    api_key = os.getenv("GRANTEX_API_KEY", "")
+    base_url = grantex_base_url_for_env()
+    if not api_key:
+        raise ValueError(
+            "GRANTEX_API_KEY is required. Set it in environment or .env file."
+        )
+    return AsyncGrantex(api_key=api_key, base_url=base_url)
 
 
 def get_grantex_client() -> Grantex:
@@ -145,7 +163,8 @@ async def register_agent_on_grantex(
     """Register an agent on Grantex and return the agent with its DID.
 
     Maps authorized_tools to Grantex scopes (e.g., "fetch_bank_statement"
-    becomes "tool:banking_aa:execute:fetch_bank_statement").
+    becomes "tool:banking_aa:read:fetch_bank_statement"). Offloads the sync
+    Grantex SDK call off the event loop so concurrent requests never stall.
     """
     client = get_grantex_client()
 
@@ -154,7 +173,8 @@ async def register_agent_on_grantex(
     # Add domain-level read scope
     scopes.append(f"agenticorg:{domain}:read")
 
-    agent = client.agents.register(
+    agent = await asyncio.to_thread(
+        client.agents.register,
         name=f"{name} ({agent_type})",
         scopes=scopes,
         description=f"AgenticOrg {domain} agent: {agent_type}",
@@ -176,7 +196,7 @@ def verify_grant_scopes(
     """Verify a Grantex grant token and check required scopes.
 
     Returns the verified grant payload if valid.
-    Raises GrantexError if token is invalid or missing scopes.
+    Raises GrantexApiError (HTTP 403) if token is missing required scopes.
     """
     client = get_grantex_client()
     result = client.tokens.verify(grant_token)
@@ -185,7 +205,7 @@ def verify_grant_scopes(
     granted = set(getattr(result, "scopes", []))
     missing = [s for s in required_scopes if s not in granted]
     if missing:
-        raise GrantexApiError(f"Missing required scopes: {missing}")  # type: ignore[call-arg]
+        raise GrantexApiError(f"Missing required scopes: {missing}", status_code=403)
 
     return {
         "grant_id": getattr(result, "grant_id", ""),
@@ -202,13 +222,14 @@ async def delegate_to_child_agent(
     child_scopes: list[str],
     expires_in: str = "8h",
 ) -> dict[str, Any]:
-    """Delegate a subset of parent's scopes to a child agent.
+    """Delegate a subset of parent's scopes to a child agent off the event loop.
 
     Used for org hierarchy: CFO Agent delegates to VP AP Agent
     with a subset of finance scopes.
     """
     client = get_grantex_client()
-    result = client.grants.delegate(
+    result = await asyncio.to_thread(
+        client.grants.delegate,
         parent_grant_token=parent_grant_token,
         sub_agent_id=child_agent_id,
         scopes=child_scopes,
