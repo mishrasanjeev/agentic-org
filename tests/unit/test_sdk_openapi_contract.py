@@ -925,32 +925,283 @@ def test_sdk_v06_cli_runs_and_grantex_token(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import agenticorg
-    from agenticorg import cli
+    from agenticorg import StreamEvent, cli
 
     captured: dict[str, Any] = {}
 
-    class _FakeClient:
-        def __init__(self, **kwargs: Any) -> None:
-            captured["init"] = kwargs
-            self.runs = self
-            self.operator_overrides = self
-
+    class _FakeRuns:
         def get(self, run_id: str) -> dict[str, Any]:
             captured["run_id"] = run_id
             return {"run_id": run_id, "status": "completed"}
 
+        def stream(
+            self,
+            run_id: str,
+            *,
+            after: str | None = None,
+            last_event_id: str | None = None,
+        ) -> list[StreamEvent]:
+            captured["stream_args"] = (run_id, after, last_event_id)
+            return [StreamEvent({"pct": 100}, event="run.completed", event_id="evt-9")]
+
+        def wait(self, run_id: str, *, timeout: float | None = None, poll_interval: float = 1.0) -> dict[str, Any]:
+            captured["wait_args"] = (run_id, timeout, poll_interval)
+            return {"run_id": run_id, "status": "completed"}
+
+        def cancel(self, run_id: str) -> dict[str, Any]:
+            return {"run_id": run_id, "status": "cancelled"}
+
+    class _FakeCompanies:
+        def list(self, *, page: int = 1, per_page: int = 20, search: str | None = None) -> dict[str, Any]:
+            return {"items": [{"id": "co_1"}], "page": page, "per_page": per_page, "search": search}
+
+        def get(self, company_id: str) -> dict[str, Any]:
+            return {"id": company_id}
+
+    class _FakeChat:
+        def query(self, query: str, **kwargs: Any) -> dict[str, Any]:
+            captured["chat_kwargs"] = kwargs
+            return {"answer": query}
+
+    class _FakeApprovals:
+        def list(self, *, status: str | None = None) -> dict[str, Any]:
+            return {"items": [], "status": status}
+
+        def decide(self, approval_id: str, *, decision: str, notes: str = "") -> dict[str, Any]:
+            return {"id": approval_id, "decision": decision, "notes": notes}
+
+    class _FakeAudit:
+        def list(self, **kwargs: Any) -> dict[str, Any]:
+            return {"items": [], **kwargs}
+
+        def verify_chain(self) -> dict[str, Any]:
+            return {"valid": True}
+
+    class _FakeOverrides:
+        def list(self, *, include_released: bool = False) -> dict[str, Any]:
+            return {"items": [], "include_released": include_released}
+
         def status(self) -> dict[str, Any]:
             return {"active": False}
+
+    class _FakeAgents:
+        def run(self, agent_type: str, **kwargs: Any) -> dict[str, Any]:
+            captured["agent_run"] = (agent_type, kwargs)
+            return {"status": "queued", "run_id": "run_q1"}
+
+    class _FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["init"] = kwargs
+            self.runs = _FakeRuns()
+            self.companies = _FakeCompanies()
+            self.chat = _FakeChat()
+            self.approvals = _FakeApprovals()
+            self.audit = _FakeAudit()
+            self.operator_overrides = _FakeOverrides()
+            self.agents = _FakeAgents()
 
         def close(self) -> None:
             captured["closed"] = True
 
     monkeypatch.setattr(agenticorg, "AgenticOrg", _FakeClient)
+
     cli.main(["--grantex-token", "gtx-tok", "runs", "get", "run_cli_1"])
     out = json.loads(capsys.readouterr().out)
     assert out["run_id"] == "run_cli_1"
     assert captured["init"]["grantex_token"] == "gtx-tok"
     assert captured["closed"] is True
 
+    cli.main(["--api-key", "k1", "runs", "stream", "run_cli_1", "--after", "e0", "--last-event-id", "e1"])
+    assert json.loads(capsys.readouterr().out)["event"] == "run.completed"
+    assert captured["stream_args"] == ("run_cli_1", "e0", "e1")
+
+    cli.main(["--api-key", "k1", "runs", "wait", "run_cli_1", "--timeout", "10", "--poll-interval", "0.5"])
+    assert json.loads(capsys.readouterr().out)["status"] == "completed"
+    assert captured["wait_args"] == ("run_cli_1", 10.0, 0.5)
+
+    cli.main(["--api-key", "k1", "runs", "cancel", "run_cli_1"])
+    assert json.loads(capsys.readouterr().out)["status"] == "cancelled"
+
+    cli.main(["--api-key", "k1", "companies", "list", "--page", "2", "--per-page", "5", "--search", "acme"])
+    assert json.loads(capsys.readouterr().out)["search"] == "acme"
+
+    cli.main(["--api-key", "k1", "companies", "get", "co_1"])
+    assert json.loads(capsys.readouterr().out)["id"] == "co_1"
+
+    cli.main(
+        [
+            "--api-key",
+            "k1",
+            "chat",
+            "query",
+            "summarize",
+            "--async",
+            "--no-wait",
+            "--idempotency-key",
+            "ik-chat",
+        ]
+    )
+    assert json.loads(capsys.readouterr().out)["answer"] == "summarize"
+    assert captured["chat_kwargs"]["prefer_async"] is True
+    assert captured["chat_kwargs"]["wait"] is False
+    assert captured["chat_kwargs"]["idempotency_key"] == "ik-chat"
+
+    cli.main(["--api-key", "k1", "approvals", "list", "--status", "pending"])
+    assert json.loads(capsys.readouterr().out)["status"] == "pending"
+
+    cli.main(["--api-key", "k1", "approvals", "decide", "ap_1", "--decision", "approved", "--notes", "ok"])
+    assert json.loads(capsys.readouterr().out)["decision"] == "approved"
+
+    cli.main(["--api-key", "k1", "audit", "list", "--event-type", "tool.call", "--page", "1"])
+    assert json.loads(capsys.readouterr().out)["event_type"] == "tool.call"
+
+    cli.main(["--api-key", "k1", "audit", "verify-chain"])
+    assert json.loads(capsys.readouterr().out)["valid"] is True
+
+    cli.main(["--api-key", "k1", "operator-overrides", "list", "--include-released"])
+    assert json.loads(capsys.readouterr().out)["include_released"] is True
+
     cli.main(["--api-key", "k1", "operator-overrides", "status"])
     assert json.loads(capsys.readouterr().out)["active"] is False
+
+    cli.main(
+        [
+            "--api-key",
+            "k1",
+            "agents",
+            "run",
+            "ap_processor",
+            "--async",
+            "--no-wait",
+            "--idempotency-key",
+            "ik-agent",
+        ]
+    )
+    assert json.loads(capsys.readouterr().out)["run_id"] == "run_q1"
+    assert captured["agent_run"][1]["prefer_async"] is True
+    assert captured["agent_run"][1]["wait"] is False
+    assert captured["agent_run"][1]["idempotency_key"] == "ik-agent"
+
+
+@pytest.mark.asyncio
+async def test_sdk_v06_error_and_transport_edge_cases() -> None:
+    from agenticorg import AgenticOrgTimeoutError, APIError, PermissionDeniedError
+    from agenticorg._transport import (
+        SSEParser,
+        compute_retry_delay,
+        request_async,
+        request_sync,
+        should_wait_for_202,
+        unwrap_completed_run,
+    )
+    from agenticorg.errors import araise_for_status_stream, parse_retry_after, raise_for_status
+
+    # parse_retry_after edge cases (empty, whitespace, HTTP-date, invalid)
+    assert parse_retry_after("") is None
+    assert parse_retry_after("   ") is None
+    assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
+    assert parse_retry_after("not-a-date") is None
+
+    # compute_retry_delay backoff path without Retry-After
+    delay = compute_retry_delay(1, base_delay=0.01, max_delay=1.0)
+    assert 0.02 <= delay <= 1.0
+
+    # should_wait_for_202 & unwrap_completed_run fallbacks
+    assert should_wait_for_202(prefer_async=True, wait=True) is True
+    assert should_wait_for_202(prefer_async=False, wait=False) is False
+    assert unwrap_completed_run({"status": "running", "run_id": "r1"}) == {"status": "running", "run_id": "r1"}
+    assert unwrap_completed_run({"status": "completed", "run_id": "r2", "result": {"ok": True}}) == {
+        "ok": True,
+        "run_id": "r2",
+    }
+
+    # SSEParser last_event_id & non-JSON data fallback
+    parser = SSEParser()
+    parser.feed_line("id: c-1")
+    parser.feed_line("data: plain text line")
+    ev = parser.feed_line("")
+    assert ev is not None
+    assert ev.id == "c-1"
+    assert parser.last_event_id == "c-1"
+    assert ev["raw"] == "plain text line"
+
+    # Error detail extraction variants (str error, dict detail, plain text, 418 generic APIError)
+    req = httpx.Request("GET", "https://api.example.test/x")
+    with pytest.raises(APIError) as err_str:
+        raise_for_status(httpx.Response(418, json={"error": "teapot", "message": "short"}, request=req))
+    assert err_str.value.code == "teapot"
+    assert err_str.value.status_code == 418
+
+    with pytest.raises(APIError) as err_dict_detail:
+        raise_for_status(
+            httpx.Response(
+                409,
+                json={"detail": {"reason_code": "conflict_code", "message": "already exists"}},
+                request=req,
+            )
+        )
+    assert err_dict_detail.value.code == "conflict_code"
+
+    with pytest.raises(APIError) as err_plain:
+        raise_for_status(httpx.Response(409, text="plain error text", request=req))
+    assert "plain error text" in str(err_plain.value)
+
+    # Async streaming error body read
+    async def _async_stream_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": {"code": "stream_denied", "message": "nope"}})
+
+    async with httpx.AsyncClient(
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(_async_stream_handler),
+    ) as ahttp:
+        async with ahttp.stream("GET", "/api/v1/runs/r1/stream") as resp:
+            with pytest.raises(PermissionDeniedError) as a_stream_err:
+                await araise_for_status_stream(resp)
+            assert a_stream_err.value.code == "stream_denied"
+
+    # Sync & async timeout and transport retry + exhaustion
+    sync_calls = {"timeout": 0, "conn": 0}
+
+    def _sync_flaky(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/timeout":
+            sync_calls["timeout"] += 1
+            raise httpx.ReadTimeout("slow", request=request)
+        sync_calls["conn"] += 1
+        raise httpx.ConnectError("down", request=request)
+
+    with httpx.Client(base_url="https://api.example.test", transport=httpx.MockTransport(_sync_flaky)) as shttp:
+        with pytest.raises(AgenticOrgTimeoutError):
+            request_sync(shttp, "GET", "/timeout", max_retries=1, retry_base_delay=0.001)
+        assert sync_calls["timeout"] == 2
+        with pytest.raises(httpx.ConnectError):
+            request_sync(shttp, "GET", "/conn", max_retries=1, retry_base_delay=0.001)
+        assert sync_calls["conn"] == 2
+
+    async_calls = {"timeout": 0, "conn": 0, "429": 0}
+
+    async def _async_flaky(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/timeout":
+            async_calls["timeout"] += 1
+            raise httpx.ReadTimeout("slow", request=request)
+        if request.url.path == "/conn":
+            async_calls["conn"] += 1
+            raise httpx.ConnectError("down", request=request)
+        async_calls["429"] += 1
+        if async_calls["429"] == 1:
+            return httpx.Response(429, json={"detail": "wait"}, headers={"Retry-After": "0"})
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(
+        base_url="https://api.example.test",
+        transport=httpx.MockTransport(_async_flaky),
+    ) as ahttp:
+        with pytest.raises(AgenticOrgTimeoutError):
+            await request_async(ahttp, "GET", "/timeout", max_retries=1, retry_base_delay=0.001)
+        assert async_calls["timeout"] == 2
+        with pytest.raises(httpx.ConnectError):
+            await request_async(ahttp, "GET", "/conn", max_retries=1, retry_base_delay=0.001)
+        assert async_calls["conn"] == 2
+        ok_resp = await request_async(ahttp, "GET", "/rate", max_retries=1, retry_base_delay=0.001)
+        assert ok_resp.json()["ok"] is True
+        assert async_calls["429"] == 2
+

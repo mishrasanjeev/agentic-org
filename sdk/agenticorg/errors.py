@@ -68,6 +68,9 @@ class ServerError(APIError):
 class AgenticOrgTimeoutError(AgenticOrgError, httpx.TimeoutException):
     """Raised when an HTTP request or durable-run wait exceeds its timeout."""
 
+    def __init__(self, message: str, *, request: httpx.Request | None = None) -> None:
+        httpx.TimeoutException.__init__(self, message, request=request)
+
 
 class StreamEvent(dict[str, Any]):
     """W3C Server-Sent Event frame that also behaves as a payload ``dict``.
