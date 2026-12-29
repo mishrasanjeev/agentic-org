@@ -309,8 +309,13 @@ async def test_voice_session_cascaded_barge_in_truncation_dtmf_step_up_and_hitl(
     assert verified["verified"] is True
     assert vs.grant_status == "verified"
     assert vs.grant_token == "gx_stepup_minted"
-    assert "8426" not in json.dumps(vs.turns)
-    assert "8426" not in json.dumps(emitted)
+    # Strip timestamp metadata so microsecond suffixes (e.g. ".958426+00:00")
+    # cannot collide with the 4-digit test PIN.
+    timestamp_keys = {"at", "timestamp", "ts"}
+    turns_without_timestamps = [{k: v for k, v in t.items() if k not in timestamp_keys} for t in vs.turns]
+    emitted_without_timestamps = [{k: v for k, v in e.items() if k not in timestamp_keys} for e in emitted]
+    assert "8426" not in json.dumps(turns_without_timestamps)
+    assert "8426" not in json.dumps(emitted_without_timestamps)
 
     # 3. HITL warm transfer turn
     hitl_out = await vs.process_text_turn("Execute vendor payout now")
