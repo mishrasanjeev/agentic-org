@@ -33,7 +33,7 @@ asyncpg==0.32.0
 # psycopg 3 is the driver langgraph-checkpoint-postgres uses for the agent
 # checkpoint store (core/langgraph/checkpoint_postgres.py). The binary extra
 # bundles libpq so images need no system package.
-psycopg[binary]==3.3.10
+psycopg[binary]==3.3.11
 psycopg-pool==3.3.4
 alembic==1.20.1
 pgvector==0.5.1
@@ -79,13 +79,13 @@ langchain==1.7.1
 # The provider integrations below require core >=1.7.5.
 langchain-core==1.9.6
 langchain-google-genai==4.6.1
-langchain-anthropic==1.9.2
+langchain-anthropic==1.9.3
 langchain-openai==1.8.11
 # Exact pins, kept in step with pyproject: the sealed checkpoint saver
 # (core/langgraph/checkpoint_postgres.py) is verified against these versions.
 langgraph-checkpoint-postgres==3.3.0
 langgraph-checkpoint==4.4.2
-langsmith==0.18.2
+langsmith==0.18.3
 
 # ─── Google Cloud Platform ───────────────────────────────────────────────────
 google-cloud-storage==2.19.0
