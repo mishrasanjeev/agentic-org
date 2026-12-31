@@ -81,7 +81,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.1",
     "jsdom": "^31.2.0",
-    "markdown-it": "15.2.1",
+    "markdown-it": "15.2.2",
     "picomatch": "^4.0.7",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
