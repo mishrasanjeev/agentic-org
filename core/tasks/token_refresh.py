@@ -61,6 +61,17 @@ def _canonical_refresh_token_url(connector_name: str, creds: dict) -> str | None
             "jp_dc": "jp",
         }
         return _ZOHO_TOKEN_URLS.get(aliases.get(region, region), _ZOHO_TOKEN_URLS["in"])
+    if name in {"salesforce", "salesforce_sandbox"}:
+        from connectors.marketing.salesforce import salesforce_token_url_for_config
+
+        try:
+            return salesforce_token_url_for_config(
+                creds,
+                require_my_domain=False,
+                default_environment="sandbox" if name == "salesforce_sandbox" else "production",
+            )
+        except ValueError:
+            return None
     return _CONNECTOR_CANONICAL_TOKEN_URLS.get(name)
 
 

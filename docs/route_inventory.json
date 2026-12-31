@@ -5684,7 +5684,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 982,
+    "source_line": 1001,
     "tenant_required": true
   },
   {
@@ -5702,7 +5702,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.create",
-    "source_line": 1073,
+    "source_line": 1092,
     "tenant_required": true
   },
   {
@@ -5720,7 +5720,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 1268,
+    "source_line": 1287,
     "tenant_required": true
   },
   {
@@ -5738,7 +5738,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.cmo_vendor_sandbox.write",
-    "source_line": 1341,
+    "source_line": 1360,
     "tenant_required": true
   },
   {
@@ -5756,7 +5756,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.contracts.read",
-    "source_line": 826,
+    "source_line": 845,
     "tenant_required": true
   },
   {
@@ -5936,7 +5936,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.registry.read",
-    "source_line": 766,
+    "source_line": 785,
     "tenant_required": false
   },
   {
@@ -5972,7 +5972,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.delete",
-    "source_line": 1900,
+    "source_line": 1919,
     "tenant_required": true
   },
   {
@@ -5990,7 +5990,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 1536,
+    "source_line": 1555,
     "tenant_required": true
   },
   {
@@ -6008,7 +6008,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.update",
-    "source_line": 1592,
+    "source_line": 1611,
     "tenant_required": true
   },
   {
@@ -6026,7 +6026,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.health.read",
-    "source_line": 1940,
+    "source_line": 1959,
     "tenant_required": true
   },
   {
@@ -6044,7 +6044,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.test",
-    "source_line": 1999,
+    "source_line": 2018,
     "tenant_required": true
   },
   {
@@ -15350,7 +15350,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.tools.read",
-    "source_line": 889,
+    "source_line": 908,
     "tenant_required": true
   },
   {

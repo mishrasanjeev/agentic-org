@@ -4,10 +4,16 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+import jwt
 import structlog
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from connectors.framework.base_connector import BaseConnector
 from connectors.framework.url_security import require_https_origin
@@ -20,7 +26,120 @@ SALESFORCE_LOGIN_URLS = {
     "sandbox": "https://test.salesforce.com/services/oauth2/token",
     "test": "https://test.salesforce.com/services/oauth2/token",
 }
+SALESFORCE_AUDIENCE_ORIGINS = {
+    "production": "https://login.salesforce.com",
+    "login": "https://login.salesforce.com",
+    "sandbox": "https://test.salesforce.com",
+    "test": "https://test.salesforce.com",
+}
+# RFC 7523 Section 2.1: JWT Bearer Token Grant Type URI.
+SALESFORCE_JWT_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+# Salesforce OAuth 2.0 JWT Bearer Flow enforces a 3-minute assertion expiry window.
+SALESFORCE_JWT_EXPIRY_SECONDS = 180
+_SALESFORCE_SHARED_LOGIN_HOSTS = frozenset({"login.salesforce.com", "test.salesforce.com"})
+_SALESFORCE_SANDBOX_DOMAIN_SUFFIXES = (
+    ".sandbox.my.salesforce.com",
+    ".scratch.my.salesforce.com",
+)
+_SUPPORTED_AUTH_FLOWS = ("jwt_bearer", "refresh_token", "client_credentials")
+_PASSWORD_FLOW_RETIREMENT_ERROR = (
+    "Salesforce OAuth 2.0 Username-Password flow (grant_type=password) is retired "
+    "(blocked on new orgs and disabled globally by Salesforce on February 20, 2027) "
+    "and is not supported. Configure an External Client App using one of: "
+    "(1) Client Credentials (client_id, client_secret, my_domain), "
+    "(2) JWT Bearer (client_id, username, private_key), or "
+    "(3) Refresh Token (client_id, refresh_token[, client_secret])."
+)
 _FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
+
+
+def validate_salesforce_instance_url(
+    value: Any,
+    *,
+    field: str = "Salesforce instance_url",
+) -> str:
+    """Validate a Salesforce API/instance HTTPS origin against allowed provider hosts."""
+    return require_https_origin(
+        str(value or "").strip(),
+        field=field,
+        allowed_exact_hosts=("login.salesforce.com", "test.salesforce.com"),
+        allowed_host_suffixes=(".salesforce.com", ".force.com"),
+    )
+
+
+def normalize_salesforce_my_domain(
+    value: Any,
+    *,
+    field: str = "Salesforce my_domain",
+) -> str:
+    """Validate and normalize a Salesforce org My Domain HTTPS origin.
+
+    Accepts either an HTTPS origin (``https://acme.my.salesforce.com``) or a bare
+    My Domain hostname (``acme.my.salesforce.com``). Rejects shared login hosts
+    (``login.salesforce.com`` and ``test.salesforce.com``) as well as untrusted
+    hosts.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError(f"{field} is required")
+
+    if "://" not in raw and "/" not in raw and "@" not in raw and not any(ch.isspace() for ch in raw):
+        candidate = f"https://{raw}"
+    else:
+        candidate = raw
+
+    parsed = urlparse(candidate)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if parsed.scheme == "https" and host in _SALESFORCE_SHARED_LOGIN_HOSTS:
+        raise ValueError(
+            f"{field} must be your org's My Domain URL "
+            "(https://<org>.my.salesforce.com); login.salesforce.com and "
+            "test.salesforce.com are not supported for My Domain OAuth flows"
+        )
+
+    return require_https_origin(
+        candidate,
+        field=field,
+        allowed_host_suffixes=(".my.salesforce.com",),
+    )
+
+
+def salesforce_token_url_for_config(
+    config: dict[str, Any] | None,
+    *,
+    require_my_domain: bool = False,
+    default_environment: str = "production",
+) -> str:
+    """Resolve the canonical Salesforce OAuth 2.0 token endpoint for a config."""
+    cfg = config or {}
+    raw_my_domain = str(cfg.get("my_domain") or "").strip()
+    if raw_my_domain:
+        origin = normalize_salesforce_my_domain(raw_my_domain)
+        return f"{origin}/services/oauth2/token"
+
+    raw_instance_url = str(cfg.get("instance_url") or "").strip()
+    if raw_instance_url:
+        if require_my_domain:
+            origin = normalize_salesforce_my_domain(
+                raw_instance_url,
+                field="Salesforce instance_url",
+            )
+            return f"{origin}/services/oauth2/token"
+        origin = validate_salesforce_instance_url(raw_instance_url)
+        if origin.endswith(".salesforce.com"):
+            return f"{origin}/services/oauth2/token"
+
+    if require_my_domain:
+        raise ValueError(
+            "Salesforce OAuth 2.0 Client Credentials flow requires your org's "
+            "My Domain URL in 'my_domain' (e.g. https://<org>.my.salesforce.com); "
+            "login.salesforce.com and test.salesforce.com are not supported."
+        )
+
+    environment = str(
+        cfg.get("environment") or cfg.get("login_domain") or default_environment
+    ).strip().lower()
+    return SALESFORCE_LOGIN_URLS.get(environment, SALESFORCE_LOGIN_URLS["production"])
 
 
 class SalesforceConnector(BaseConnector):
@@ -90,48 +209,287 @@ class SalesforceConnector(BaseConnector):
             self.create_opportunity_contact_role
         )
 
-    async def _authenticate(self):
-        access_token = self._get_secret("access_token")
-        instance_url = self.config.get("instance_url")
-        if access_token and instance_url:
-            self._instance_url = require_https_origin(
-                str(instance_url),
-                field="Salesforce instance_url",
+    def _get_named_secret(self, key: str) -> str:
+        """Retrieve a specific named secret without falling back to api_key/access_token."""
+        direct = self.config.get(key)
+        if direct is not None and str(direct).strip():
+            return str(direct).strip()
+
+        env_key = f"{self.name.upper()}_{key.upper()}"
+        env_val = self.config.get(env_key)
+        if env_val is not None and str(env_val).strip():
+            return str(env_val).strip()
+
+        per_key_ref = str(self.config.get(f"secret_ref_{key}") or "").strip()
+        global_ref = str(self.config.get("secret_ref") or "").strip()
+        secret_ref = per_key_ref or global_ref
+        if secret_ref:
+            resolved = self._resolve_gcp_secret(secret_ref, key)
+            if resolved and str(resolved).strip():
+                return str(resolved).strip()
+
+        return ""
+
+    def _has_credentials(self) -> bool:
+        if super()._has_credentials():
+            return True
+        if not self.config:
+            return False
+        for key in (
+            "private_key",
+            "private_key_pem",
+            "access_token",
+            "client_id",
+            "client_secret",
+            "refresh_token",
+            "password",
+        ):
+            if self._get_named_secret(key):
+                return True
+        return False
+
+    def _jwt_audience(self) -> str:
+        explicit_aud = str(self.config.get("jwt_audience") or "").strip()
+        if explicit_aud:
+            return require_https_origin(
+                explicit_aud,
+                field="Salesforce jwt_audience",
                 allowed_exact_hosts=("login.salesforce.com", "test.salesforce.com"),
-                allowed_host_suffixes=(".salesforce.com", ".force.com"),
+                allowed_host_suffixes=(".my.salesforce.com", ".salesforce.com", ".force.com", ".site.com"),
             )
+
+        explicit_env = str(
+            self.config.get("environment") or self.config.get("login_domain") or ""
+        ).strip().lower()
+        if explicit_env:
+            return SALESFORCE_AUDIENCE_ORIGINS.get(
+                explicit_env,
+                SALESFORCE_AUDIENCE_ORIGINS["production"],
+            )
+
+        for key in ("my_domain", "instance_url"):
+            raw = str(self.config.get(key) or "").strip()
+            if not raw:
+                continue
+            candidate = raw if "://" in raw else f"https://{raw}"
+            host = (urlparse(candidate).hostname or "").rstrip(".").lower()
+            if host.endswith(_SALESFORCE_SANDBOX_DOMAIN_SUFFIXES):
+                return SALESFORCE_AUDIENCE_ORIGINS["sandbox"]
+
+        return SALESFORCE_AUDIENCE_ORIGINS["production"]
+
+    def _build_jwt_assertion(
+        self,
+        *,
+        client_id: str,
+        username: str,
+        private_key_pem: str,
+    ) -> str:
+        """Build an RS256-signed JWT Bearer assertion (RFC 7523 Sections 2.1 and 3)."""
+        pem_text = private_key_pem.strip()
+        if "-----BEGIN" in pem_text and "\n" not in pem_text and "\\n" in pem_text:
+            pem_text = pem_text.replace("\\n", "\n")
+
+        passphrase = self._get_named_secret("private_key_passphrase")
+        passphrase_bytes = passphrase.encode("utf-8") if passphrase else None
+        try:
+            loaded_key = serialization.load_pem_private_key(
+                pem_text.encode("utf-8"),
+                password=passphrase_bytes,
+            )
+        except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+            raise ValueError(
+                "Salesforce private_key must be a valid RSA private key in PEM format"
+            ) from exc
+
+        if not isinstance(loaded_key, rsa.RSAPrivateKey):
+            raise ValueError(
+                "Salesforce JWT Bearer private_key must be an RSA private key (RS256)"
+            )
+
+        now = int(time.time())
+        claims = {
+            "iss": client_id,
+            "sub": username,
+            "aud": self._jwt_audience(),
+            "iat": now,
+            "exp": now + SALESFORCE_JWT_EXPIRY_SECONDS,
+        }
+        encoded = jwt.encode(claims, loaded_key, algorithm="RS256")
+        return encoded if isinstance(encoded, str) else encoded.decode("ascii")
+
+    def _resolve_auth_request(self) -> tuple[str, dict[str, str], str]:
+        """Select a supported Salesforce OAuth 2.0 flow and build its token request."""
+        raw_flow = str(
+            self.config.get("auth_flow") or self.config.get("grant_type") or ""
+        ).strip().lower()
+        normalized_flow = raw_flow.replace("-", "_")
+        if raw_flow == SALESFORCE_JWT_GRANT_TYPE or normalized_flow in {
+            "urn:ietf:params:oauth:grant_type:jwt_bearer",
+            "jwt",
+        }:
+            normalized_flow = "jwt_bearer"
+
+        if normalized_flow == "password":
+            raise ValueError(_PASSWORD_FLOW_RETIREMENT_ERROR)
+        if normalized_flow and normalized_flow not in _SUPPORTED_AUTH_FLOWS:
+            raise ValueError(
+                f"Unsupported Salesforce auth_flow '{raw_flow}'. "
+                f"Supported flows: {', '.join(_SUPPORTED_AUTH_FLOWS)}."
+            )
+
+        client_id = self._get_named_secret("client_id")
+        client_secret = self._get_named_secret("client_secret")
+        refresh_token = self._get_named_secret("refresh_token")
+        private_key = self._get_named_secret("private_key") or self._get_named_secret("private_key_pem")
+        username = self._get_named_secret("username")
+        legacy_password = self._get_named_secret("password")
+        has_my_domain = bool(str(self.config.get("my_domain") or "").strip())
+
+        if normalized_flow:
+            flow = normalized_flow
+        elif private_key:
+            flow = "jwt_bearer"
+        elif refresh_token:
+            flow = "refresh_token"
+        elif has_my_domain and client_id and client_secret:
+            flow = "client_credentials"
+        elif legacy_password:
+            raise ValueError(_PASSWORD_FLOW_RETIREMENT_ERROR)
+        elif client_id and client_secret:
+            flow = "client_credentials"
+        else:
+            raise ValueError(
+                "Salesforce connector requires credentials for one of the supported "
+                "OAuth 2.0 flows: Client Credentials (client_id, client_secret, my_domain), "
+                "JWT Bearer (client_id, username, private_key), Refresh Token "
+                "(client_id, refresh_token[, client_secret]), or a pre-issued "
+                "access_token with instance_url."
+            )
+
+        if legacy_password:
+            logger.warning("salesforce_legacy_password_ignored", flow=flow)
+
+        if flow == "jwt_bearer":
+            missing = [
+                name
+                for name, val in (
+                    ("client_id", client_id),
+                    ("username", username),
+                    ("private_key", private_key),
+                )
+                if not val
+            ]
+            if missing:
+                raise ValueError(
+                    f"Salesforce JWT Bearer flow requires {', '.join(missing)}"
+                )
+            token_url = salesforce_token_url_for_config(self.config, require_my_domain=False)
+            assertion = self._build_jwt_assertion(
+                client_id=client_id,
+                username=username,
+                private_key_pem=private_key,
+            )
+            return (
+                token_url,
+                {
+                    "grant_type": SALESFORCE_JWT_GRANT_TYPE,
+                    "assertion": assertion,
+                },
+                flow,
+            )
+
+        if flow == "refresh_token":
+            missing = [
+                name
+                for name, val in (
+                    ("client_id", client_id),
+                    ("refresh_token", refresh_token),
+                )
+                if not val
+            ]
+            if missing:
+                raise ValueError(
+                    f"Salesforce Refresh Token flow requires {', '.join(missing)}"
+                )
+            token_url = salesforce_token_url_for_config(self.config, require_my_domain=False)
+            data: dict[str, str] = {
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id,
+            }
+            if client_secret:
+                data["client_secret"] = client_secret
+            return token_url, data, flow
+
+        # Client Credentials flow (RFC 6749 Section 4.4; Salesforce requires My Domain)
+        missing = [
+            name
+            for name, val in (
+                ("client_id", client_id),
+                ("client_secret", client_secret),
+            )
+            if not val
+        ]
+        if missing:
+            raise ValueError(
+                f"Salesforce Client Credentials flow requires {', '.join(missing)}"
+            )
+        token_url = salesforce_token_url_for_config(self.config, require_my_domain=True)
+        return (
+            token_url,
+            {
+                "grant_type": "client_credentials",
+                "client_id": client_id,
+                "client_secret": client_secret,
+            },
+            flow,
+        )
+
+    async def _authenticate(self, *, force_refresh: bool = False):
+        access_token = self._get_named_secret("access_token")
+        instance_url = str(self.config.get("instance_url") or "").strip()
+        if not force_refresh and access_token and instance_url:
+            self._instance_url = validate_salesforce_instance_url(instance_url)
             self.base_url = f"{self._instance_url}/services/data/v60.0"
             self._auth_headers = {"Authorization": f"Bearer {access_token}"}
             return
 
-        client_id = self._get_secret("client_id")
-        client_secret = self._get_secret("client_secret")
-        username = self.config.get("username", "")
-        password = self.config.get("password", "")
-        login_url = self._login_url()
+        if force_refresh and access_token and not any(
+            (
+                self._get_named_secret("private_key"),
+                self._get_named_secret("private_key_pem"),
+                self._get_named_secret("refresh_token"),
+                self._get_named_secret("client_id") and self._get_named_secret("client_secret"),
+                self.config.get("auth_flow"),
+                self.config.get("grant_type"),
+            )
+        ):
+            raise ValueError(
+                "Salesforce access_token was rejected (401) and no renewable OAuth "
+                "flow (jwt_bearer, refresh_token, or client_credentials) is configured."
+            )
 
-        data: dict[str, str] = {
-            "client_id": client_id,
-            "client_secret": client_secret,
-        }
-        if username and password:
-            data["grant_type"] = "password"
-            data["username"] = username
-            data["password"] = password
-        else:
-            data["grant_type"] = "client_credentials"
+        token_url, data, _flow = self._resolve_auth_request()
 
         async with httpx.AsyncClient(timeout=self.timeout_ms / 1000) as client:
-            resp = await client.post(login_url, data=data)
+            resp = await client.post(token_url, data=data)
             resp.raise_for_status()
             body = resp.json()
-            self._instance_url = require_https_origin(
-                body["instance_url"],
-                field="Salesforce instance_url",
-                allowed_exact_hosts=("login.salesforce.com", "test.salesforce.com"),
-                allowed_host_suffixes=(".salesforce.com", ".force.com"),
-            )
-            token = body["access_token"]
+
+        token = str(body.get("access_token") or "").strip()
+        if not token:
+            raise ValueError("Salesforce OAuth token response missing access_token")
+
+        response_instance_url = str(body.get("instance_url") or "").strip()
+        if response_instance_url:
+            self._instance_url = validate_salesforce_instance_url(response_instance_url)
+        elif str(self.config.get("my_domain") or "").strip():
+            self._instance_url = normalize_salesforce_my_domain(self.config["my_domain"])
+        elif instance_url:
+            self._instance_url = validate_salesforce_instance_url(instance_url)
+        else:
+            raise ValueError("Salesforce OAuth token response missing instance_url")
 
         self.base_url = f"{self._instance_url}/services/data/v60.0"
         self._auth_headers = {"Authorization": f"Bearer {token}"}
@@ -189,7 +547,7 @@ class SalesforceConnector(BaseConnector):
             if exc.response.status_code != 401:
                 raise
             logger.info("salesforce_401_retry", tool=tool_name)
-            await self._authenticate()
+            await self._authenticate(force_refresh=True)
             await self._rebuild_http_client()
             return await super().execute_tool(tool_name, params)
 

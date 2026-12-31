@@ -211,24 +211,58 @@ async def test_salesforce_uses_known_login_hosts_and_validates_instance_url(
     import connectors.marketing.salesforce as salesforce_module
     from connectors.marketing.salesforce import SalesforceConnector
 
-    client = _RecordingAsyncClient(
-        {"instance_url": "https://acme.my.salesforce.com", "access_token": "sf-token"}
+    # Refresh token flow without My Domain ignores caller-supplied login_url and uses
+    # the canonical Salesforce login host.
+    refresh_client = _RecordingAsyncClient(
+        {"instance_url": "https://acme.my.salesforce.com", "access_token": "sf-refresh-token"}
     )
     monkeypatch.setattr(
-        salesforce_module.httpx, "AsyncClient", _client_factory(client)
+        salesforce_module.httpx, "AsyncClient", _client_factory(refresh_client)
     )
-
-    connector = SalesforceConnector(
+    refresh_connector = SalesforceConnector(
         {
             "client_id": "client",
             "client_secret": "secret",
+            "refresh_token": "ref-tok",
             "login_url": "https://attacker.test/services/oauth2/token",
         }
     )
-    await connector._authenticate()
-    assert client.posts[0][0] == salesforce_module.SALESFORCE_LOGIN_URLS["production"]
-    assert connector.base_url == "https://acme.my.salesforce.com/services/data/v60.0"
+    await refresh_connector._authenticate()
+    assert refresh_client.posts[0][0] == salesforce_module.SALESFORCE_LOGIN_URLS["production"]
+    assert refresh_connector.base_url == "https://acme.my.salesforce.com/services/data/v60.0"
 
+    # Client credentials flow ignores untrusted login_url and uses validated My Domain.
+    cc_client = _RecordingAsyncClient(
+        {"instance_url": "https://acme.my.salesforce.com", "access_token": "sf-cc-token"}
+    )
+    monkeypatch.setattr(
+        salesforce_module.httpx, "AsyncClient", _client_factory(cc_client)
+    )
+    cc_connector = SalesforceConnector(
+        {
+            "client_id": "client",
+            "client_secret": "secret",
+            "my_domain": "https://acme.my.salesforce.com",
+            "login_url": "https://attacker.test/services/oauth2/token",
+        }
+    )
+    await cc_connector._authenticate()
+    assert cc_client.posts[0][0] == "https://acme.my.salesforce.com/services/oauth2/token"
+    assert cc_connector.base_url == "https://acme.my.salesforce.com/services/data/v60.0"
+
+    # Untrusted my_domain fails closed before any outbound HTTP call.
+    ssrf_domain = SalesforceConnector(
+        {
+            "client_id": "client",
+            "client_secret": "secret",
+            "my_domain": "https://attacker.test",
+        }
+    )
+    with pytest.raises(ValueError, match="allowed provider host"):
+        await ssrf_domain._authenticate()
+    assert len(cc_client.posts) == 1
+
+    # Untrusted instance_url in token response fails closed.
     blocked_client = _RecordingAsyncClient(
         {"instance_url": "https://169.254.169.254", "access_token": "sf-token"}
     )
@@ -236,7 +270,13 @@ async def test_salesforce_uses_known_login_hosts_and_validates_instance_url(
         salesforce_module.httpx, "AsyncClient", _client_factory(blocked_client)
     )
 
-    blocked = SalesforceConnector({"client_id": "client", "client_secret": "secret"})
+    blocked = SalesforceConnector(
+        {
+            "client_id": "client",
+            "client_secret": "secret",
+            "my_domain": "https://acme.my.salesforce.com",
+        }
+    )
     with pytest.raises(ValueError, match="allowed provider host"):
         await blocked._authenticate()
 

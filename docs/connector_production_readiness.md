@@ -83,7 +83,7 @@ This document categorizes every connector by production readiness and lists exac
 | Connector | Status | What's Needed to Go Live |
 |-----------|--------|--------------------------|
 | **HubSpot** | READY | OAuth2 app at app.hubspot.com → Settings → Integrations → Private Apps. Get access token. Free tier available. |
-| **Salesforce** | SANDBOX FIRST | OAuth2 + SOAP (some endpoints). Create Connected App in Salesforce Setup. Use sandbox org (`test.salesforce.com`) first. **Action needed:** Implement SOAP envelope for Metadata API and some bulk operations. |
+| **Salesforce** | SANDBOX FIRST | OAuth 2.0 via an External Client App using Client Credentials (requires org My Domain `https://<org>.my.salesforce.com`), JWT Bearer (`client_id`, `username`, RS256 `private_key`), or Refresh Token. Salesforce retires Username-Password (`grant_type=password`) on Feb 20, 2027 (not supported). Test in a sandbox org first. **Action needed:** Implement SOAP envelope for Metadata API and some bulk operations. |
 | **Google Ads** | READY | OAuth2. Create at console.developers.google.com. Enable Google Ads API. Need developer token from ads.google.com → Tools → API Center. Test with test account. |
 | **Meta Ads** | READY | Same Meta Business Suite as WhatsApp. Marketing API access token. System user for server-to-server. |
 | **LinkedIn Ads** | BLOCKED | OAuth2. Requires LinkedIn Marketing Developer Platform access. Apply at linkedin.com/developers. Same partner program as Talent — restricted. |

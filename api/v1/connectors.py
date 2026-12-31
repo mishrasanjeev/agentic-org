@@ -43,6 +43,7 @@ _CMO_SECRET_KEY_MARKERS = (
     "credential",
     "api_key",
     "authorization",
+    "private_key",
 )
 _CONNECTOR_RETARGET_KEYS = (
     "api_base_url",
@@ -51,6 +52,8 @@ _CONNECTOR_RETARGET_KEYS = (
     "domain",
     "host",
     "instance",
+    "instance_url",
+    "my_domain",
     "org",
     "site",
     "subdomain",
@@ -65,6 +68,9 @@ _CONNECTOR_CREDENTIAL_ROTATION_KEYS = (
     "bridge_token",
     "client_secret",
     "password",
+    "private_key",
+    "private_key_passphrase",
+    "private_key_pem",
     "refresh_token",
     "secret",
     "secret_key",
@@ -293,6 +299,19 @@ def _canonical_connector_token_url(name: str, auth_config: dict[str, Any] | None
     connector_name = str(name or "").strip().lower().replace("-", "_")
     if connector_name == "zoho_books":
         return _ZOHO_TOKEN_URLS[_infer_zoho_region(None, auth_config or {})]
+    if connector_name in {"salesforce", "salesforce_sandbox"}:
+        from connectors.marketing.salesforce import salesforce_token_url_for_config
+
+        try:
+            return salesforce_token_url_for_config(
+                auth_config or {},
+                require_my_domain=False,
+                default_environment=(
+                    "sandbox" if connector_name == "salesforce_sandbox" else "production"
+                ),
+            )
+        except ValueError:
+            return None
     return _CONNECTOR_CANONICAL_TOKEN_URLS.get(connector_name)
 
 
