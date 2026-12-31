@@ -2,6 +2,7 @@
 
 ## Unreleased - Release integration fixes
 
+- Migrate `SalesforceConnector` (`connectors/marketing/salesforce.py`) off Salesforce's retiring OAuth 2.0 Username-Password flow (`grant_type=password`, disabled globally by Salesforce on February 20, 2027): fail closed on password-grant configurations with migration guidance, require and validate the org My Domain URL (`my_domain`) for OAuth 2.0 Client Credentials, add RFC 7523 RS256 JWT Bearer (`client_id`, `username`, `private_key`) and Refresh Token (`client_id`, `refresh_token`) flows, force re-authentication on HTTP 401 retry, and align canonical Salesforce token-endpoint resolution and `private_key`/`my_domain`/`instance_url` secret hygiene across `core/tasks/token_refresh.py` and `api/v1/connectors.py`.
 - Enable production-safe Wave 2-4 resilience/durability and Wave 3-6 Agent OS feature flags via validated `DEPLOY_*` rollout switches in `scripts/deploy_cloud_run.sh` and `.github/workflows/deploy.yml` (keeping local/dev/test defaults off and keeping demo, live-money, and external-sidecar flags disabled), and add `agent_runs` to `REQUIRED_RUNTIME_TABLES` in `scripts/alembic_migrate.py`.
 - Add Wave 4 hybrid sync-to-async durable runs (`202 Accepted` + replayable SSE) behind opt-in flags:
   - Add forward-only Alembic migration `v6z130_durable_agent_runs` and ORM model `core/models/agent_run.py` creating the Force-RLS `agent_runs` durable ledger table with `(tenant_id, run_kind, idempotency_key)` uniqueness.
