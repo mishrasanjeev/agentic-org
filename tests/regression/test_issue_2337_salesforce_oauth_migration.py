@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Orchestrum-Personal-Use-1.0
 """Regression tests for Issue #2337: Salesforce OAuth 2.0 password-grant retirement.
 
 Replays the retired Username-Password flow (disabled globally by Salesforce on
