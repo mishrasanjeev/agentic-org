@@ -19,10 +19,13 @@ def test_ui_lockfile_uses_patched_security_alert_versions() -> None:
     assert Version(packages["node_modules/dompurify"]["version"]) >= Version("3.5.1")
     assert Version(packages["node_modules/es-toolkit"]["version"]) >= Version("1.53.1")
     assert Version(packages["node_modules/brace-expansion"]["version"]) >= Version("5.0.12")
+    assert Version(packages["node_modules/minimatch"]["version"]) >= Version("11.0.25")
+    assert Version(packages["node_modules/@isaacs/nonrecursive-glob-match"]["version"]) >= Version("1.1.11")
     assert packages["node_modules/undici"]["version"] == "7.30.1"
 
     mcp_lock = json.loads(Path("mcp-server/package-lock.json").read_text(encoding="utf-8"))["packages"]
     assert Version(mcp_lock["node_modules/hono"]["version"]) >= Version("4.13.26")
+    assert Version(mcp_lock["node_modules/@hono/node-server"]["version"]) >= Version("2.1.6")
 
 
 def test_pypdf_security_floor_and_exact_pin_are_patched() -> None:

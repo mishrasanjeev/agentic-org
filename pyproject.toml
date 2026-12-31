@@ -65,7 +65,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "fastapi>=0.168.4",
+    "fastapi>=0.169.1",
     "uvicorn[standard]>=0.58.0",
     # Held to the 2.1 series to match requirements.txt: the tools image installs
     # these ranges, and 2.1.0's typing changes failed mypy until the code was
@@ -134,14 +134,14 @@ dependencies = [
     "python-pptx>=1.0.2",
     "pytesseract>=0.3.13",
     "pdf2image>=1.17.1",
-    "pypdfium2>=5.16.0",
+    "pypdfium2>=5.16.1",
     "striprtf>=0.0.35",
     # SEC-2026-05-15: python-docx pulls lxml transitively. Pin the
     # patched floor for CVE-2026-41066 so resolver drift cannot
     # reinstall vulnerable lxml 6.0.x in CI or production images.
     "lxml>=6.2.1",
     "pyyaml>=6.0.5",
-    "jinja2>=3.1.4",
+    "jinja2>=3.1.6",
     "python-multipart>=0.0.37",
     "websockets>=14.1",
     "celery[redis]>=5.7.0",
@@ -197,7 +197,7 @@ bge-m3 = [
     "FlagEmbedding>=1.4.2",
 ]
 dev = [
-    "pytest>=8.4.2",
+    "pytest>=9.0.3",
     "pytest-asyncio>=0.26.0",
     "pytest-cov>=6.3.0",
     "pytest-timeout>=2.4.0",
