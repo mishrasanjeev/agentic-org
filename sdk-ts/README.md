@@ -224,7 +224,7 @@ const current = await client.cases.get(record.case_ref as string);
 `investigate()` schedules work; it does not certify a completed investigation.
 The backend checks tenant enablement, role registration, the local case-purpose
 allowlist and delegated tool grants before provider calls. AgenticOrg's server-side call to the
-pinned Python Grantex SDK (`grantex==0.10.1`) passes no case id or purpose on that path, so
+pinned Python Grantex SDK (`grantex==0.10.2`) passes no case id or purpose on that path, so
 token-level case purpose and per-case caps are not checked there. Human-only decisions, withdrawal, screening review and
 information-request approval are not exposed through this API-key/agent-token
 client or the MCP agent catalog. See the [case lifecycle](../docs/governance/case-lifecycle.md)

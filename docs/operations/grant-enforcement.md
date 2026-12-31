@@ -161,7 +161,7 @@ and increments `agenticorg_grant_enforcement_denials_total{mode, reason}`.
 | `unclassified` | Grantex denied in a way this platform cannot map: an unknown reason code (`unknown_reason_code`), a reason-code SDK that gave none (`no_reason_code`), or a 0.5.x message that matches none of the known ones (`unknown_message`). Still a denial; the event carries Grantex's text as `sdk_reason` |
 
 Reasons come from the Grantex SDK's `reason_code` and `sub_reason`, used
-exactly, when the SDK returns them (the pinned `grantex==0.10.1` SDK returns
+exactly, when the SDK returns them (the pinned `grantex==0.10.2` SDK returns
 structured reason codes directly). A compatibility table in
 `auth/grant_enforcement.py` remains only as a fallback for legacy 0.5.x denial
 messages, mapping token verification failures to `token_invalid` (`expired` for

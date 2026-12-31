@@ -254,7 +254,7 @@ reason. This SDK intentionally has no decision, withdrawal, screening-review,
 or information-request approval helper: those actions require a signed-in
 human, which an API key or agent token does not represent. MCP discovery does
 not expose the governed-case roles as agent tools. AgenticOrg's server-side call to
-the pinned `grantex==0.10.1` passes no case id or purpose on that path, so token-level purpose
+the pinned `grantex==0.10.2` passes no case id or purpose on that path, so token-level purpose
 and per-case caps are not checked there. See
 [case lifecycle](../docs/governance/case-lifecycle.md) and the
 [tested client contract](../tests/regression/test_sdk_governed_cases.py).

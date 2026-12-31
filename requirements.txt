@@ -52,7 +52,7 @@ cryptography>=50.0.2
 segno>=1.6.6
 PyJWT[crypto]==2.15.1
 passlib[bcrypt]==1.9.6
-grantex==0.10.1
+grantex==0.10.2
 # RFC 9421 agent request signatures (Visa TAP, Web Bot Auth): auth/httpsig.py, core/commerce/agent_request_signing.py.
 # Not published to PyPI: a direct reference pinned to a full commit sha of the Grantex repository (needs git).
 grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@c021db5a911b39e64f5a4458407d4bf69877092b#subdirectory=packages/agent-httpsig-py
