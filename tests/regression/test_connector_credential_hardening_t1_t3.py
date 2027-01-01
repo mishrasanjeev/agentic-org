@@ -598,6 +598,70 @@ async def test_tier1_cross_replica_invalidation_lru_ttl_and_memory_scrubbing(
         assert inst_a2.config == {}
 
 
+@pytest.mark.asyncio
+async def test_tier1_invalidate_all_connector_caches_and_fault_resilience(
+    vault_keyring_v1: tuple[str, str],
+) -> None:
+    """invalidate_all_connector_caches scrubs adapter + gateways, and Redis/gateway errors degrade cleanly."""
+    from core.connectors.cache_invalidation import (
+        get_remote_credential_epoch,
+        invalidate_all_connector_caches,
+    )
+    from core.langgraph import tool_adapter
+
+    class _ScrubbedConn(BaseConnector):
+        name = "t1_scrub_all"
+
+        async def _authenticate(self) -> None:
+            return None
+
+        async def connect(self) -> None:
+            return None
+
+        async def health_check(self) -> dict[str, Any]:
+            return {"status": "healthy"}
+
+        def _register_tools(self) -> None:
+            return None
+
+    adapter_inst = _ScrubbedConn({"api_key": "adapter-secret"})
+    gateway_inst = _ScrubbedConn({"api_key": "gateway-secret"})
+    gw = ToolGateway()
+    gw.register_connector("t1_scrub_all", gateway_inst, tenant_id=str(TENANT_A))
+    gw._connector_meta[(str(TENANT_A), None, "t1_scrub_all")] = (time.monotonic() + 60.0, "v1:1", 1)
+    tool_adapter._connector_cache[f"{TENANT_A}:_global:t1_scrub_all:hash1"] = adapter_inst
+
+    summary = invalidate_all_connector_caches()
+    assert summary["adapter_evicted"] >= 1
+    assert summary["gateway_evicted"] >= 1
+    assert adapter_inst.config == {}
+    assert gateway_inst.config == {}
+    assert gw._connectors == {}
+    assert gw._connector_meta == {}
+
+    # Broken Redis client must never crash publish_connector_invalidation or get_remote_credential_epoch
+    class _BrokenRedis:
+        async def setex(self, *_a: Any, **_k: Any) -> None:
+            raise RuntimeError("redis down")
+
+        async def publish(self, *_a: Any, **_k: Any) -> None:
+            raise RuntimeError("redis down")
+
+        async def get(self, *_a: Any, **_k: Any) -> None:
+            raise RuntimeError("redis down")
+
+    # Also exercise gateway invalidate exception isolation
+    gw.invalidate_connector = AsyncMock(side_effect=RuntimeError("boom"))  # type: ignore[method-assign]
+    with patch("core.connectors.cache_invalidation._get_redis", new=AsyncMock(return_value=_BrokenRedis())):
+        pub = await publish_connector_invalidation(
+            str(TENANT_A),
+            "t1_scrub_all",
+            clear_crypto_caches=True,
+        )
+        assert pub["redis_published"] is False
+        assert await get_remote_credential_epoch(str(TENANT_A), None, "t1_scrub_all") is None
+
+
 def test_tier1_no_sync_decrypt_for_tenant_in_async_connector_paths() -> None:
     """AST guard: async functions in connector API/runtime/tasks must call decrypt_for_tenant_async."""
     files = [
