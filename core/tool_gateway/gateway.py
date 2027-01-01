@@ -98,9 +98,14 @@ class ToolGateway:
         # cross-tenant credential confusion. Per-key asyncio.Lock prevents
         # races when concurrent requests load the same connector.
         self._connectors: dict[tuple[str, str | None, str], Any] = {}
+        self._connector_meta: dict[tuple[str, str | None, str], tuple[float, str | None, int]] = {}
         self._connector_locks: dict[tuple[str, str | None, str], asyncio.Lock] = {}
         self._bulkheads: dict[tuple[str, str], asyncio.Semaphore] = {}
         self._global_lock = asyncio.Lock()  # protects _connector_locks and _bulkheads
+
+        from core.connectors.cache_invalidation import register_tool_gateway
+
+        register_tool_gateway(self)
 
     def register_connector(
         self,
@@ -114,7 +119,83 @@ class ToolGateway:
         Global instances remain available to company-less legacy calls but
         are never inherited by a company-scoped execution.
         """
-        self._connectors[(tenant_id, company_id, name)] = connector
+        key = (tenant_id, company_id, name)
+        self._connectors[key] = connector
+        self._connector_meta.pop(key, None)
+
+    async def _evict_and_disconnect(self, key: tuple[str, str | None, str]) -> Any | None:
+        """Remove a cached connector, scrub in-memory secrets, and disconnect."""
+        instance = self._connectors.pop(key, None)
+        self._connector_meta.pop(key, None)
+        if instance is None:
+            return None
+        scrub = getattr(instance, "scrub_credentials", None)
+        if callable(scrub) and not inspect.iscoroutinefunction(scrub):
+            scrub()
+        disconnect = getattr(instance, "disconnect", None)
+        if callable(disconnect):
+            try:
+                await disconnect()
+            # enterprise-gate: broad-except-ok reason=connector-cache-eviction-disconnect-is-best-effort
+            except Exception as exc:
+                logger.warning(
+                    "connector_disconnect_failed_on_evict",
+                    connector=key[2] if len(key) == 3 else "unknown",
+                    error=str(exc),
+                )
+        return instance
+
+    async def _get_cached_connector(
+        self,
+        tenant_id: str,
+        company_id: str | None,
+        connector_name: str,
+    ) -> Any | None:
+        """Return a live cached connector only if within TTL and matching remote epoch."""
+        key = (tenant_id, company_id, connector_name)
+        instance = self._connectors.get(key)
+        if instance is None:
+            return None
+        meta = self._connector_meta.get(key)
+        if meta is None:
+            # Explicitly registered connector (e.g. unit fixtures / static registry)
+            return instance
+        expires_at, cached_epoch, _cached_ver = meta
+        if time.monotonic() >= expires_at:
+            await self._evict_and_disconnect(key)
+            return None
+        from core.connectors.cache_invalidation import get_remote_credential_epoch
+
+        remote_epoch = await get_remote_credential_epoch(tenant_id, company_id, connector_name)
+        if remote_epoch is not None and remote_epoch != cached_epoch:
+            await self._evict_and_disconnect(key)
+            return None
+        # Refresh LRU position
+        self._connectors[key] = self._connectors.pop(key)
+        return instance
+
+    async def issue_broker_handle(
+        self,
+        *,
+        tenant_id: str,
+        company_id: str | None = None,
+        connector_name: str,
+        grant_id: str = "",
+        scopes: list[str] | tuple[str, ...] = (),
+        ttl_seconds: int = 120,
+    ) -> Any:
+        """Issue an opaque Tier-3 CredentialBroker handle without exposing raw secrets."""
+        from core.tool_gateway.credential_broker import get_credential_broker
+
+        broker = get_credential_broker()
+        return await broker.issue_handle_for_connector(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            connector_name=connector_name,
+            grant_id=grant_id,
+            scopes=scopes,
+            ttl_seconds=ttl_seconds,
+        )
 
     async def _get_connector_lock(
         self,
@@ -469,7 +550,7 @@ class ToolGateway:
         dispatched = False
         try:
             # 4. Resolve connector — tenant-scoped + global fallback
-            connector = self._connectors.get((tenant_id, company_id, connector_name))
+            connector = await self._get_cached_connector(tenant_id, company_id, connector_name)
             # Tool registry: a registered tool's inputs are checked against its schema before the call
             # leaves the gateway; a refused call (including one whose registrations could not be read)
             # is audited and never dispatched.
@@ -611,28 +692,30 @@ class ToolGateway:
         credential confusion.
         """
         from connectors.registry import ConnectorRegistry
+        from core.connectors.cache_invalidation import get_remote_credential_epoch
 
         cache_key = (tenant_id, company_id, connector_name)
         lock = await self._get_connector_lock(tenant_id, company_id, connector_name)
 
         async with lock:
             # Double-check after acquiring lock — another task may have populated the cache
-            if cache_key in self._connectors:
-                return self._connectors[cache_key]
+            cached = await self._get_cached_connector(tenant_id, company_id, connector_name)
+            if cached is not None:
+                return cached
 
             connector_cls = ConnectorRegistry.get(connector_name)
             if not connector_cls:
                 return None
 
             # Load config from the ENCRYPTED connector_configs table first
-            # (credentials_encrypted JSONB), falling back to the legacy
-            # Connector.auth_config (plaintext) for backward compatibility.
-            # Decryption happens at execution time only — never cached in
-            # cleartext in memory.
+            # (credentials_encrypted JSONB). Decryption happens at execution
+            # time only via async wrapper + AAD context binding.
             # Exact encrypted config is mandatory. Any lookup/decryption
             # failure returns unavailable instead of constructing a provider
             # with empty defaults.
             config: dict[str, Any] = {}
+            cred_version = 1
+            remote_epoch: str | None = None
             try:
                 import json as _json
                 import uuid as _uuid
@@ -662,6 +745,7 @@ class ToolGateway:
                                 connector=connector_name,
                             )
                             return None
+                remote_epoch = await get_remote_credential_epoch(tenant_id, company_id, connector_name)
                 async with get_tenant_session(tid, company_uuid) as session:
                     conn_status_result = await session.execute(
                         select(Connector.status).where(
@@ -690,17 +774,27 @@ class ToolGateway:
                         )
                     )
                     cc = cc_result.scalar_one_or_none()
+                    if cc and str(getattr(cc, "status", "") or "").lower() in {"deleted", "revoked", "disabled"}:
+                        logger.warning(
+                            "connector_config_revoked_refused",
+                            tenant_id=str(tid),
+                            connector=connector_name,
+                        )
+                        return None
                     if cc and cc.credentials_encrypted:
+                        cred_version = int(getattr(cc, "credential_version", 1) or 1)
                         creds = cc.credentials_encrypted
                         if isinstance(creds, str):
                             creds = _json.loads(creds)
                         # Decrypt if wrapped by tenant-aware encryption
                         if isinstance(creds, dict) and "_encrypted" in creds:
-                            from core.crypto import decrypt_for_tenant
+                            from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-                            # KMS-backed decrypt is synchronous (gRPC); keep it
-                            # off the event loop.
-                            raw = await asyncio.to_thread(decrypt_for_tenant, creds["_encrypted"])
+                            raw = await decrypt_for_tenant_async(
+                                creds["_encrypted"],
+                                tenant_id=tid,
+                                aad=connector_config_aad(tid, company_uuid, connector_name),
+                            )
                             creds = _json.loads(raw)
                         # Merge non-secret config with decrypted creds
                         config = {**(cc.config or {}), **(creds or {})}
@@ -714,15 +808,29 @@ class ToolGateway:
                 return None
 
             connector = connector_cls(config=config)
+            connector._tenant_id = str(tid)
             try:
                 await connector.connect()
-                # P1.3: Only cache on successful connect — prevent caching broken connectors
+                # P1.3 + Tier 1: Only cache on successful connect, with bounded LRU + short TTL + Redis epoch.
+                max_size = max(1, int(getattr(settings, "connector_cache_max_size", 256)))
+                while len(self._connectors) >= max_size and self._connector_meta:
+                    oldest_key = next(iter(self._connector_meta))
+                    await self._evict_and_disconnect(oldest_key)
+                ttl_seconds = max(1, int(getattr(settings, "connector_cache_ttl_seconds", 300)))
                 self._connectors[cache_key] = connector
+                self._connector_meta[cache_key] = (
+                    time.monotonic() + ttl_seconds,
+                    remote_epoch,
+                    cred_version,
+                )
                 return connector
             # enterprise-gate: broad-except-ok reason=connector-connect-failure-returns-unavailable-not-broken-connector
             except Exception as e:
                 # Critical Analysis #6: Do NOT return a broken connector.
                 # Returning it would cause silent downstream failures.
+                scrub = getattr(connector, "scrub_credentials", None)
+                if callable(scrub):
+                    scrub()
                 logger.warning(
                     "connector_connect_failed",
                     connector=connector_name,
@@ -736,7 +844,7 @@ class ToolGateway:
         connector_name: str,
         company_id: str | None = None,
     ) -> int:
-        """Evict cached connector instance(s) for a tenant and disconnect their HTTP clients."""
+        """Evict cached connector instance(s) for a tenant, scrub secrets, and disconnect."""
         matching_keys = [
             key
             for key in list(self._connectors)
@@ -748,19 +856,6 @@ class ToolGateway:
         ]
         evicted = 0
         for key in matching_keys:
-            instance = self._connectors.pop(key, None)
-            if instance is None:
-                continue
-            evicted += 1
-            disconnect = getattr(instance, "disconnect", None)
-            if callable(disconnect):
-                try:
-                    await disconnect()
-                # enterprise-gate: broad-except-ok reason=connector-cache-eviction-disconnect-is-best-effort
-                except Exception as exc:
-                    logger.warning(
-                        "connector_disconnect_failed_on_evict",
-                        connector=connector_name,
-                        error=str(exc),
-                    )
+            if await self._evict_and_disconnect(key) is not None:
+                evicted += 1
         return evicted

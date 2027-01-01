@@ -51,11 +51,20 @@ import base64
 import hashlib
 import os
 import re
+import secrets
 
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-# Stamp prefix on all NEW ciphertext: agko_v{id}$<base64-fernet-token>
+# Stamp prefix on all NEW Fernet ciphertext: agko_v{id}$<base64-fernet-token>
 _PREFIX_RE = re.compile(r"^agko_v([^$]+)\$(.*)$", re.DOTALL)
+# Stamp prefix on NEW context-bound AES-256-GCM keyring ciphertext:
+# agko_gcm_v{id}$<base64(12-byte-nonce || ciphertext || 16-byte-tag)>
+_GCM_PREFIX_RE = re.compile(r"^agko_gcm_v([^$]+)\$(.*)$", re.DOTALL)
+_GCM_HKDF_INFO = b"agenticorg:vault:aes-256-gcm:v1"
 
 # Written in this repository, so anyone can derive keys from it.
 _DEVELOPMENT_VAULT_KEY = "dev-only-vault-key"
@@ -95,6 +104,17 @@ def _derive_fernet_key(raw: str) -> bytes:
     """
     digest = hashlib.sha256(raw.encode()).digest()
     return base64.urlsafe_b64encode(digest)
+
+
+def _derive_gcm_key(fernet_key_bytes: bytes) -> bytes:
+    """Derive a distinct 256-bit AES-GCM subkey via HKDF-SHA256 from a keyring entry."""
+    raw_ikm = base64.urlsafe_b64decode(fernet_key_bytes)
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=_GCM_HKDF_INFO,
+    ).derive(raw_ikm)
 
 
 def _load_keyring() -> list[tuple[str, bytes]]:
@@ -164,8 +184,28 @@ def assert_vault_key_configured() -> None:
 
     Called at API startup and when a worker process initialises, so a
     misconfigured runtime stops before it reads or writes a credential.
+    When ``AGENTICORG_REQUIRE_KMS_ENVELOPE=true``, also enforces that
+    ``AGENTICORG_PLATFORM_KEK`` is configured with a valid Cloud KMS resource.
     """
     _load_keyring()
+    require_kms = os.environ.get("AGENTICORG_REQUIRE_KMS_ENVELOPE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if require_kms:
+        from core.crypto.byok import validate_kms_kek_resource
+
+        platform_kek = os.environ.get("AGENTICORG_PLATFORM_KEK", "").strip()
+        if not platform_kek:
+            raise VaultKeyNotConfiguredError(
+                "AGENTICORG_REQUIRE_KMS_ENVELOPE=true requires AGENTICORG_PLATFORM_KEK "
+                "to be set to a valid Cloud KMS cryptoKey resource."
+            )
+        try:
+            validate_kms_kek_resource(platform_kek)
+        except ValueError as exc:
+            raise VaultKeyNotConfiguredError(str(exc)) from exc
 
 
 def _get_vault_key() -> bytes:
@@ -192,6 +232,55 @@ def encrypt_credential(plaintext: str) -> str:
     return f"agko_v{kid}${token}"
 
 
+def encrypt_credential_with_aad(plaintext: str, aad: bytes) -> str:
+    """Encrypt with HKDF-SHA256 + AES-256-GCM bound to ``aad``.
+
+    Output format: ``agko_gcm_v{id}$<base64(nonce_12 || ciphertext || tag_16)>``.
+    """
+    if not aad:
+        raise ValueError("AAD context must be non-empty for context-bound encryption")
+    keyring = _load_keyring()
+    kid, kbytes = keyring[0]
+    gcm_key = _derive_gcm_key(kbytes)
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(gcm_key).encrypt(nonce, plaintext.encode("utf-8"), aad)
+    encoded = base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+    return f"agko_gcm_v{kid}${encoded}"
+
+
+def decrypt_credential_with_aad(ciphertext: str, aad: bytes) -> str:
+    """Decrypt ``agko_gcm_v{id}$...`` ciphertext under the exact ``aad`` context."""
+    if not aad:
+        raise ValueError("AAD context must be non-empty for context-bound decryption")
+    m = _GCM_PREFIX_RE.match(ciphertext)
+    if not m:
+        raise InvalidToken("Ciphertext is not a context-bound AES-256-GCM vault token")
+    kid_target = m.group(1)
+    try:
+        raw = base64.urlsafe_b64decode(m.group(2).encode("ascii"))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise InvalidToken("Malformed base64 payload in context-bound vault token") from exc
+    if len(raw) < 12 + 16:
+        raise InvalidToken("Context-bound vault token too short to contain nonce and tag")
+    nonce, body = raw[:12], raw[12:]
+    keyring = _load_keyring()
+
+    # Try stamped key first, then remaining keyring entries during rotation.
+    ordered = [pair for pair in keyring if pair[0] == kid_target] + [
+        pair for pair in keyring if pair[0] != kid_target
+    ]
+    for _kid, kbytes in ordered:
+        try:
+            gcm_key = _derive_gcm_key(kbytes)
+            return AESGCM(gcm_key).decrypt(nonce, body, aad).decode("utf-8")
+        except (InvalidTag, ValueError):
+            continue
+    raise InvalidToken(
+        f"Context-bound vault token stamped 'gcm_v{kid_target}' failed authentication "
+        "(wrong key or mismatched tenant/connector AAD context)"
+    )
+
+
 def decrypt_credential(ciphertext: str) -> str:
     """Decrypt under any allowed key in the keyring.
 
@@ -207,6 +296,10 @@ def decrypt_credential(ciphertext: str) -> str:
        stamp was corrupted.
     3. If nothing decrypts, raise InvalidToken with a precise message.
     """
+    if _GCM_PREFIX_RE.match(ciphertext):
+        raise InvalidToken(
+            "Context-bound vault token requires decrypt_credential_with_aad with its AAD context"
+        )
     keyring = _load_keyring()
 
     m = _PREFIX_RE.match(ciphertext)
@@ -245,9 +338,14 @@ def decrypt_credential(ciphertext: str) -> str:
     )
 
 
-def verify_credential(ciphertext: str) -> bool:
+def verify_credential(ciphertext: str, *, aad: bytes | None = None) -> bool:
     """Check if a ciphertext can be decrypted (any key in the keyring is valid)."""
     try:
+        if _GCM_PREFIX_RE.match(ciphertext):
+            if aad is None:
+                return False
+            decrypt_credential_with_aad(ciphertext, aad)
+            return True
         decrypt_credential(ciphertext)
         return True
     except InvalidToken:

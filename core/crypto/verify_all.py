@@ -45,8 +45,8 @@ from sqlalchemy import select, text
 
 from core.database import async_session_factory, get_tenant_session
 
-# Vault stamp prefix — matches credential_vault.encrypt_credential output.
-_VAULT_PREFIX = re.compile(r"^agko_v([^$]+)\$")
+# Vault stamp prefix — matches credential_vault.encrypt_credential and encrypt_credential_with_aad output.
+_VAULT_PREFIX = re.compile(r"^agko_(?:gcm_)?v([^$]+)\$")
 
 
 class KeyStillReferencedError(RuntimeError):
@@ -82,7 +82,7 @@ def parse_ciphertext(blob: str | bytes | dict | None) -> KeyRef | None:
     """Return the KeyRef this ciphertext depends on, or None if unparseable.
 
     Accepts:
-    - ``str`` — either ``"agko_v{id}$..."`` (vault) or a JSON envelope.
+    - ``str`` — either ``"agko_v{id}$..."`` / ``"agko_gcm_v{id}$..."`` (vault) or a JSON envelope.
     - ``dict`` — already-parsed envelope payload.
     - ``bytes`` — best-effort decode as utf-8.
     - ``None`` — returns None.
@@ -105,12 +105,16 @@ def parse_ciphertext(blob: str | bytes | dict | None) -> KeyRef | None:
     if not s:
         return None
 
-    # Vault stamp
+    # Vault stamp (Fernet or context-bound AES-256-GCM)
     m = _VAULT_PREFIX.match(s)
     if m:
         return KeyRef(kind="vault", ref=m.group(1))
 
-    # Envelope JSON
+    # Envelope JSON (bare or env1:/env2: prefixed)
+    for prefix in ("env2:", "env1:"):
+        if s.startswith(prefix):
+            s = s[len(prefix) :]
+            break
     if s.startswith("{"):
         try:
             d = json.loads(s)
@@ -169,9 +173,10 @@ def parse_encrypted_container(value: dict | str | bytes | bytearray | memoryview
             value = bytes(value).decode("utf-8")
         except UnicodeDecodeError:
             raise ValueError("Encrypted container is not UTF-8 ciphertext; refusing key-reference scan") from None
-    if isinstance(value, str) and value.startswith("env1:"):
+    if isinstance(value, str) and value.startswith(("env1:", "env2:")):
+        raw_env = value[5:]
         try:
-            envelope = json.loads(value.removeprefix("env1:"))
+            envelope = json.loads(raw_env)
         except json.JSONDecodeError:
             raise ValueError("Malformed KMS envelope; refusing key-reference scan") from None
         if (
@@ -292,7 +297,6 @@ _SCANNERS: list[tuple[str, str]] = [
     ),
 ]
 
-
 # Foundation #4 iter 4 — cache invalidation on rotated_at.
 #
 # Some encrypted columns feed in-process caches that hold the
@@ -306,6 +310,9 @@ _SCANNERS: list[tuple[str, str]] = [
 # initiated bursts, and the caches re-warm on next access in O(1
 # round-trip).
 _CACHE_INVALIDATORS: dict[str, list[str]] = {
+    "connector_configs.credentials_encrypted": [
+        "core.connectors.cache_invalidation:invalidate_all_connector_caches",
+    ],
     "tenant_ai_credentials.credentials_encrypted": [
         "core.ai_providers.resolver:invalidate_cache",
     ],

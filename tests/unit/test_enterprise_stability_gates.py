@@ -578,7 +578,8 @@ def test_auth_billing_connector_target_routes_have_metadata() -> None:
 
     # 2026-09-13: +POST /auth/logout-all (session revocation)
     # 2026-10-25: +6 /auth/mfa/* (authenticator sign-in) and DELETE /org/members/{id}/mfa
-    assert len(routes) == 53
+    # 2027-01-01: +GET /connectors/security-posture and POST /connectors/byok/verify
+    assert len(routes) == 55
     assert findings == []
     assert all(route.metadata_present for route in routes)
     assert all(route.scope for route in routes)

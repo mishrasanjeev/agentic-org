@@ -236,6 +236,7 @@ class SalesforceConnector(BaseConnector):
         if not self.config:
             return False
         for key in (
+            "kms_signing_key_version",
             "private_key",
             "private_key_pem",
             "access_token",
@@ -278,6 +279,16 @@ class SalesforceConnector(BaseConnector):
 
         return SALESFORCE_AUDIENCE_ORIGINS["production"]
 
+    def _jwt_claims(self, *, client_id: str, username: str) -> dict[str, Any]:
+        now = int(time.time())
+        return {
+            "iss": client_id,
+            "sub": username,
+            "aud": self._jwt_audience(),
+            "iat": now,
+            "exp": now + SALESFORCE_JWT_EXPIRY_SECONDS,
+        }
+
     def _build_jwt_assertion(
         self,
         *,
@@ -307,18 +318,29 @@ class SalesforceConnector(BaseConnector):
                 "Salesforce JWT Bearer private_key must be an RSA private key (RS256)"
             )
 
-        now = int(time.time())
-        claims = {
-            "iss": client_id,
-            "sub": username,
-            "aud": self._jwt_audience(),
-            "iat": now,
-            "exp": now + SALESFORCE_JWT_EXPIRY_SECONDS,
-        }
+        claims = self._jwt_claims(client_id=client_id, username=username)
         encoded = jwt.encode(claims, loaded_key, algorithm="RS256")
         return encoded if isinstance(encoded, str) else encoded.decode("ascii")
 
-    def _resolve_auth_request(self) -> tuple[str, dict[str, str], str]:
+    async def _build_kms_jwt_assertion(
+        self,
+        *,
+        client_id: str,
+        username: str,
+        kms_key_version: str,
+    ) -> str:
+        """Sign an RFC 7523 RS256 JWT Bearer assertion directly inside Cloud KMS / HSM."""
+        from core.crypto.kms_jwt import sign_rs256_jwt_with_kms_async
+
+        claims = self._jwt_claims(client_id=client_id, username=username)
+        kid = str(self.config.get("kms_signing_key_id") or "").strip() or None
+        return await sign_rs256_jwt_with_kms_async(
+            claims,
+            key_version_name=kms_key_version,
+            kid=kid,
+        )
+
+    async def _resolve_auth_request_async(self) -> tuple[str, dict[str, str], str]:
         """Select a supported Salesforce OAuth 2.0 flow and build its token request."""
         raw_flow = str(
             self.config.get("auth_flow") or self.config.get("grant_type") or ""
@@ -341,6 +363,7 @@ class SalesforceConnector(BaseConnector):
         client_id = self._get_named_secret("client_id")
         client_secret = self._get_named_secret("client_secret")
         refresh_token = self._get_named_secret("refresh_token")
+        kms_key_version = self._get_named_secret("kms_signing_key_version")
         private_key = self._get_named_secret("private_key") or self._get_named_secret("private_key_pem")
         username = self._get_named_secret("username")
         legacy_password = self._get_named_secret("password")
@@ -348,7 +371,7 @@ class SalesforceConnector(BaseConnector):
 
         if normalized_flow:
             flow = normalized_flow
-        elif private_key:
+        elif kms_key_version or private_key:
             flow = "jwt_bearer"
         elif refresh_token:
             flow = "refresh_token"
@@ -362,8 +385,8 @@ class SalesforceConnector(BaseConnector):
             raise ValueError(
                 "Salesforce connector requires credentials for one of the supported "
                 "OAuth 2.0 flows: Client Credentials (client_id, client_secret, my_domain), "
-                "JWT Bearer (client_id, username, private_key), Refresh Token "
-                "(client_id, refresh_token[, client_secret]), or a pre-issued "
+                "JWT Bearer (client_id, username, private_key or kms_signing_key_version), "
+                "Refresh Token (client_id, refresh_token[, client_secret]), or a pre-issued "
                 "access_token with instance_url."
             )
 
@@ -376,7 +399,7 @@ class SalesforceConnector(BaseConnector):
                 for name, val in (
                     ("client_id", client_id),
                     ("username", username),
-                    ("private_key", private_key),
+                    ("private_key or kms_signing_key_version", kms_key_version or private_key),
                 )
                 if not val
             ]
@@ -385,11 +408,18 @@ class SalesforceConnector(BaseConnector):
                     f"Salesforce JWT Bearer flow requires {', '.join(missing)}"
                 )
             token_url = salesforce_token_url_for_config(self.config, require_my_domain=False)
-            assertion = self._build_jwt_assertion(
-                client_id=client_id,
-                username=username,
-                private_key_pem=private_key,
-            )
+            if kms_key_version:
+                assertion = await self._build_kms_jwt_assertion(
+                    client_id=client_id,
+                    username=username,
+                    kms_key_version=kms_key_version,
+                )
+            else:
+                assertion = self._build_jwt_assertion(
+                    client_id=client_id,
+                    username=username,
+                    private_key_pem=private_key,
+                )
             return (
                 token_url,
                 {
@@ -457,6 +487,7 @@ class SalesforceConnector(BaseConnector):
 
         if force_refresh and access_token and not any(
             (
+                self._get_named_secret("kms_signing_key_version"),
                 self._get_named_secret("private_key"),
                 self._get_named_secret("private_key_pem"),
                 self._get_named_secret("refresh_token"),
@@ -470,7 +501,7 @@ class SalesforceConnector(BaseConnector):
                 "flow (jwt_bearer, refresh_token, or client_credentials) is configured."
             )
 
-        token_url, data, _flow = self._resolve_auth_request()
+        token_url, data, _flow = await self._resolve_auth_request_async()
 
         async with httpx.AsyncClient(timeout=self.timeout_ms / 1000) as client:
             resp = await client.post(token_url, data=data)

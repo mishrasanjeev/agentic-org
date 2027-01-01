@@ -87,6 +87,7 @@ def _store_refreshed_credentials(config: Any, encrypted: str) -> None:
         config.last_health_check = None
     config.credentials_encrypted = {"_encrypted": encrypted}
     config.health_status = "healthy"
+    config.credential_version = int(getattr(config, "credential_version", 1) or 1) + 1
 
 
 @app.task(name="core.tasks.token_refresh.refresh_expiring_tokens")
@@ -98,8 +99,10 @@ def refresh_expiring_tokens() -> dict:
 async def _refresh_all() -> dict:
     from sqlalchemy import select, text
 
+    from core.connectors.cache_invalidation import publish_connector_invalidation
     from core.database import async_session_factory, get_tenant_session
     from core.models.company import Company
+    from core.models.connector import Connector
     from core.models.connector_config import ConnectorConfig
     from core.models.tenant import Tenant
 
@@ -118,8 +121,20 @@ async def _refresh_all() -> dict:
         tenant_ids = list((await session.scalars(select(Tenant.id))).all())
 
     configs: list[ConnectorConfig] = []
+    deleted_by_tenant: dict[Any, set[str]] = {}
     for tenant_id in tenant_ids:
         async with get_tenant_session(tenant_id) as session:
+            deleted_names = set(
+                (
+                    await session.scalars(
+                        select(Connector.name).where(
+                            Connector.tenant_id == tenant_id,
+                            Connector.status == "deleted",
+                        )
+                    )
+                ).all()
+            )
+            deleted_by_tenant[tenant_id] = {str(n).strip().lower() for n in deleted_names if n}
             company_ids = list(
                 (
                     await session.scalars(
@@ -156,6 +171,14 @@ async def _refresh_all() -> dict:
 
     for cc in configs:
         try:
+            # Tier 1: never keep refreshing credentials for soft-deleted or revoked connectors.
+            if (
+                str(getattr(cc, "status", "") or "").lower() in {"deleted", "revoked", "disabled"}
+                or str(cc.connector_name or "").strip().lower() in deleted_by_tenant.get(cc.tenant_id, set())
+            ):
+                skipped += 1
+                continue
+
             creds = cc.credentials_encrypted
             if isinstance(creds, str):
                 creds = json.loads(creds)
@@ -165,10 +188,15 @@ async def _refresh_all() -> dict:
 
             # Unwrap if envelope-encrypted
             if "_encrypted" in creds:
-                from core.crypto import decrypt_for_tenant
+                from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
                 try:
-                    creds = json.loads(decrypt_for_tenant(creds["_encrypted"]))
+                    raw_plain = await decrypt_for_tenant_async(
+                        creds["_encrypted"],
+                        tenant_id=cc.tenant_id,
+                        aad=connector_config_aad(cc.tenant_id, cc.company_id, cc.connector_name),
+                    )
+                    creds = json.loads(raw_plain)
                 # enterprise-gate: broad-except-ok reason=token-refresh-skips-undecryptable-credential
                 except Exception:
                     skipped += 1
@@ -228,11 +256,13 @@ async def _refresh_all() -> dict:
             creds["refresh_token"] = new_refresh
             creds["expires_at"] = new_expires_at
 
-            # Re-encrypt and store
-            from core.crypto import encrypt_for_tenant
+            # Re-encrypt with AAD context binding and store
+            from core.crypto import connector_config_aad, encrypt_for_tenant
 
-            encrypted = await encrypt_for_tenant(json.dumps(creds), cc.tenant_id)
+            aad = connector_config_aad(cc.tenant_id, cc.company_id, cc.connector_name)
+            encrypted = await encrypt_for_tenant(json.dumps(creds), cc.tenant_id, aad=aad)
 
+            new_version: int | None = None
             async with get_tenant_session(cc.tenant_id, cc.company_id) as write_session:
                 from sqlalchemy import select as _sel
 
@@ -248,8 +278,17 @@ async def _refresh_all() -> dict:
                     )
                 )
                 fresh = row.scalar_one_or_none()
-                if fresh:
+                if fresh and str(getattr(fresh, "status", "") or "").lower() not in {"deleted", "revoked", "disabled"}:
                     _store_refreshed_credentials(fresh, encrypted)
+                    new_version = int(getattr(fresh, "credential_version", 1) or 1)
+
+            if new_version is not None:
+                await publish_connector_invalidation(
+                    str(cc.tenant_id),
+                    cc.connector_name,
+                    company_id=str(cc.company_id) if cc.company_id else None,
+                    credential_version=new_version,
+                )
 
             refreshed += 1
             logger.info(

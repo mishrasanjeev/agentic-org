@@ -136,20 +136,29 @@ class EncryptedPayload:
         )
 
 
-def _aes_gcm_encrypt(key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+def _aes_gcm_encrypt(
+    key: bytes,
+    plaintext: bytes,
+    aad: bytes | None = None,
+) -> tuple[bytes, bytes]:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     nonce = secrets.token_bytes(12)
     aes = AESGCM(key)
-    ct = aes.encrypt(nonce, plaintext, None)
+    ct = aes.encrypt(nonce, plaintext, aad)
     return nonce, ct
 
 
-def _aes_gcm_decrypt(key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+def _aes_gcm_decrypt(
+    key: bytes,
+    nonce: bytes,
+    ciphertext: bytes,
+    aad: bytes | None = None,
+) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     aes = AESGCM(key)
-    return aes.decrypt(nonce, ciphertext, None)
+    return aes.decrypt(nonce, ciphertext, aad)
 
 
 def _wrap_dek(kek_resource: str, dek: bytes) -> bytes:
@@ -159,9 +168,14 @@ def _wrap_dek(kek_resource: str, dek: bytes) -> bytes:
     return response.ciphertext
 
 
-def _unwrap_dek(kek_resource: str, wrapped: bytes) -> bytes:
+def _unwrap_dek(
+    kek_resource: str,
+    wrapped: bytes,
+    *,
+    bypass_cache: bool = False,
+) -> bytes:
     client = _get_kms()
-    ttl = _DEK_CACHE_TTL_SECONDS
+    ttl = 0.0 if bypass_cache else _DEK_CACHE_TTL_SECONDS
     cache_key = (id(client), kek_resource, hashlib.sha256(wrapped).digest())
     now = time.monotonic()
     if ttl > 0:
@@ -188,11 +202,16 @@ def _unwrap_dek(kek_resource: str, wrapped: bytes) -> bytes:
 def encrypt(
     plaintext: bytes,
     kek_resource: str | None = None,
+    *,
+    aad: bytes | None = None,
+    version: int | None = None,
 ) -> EncryptedPayload:
     """Encrypt bytes with envelope encryption.
 
     ``kek_resource`` overrides the platform default — pass a customer's
     KMS resource name here to get BYOK behaviour for that payload.
+    When ``aad`` is supplied, AES-256-GCM authenticates it alongside the
+    ciphertext and defaults to envelope ``version=2``.
     """
     # Read the env var at call time (not import time) so tests can
     # set/unset it dynamically.
@@ -202,8 +221,9 @@ def encrypt(
             "No KEK configured. Set AGENTICORG_PLATFORM_KEK or pass kek_resource."
         )
 
+    resolved_version = version if version is not None else (2 if aad is not None else 1)
     dek = secrets.token_bytes(32)  # 256-bit AES-GCM DEK
-    nonce, ciphertext = _aes_gcm_encrypt(dek, plaintext)
+    nonce, ciphertext = _aes_gcm_encrypt(dek, plaintext, aad=aad)
     wrapped = _wrap_dek(kek, dek)
 
     return EncryptedPayload(
@@ -211,23 +231,61 @@ def encrypt(
         wrapped_dek=wrapped,
         nonce=nonce,
         ciphertext=ciphertext,
+        version=resolved_version,
     )
 
 
-def decrypt(payload: EncryptedPayload) -> bytes:
-    """Inverse of ``encrypt`` — unwraps the DEK via the stamped KEK."""
-    dek = _unwrap_dek(payload.kek, payload.wrapped_dek)
+def decrypt(
+    payload: EncryptedPayload,
+    *,
+    aad: bytes | None = None,
+    expected_kek: str | None = None,
+    allowed_keks: frozenset[str] | set[str] | None = None,
+    bypass_dek_cache: bool = False,
+) -> bytes:
+    """Inverse of ``encrypt`` — verifies KEK authorization and unwraps the DEK."""
+    if expected_kek is not None and payload.kek != expected_kek:
+        raise ValueError("Envelope KEK does not match expected tenant KEK")
+    if allowed_keks is not None and payload.kek not in allowed_keks:
+        raise ValueError("Envelope KEK is not authorized for this tenant")
+    if payload.version >= 2 and aad is None:
+        raise ValueError("Envelope v2 ciphertext requires AAD context for decryption")
+
+    if bypass_dek_cache:
+        dek = _unwrap_dek(payload.kek, payload.wrapped_dek, bypass_cache=True)
+    else:
+        dek = _unwrap_dek(payload.kek, payload.wrapped_dek)
     try:
-        return _aes_gcm_decrypt(dek, payload.nonce, payload.ciphertext)
+        effective_aad = aad if payload.version >= 2 else None
+        return _aes_gcm_decrypt(dek, payload.nonce, payload.ciphertext, aad=effective_aad)
     finally:
         # Best effort — scrub the DEK from memory.
         del dek
 
 
-def encrypt_to_string(plaintext: bytes, kek_resource: str | None = None) -> str:
+def encrypt_to_string(
+    plaintext: bytes,
+    kek_resource: str | None = None,
+    *,
+    aad: bytes | None = None,
+    version: int | None = None,
+) -> str:
     """Convenience — return the JSON-encoded envelope as a string."""
-    return encrypt(plaintext, kek_resource).to_json()
+    return encrypt(plaintext, kek_resource, aad=aad, version=version).to_json()
 
 
-def decrypt_from_string(payload: str) -> bytes:
-    return decrypt(EncryptedPayload.from_json(payload))
+def decrypt_from_string(
+    payload: str,
+    *,
+    aad: bytes | None = None,
+    expected_kek: str | None = None,
+    allowed_keks: frozenset[str] | set[str] | None = None,
+    bypass_dek_cache: bool = False,
+) -> bytes:
+    return decrypt(
+        EncryptedPayload.from_json(payload),
+        aad=aad,
+        expected_kek=expected_kek,
+        allowed_keks=allowed_keks,
+        bypass_dek_cache=bypass_dek_cache,
+    )

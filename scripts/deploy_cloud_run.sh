@@ -917,6 +917,21 @@ append_bool_deploy_flag DEPLOY_MCP_STREAMABLE_HTTP AGENTICORG_MCP_STREAMABLE_HTT
 append_bool_deploy_flag DEPLOY_SEMANTIC_GUARDRAILS AGENTICORG_SEMANTIC_GUARDRAILS_ENABLED
 append_bool_deploy_flag DEPLOY_TRACE_PAYLOAD_VAULT AGENTICORG_TRACE_PAYLOAD_VAULT_ENABLED
 append_bool_deploy_flag DEPLOY_LIVE_COST_CIRCUIT_BREAKER AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED
+# Optional Tier 1-3 connector credential hardening switches (all default off).
+append_bool_deploy_flag DEPLOY_REQUIRE_KMS_ENVELOPE AGENTICORG_REQUIRE_KMS_ENVELOPE
+append_bool_deploy_flag DEPLOY_CRYPTO_REQUIRE_AAD AGENTICORG_CRYPTO_REQUIRE_AAD
+append_bool_deploy_flag DEPLOY_BYOK_DISABLE_DEK_CACHE AGENTICORG_BYOK_DISABLE_DEK_CACHE
+append_bool_deploy_flag DEPLOY_BYOK_STRICT_KEK_MATCH AGENTICORG_BYOK_STRICT_KEK_MATCH
+append_bool_deploy_flag DEPLOY_CREDENTIAL_BROKER AGENTICORG_CREDENTIAL_BROKER_ENABLED
+append_bool_deploy_flag DEPLOY_CONNECTOR_GCP_SECRET_REF AGENTICORG_CONNECTOR_GCP_SECRET_REF_ENABLED
+if [[ -n "${DEPLOY_PLATFORM_KEK:-}" ]]; then
+  if [[ ! "${DEPLOY_PLATFORM_KEK}" =~ ^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/[a-z0-9-]+/keyRings/[A-Za-z0-9_-]+/cryptoKeys/[A-Za-z0-9_-]+$ ]]; then
+    echo "::error::DEPLOY_PLATFORM_KEK must be a valid Cloud KMS CryptoKey resource name." >&2
+    exit 1
+  fi
+  API_UPDATE_ENV_VARS+=",AGENTICORG_PLATFORM_KEK=${DEPLOY_PLATFORM_KEK}"
+  BACKGROUND_UPDATE_ENV_VARS+=",AGENTICORG_PLATFORM_KEK=${DEPLOY_PLATFORM_KEK}"
+fi
 # End optional resilience and Agent OS rollout switches.
 
 # Optional model rollout: preserve installed service overrides unless both are supplied.

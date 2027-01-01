@@ -1158,6 +1158,19 @@ class Settings(BaseSettings):
     langgraph_checkpoint_pool_max_size: int = Field(default=5, ge=1, le=100)
     langgraph_checkpoint_connect_timeout_seconds: float = Field(default=10.0, ge=0.5, le=120.0)
 
+    # Connector credential security hardening (Tiers 1-3; opt-in flags default off)
+    connector_gcp_secret_ref_enabled: bool = False
+    connector_gcp_secret_project: str = ""
+    connector_gcp_secret_prefix: str = "tenant-"
+    require_kms_envelope: bool = False
+    crypto_require_aad: bool = False
+    byok_disable_dek_cache: bool = False
+    byok_strict_kek_match: bool = False
+    connector_cache_ttl_seconds: int = Field(default=300, ge=5, le=86_400)
+    connector_cache_max_size: int = Field(default=256, ge=16, le=4096)
+    credential_broker_enabled: bool = False
+    kms_signing_allowed_projects: str = ""
+
     # Platform behaviour
     pii_masking: bool = True
     data_region: str = "IN"

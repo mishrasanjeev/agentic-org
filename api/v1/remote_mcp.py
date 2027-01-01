@@ -14,7 +14,8 @@ from sqlalchemy.exc import IntegrityError
 
 from api.deps import get_current_tenant, require_scope
 from api.route_metadata import route_meta
-from core.crypto import encrypt_for_tenant
+from core.connectors.cache_invalidation import publish_connector_invalidation
+from core.crypto import connector_config_aad, encrypt_for_tenant
 from core.database import get_tenant_session
 from core.models.connector import Connector
 from core.models.connector_config import ConnectorConfig
@@ -146,7 +147,11 @@ async def register(body: Registration, request: Request, tenant_id: str = Depend
             raise RemoteMCPError("The MCP server has no tools")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    encrypted = await encrypt_for_tenant(json.dumps({"access_token": token}), tid)
+    encrypted = await encrypt_for_tenant(
+        json.dumps({"access_token": token}),
+        tid,
+        aad=connector_config_aad(tid, None, body.name),
+    )
     now = datetime.now(UTC)
     try:
         async with get_tenant_session(tid) as session:
@@ -199,6 +204,7 @@ async def refresh(conn_id: UUID, body: Refresh, request: Request, tenant_id: str
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     tid = UUID(tenant_id)
+    new_version: int | None = None
     async with get_tenant_session(tid) as session:
         current = (
             await session.execute(
@@ -232,12 +238,25 @@ async def refresh(conn_id: UUID, body: Refresh, request: Request, tenant_id: str
         ).scalar_one()
         if body.access_token:
             config.credentials_encrypted = {
-                "_encrypted": await encrypt_for_tenant(json.dumps({"access_token": token}), tid)
+                "_encrypted": await encrypt_for_tenant(
+                    json.dumps({"access_token": token}),
+                    tid,
+                    aad=connector_config_aad(tid, None, connector.name),
+                )
             }
+            config.credential_version = int(getattr(config, "credential_version", 1) or 1) + 1
+            new_version = int(config.credential_version)
         config.last_health_check = current.health_check_at
         config.health_status = "healthy"
         config.status = "configured"
-        return public(current)
+        payload = public(current)
+    if new_version is not None:
+        await publish_connector_invalidation(
+            str(tid),
+            connector.name,
+            credential_version=new_version,
+        )
+    return payload
 
 
 @router.put("/{conn_id}/permissions", dependencies=[require_scope("connectors.personal.write")])

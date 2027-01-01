@@ -294,6 +294,9 @@ def _schedule_disconnect(instance: BaseConnector | None) -> None:
     """Best-effort close of an evicted connector's HTTP client without blocking."""
     if instance is None:
         return
+    scrub = getattr(instance, "scrub_credentials", None)
+    if callable(scrub) and not inspect.iscoroutinefunction(scrub):
+        scrub()
     disconnect = getattr(instance, "disconnect", None)
     if not callable(disconnect):
         return
@@ -312,6 +315,10 @@ def _schedule_disconnect(instance: BaseConnector | None) -> None:
     loop.create_task(_close())
 
 
+# enterprise-gate: process-local-ok reason=bounded-local-connector-cache-ttl-and-epoch-meta
+_connector_cache_meta: dict[str, tuple[float, str | None]] = {}
+
+
 def _connector_cache_key(
     tenant_id: str | None,
     company_id: str | None,
@@ -327,12 +334,22 @@ def _connector_cache_key(
     return f"{tenant_id or '_global'}:{company_id or '_global'}:{connector_name}:{config_fingerprint}"
 
 
-def _store_connector_cache(cache_key: str, instance: BaseConnector) -> None:
-    if cache_key not in _connector_cache and len(_connector_cache) >= _CONNECTOR_CACHE_MAX_SIZE:
+def _store_connector_cache(
+    cache_key: str,
+    instance: BaseConnector,
+    *,
+    epoch: str | None = None,
+) -> None:
+    configured_max = int(getattr(settings, "connector_cache_max_size", _CONNECTOR_CACHE_MAX_SIZE))
+    max_size = max(1, min(int(_CONNECTOR_CACHE_MAX_SIZE), configured_max))
+    ttl = max(1, int(getattr(settings, "connector_cache_ttl_seconds", 300)))
+    if cache_key not in _connector_cache and len(_connector_cache) >= max_size:
         oldest_key = next(iter(_connector_cache))
         evicted = _connector_cache.pop(oldest_key, None)
+        _connector_cache_meta.pop(oldest_key, None)
         _schedule_disconnect(evicted)
     _connector_cache[cache_key] = instance
+    _connector_cache_meta[cache_key] = (time.monotonic() + ttl, epoch)
 
 
 def invalidate_connector_cache(tenant_id: str, connector_name: str | None = None) -> int:
@@ -350,6 +367,7 @@ def invalidate_connector_cache(tenant_id: str, connector_name: str | None = None
         keys_to_drop.append(key)
     for key in keys_to_drop:
         evicted = _connector_cache.pop(key, None)
+        _connector_cache_meta.pop(key, None)
         _schedule_disconnect(evicted)
     return len(keys_to_drop)
 
@@ -380,10 +398,14 @@ async def _build_connector(
     connector_cls: type[BaseConnector],
     config: dict[str, Any] | None,
     connector_name: str,
+    *,
+    tenant_id: str | None = None,
 ) -> BaseConnector | None:
     """Instantiate + connect a fresh connector. Returns None on failure
     so callers can map to a stable error shape."""
     instance = connector_cls(config or {})
+    if tenant_id:
+        instance._tenant_id = str(tenant_id)
     try:
         await instance.connect()
     # enterprise-gate: broad-except-ok reason=connector-connect-boundary-returns-explicit-error
@@ -713,11 +735,29 @@ async def _dispatch_checked_tool(
         effective_config = {**effective_config, "tenant_id": tenant_id}
 
     cache_key = _connector_cache_key(tenant_id, company_id, connector_name, effective_config)
+    remote_epoch: str | None = None
+    if tenant_id:
+        from core.connectors.cache_invalidation import get_remote_credential_epoch
+
+        remote_epoch = await get_remote_credential_epoch(str(tenant_id), company_id, connector_name)
+    if cache_key in _connector_cache:
+        meta = _connector_cache_meta.get(cache_key)
+        if meta is not None:
+            expires_at, cached_epoch = meta
+            if time.monotonic() >= expires_at or (remote_epoch is not None and remote_epoch != cached_epoch):
+                stale_cached = _connector_cache.pop(cache_key, None)
+                _connector_cache_meta.pop(cache_key, None)
+                _schedule_disconnect(stale_cached)
     if cache_key not in _connector_cache:
-        instance = await _build_connector(connector_cls, effective_config, connector_name)
+        instance = await _build_connector(
+            connector_cls,
+            effective_config,
+            connector_name,
+            tenant_id=tenant_id,
+        )
         if instance is None:
             return {"error": f"Failed to connect to {connector_name}"}
-        _store_connector_cache(cache_key, instance)
+        _store_connector_cache(cache_key, instance, epoch=remote_epoch)
 
     instance = _connector_cache[cache_key]
     start = time.monotonic()
@@ -761,9 +801,15 @@ async def _dispatch_checked_tool(
             error_type=type(transport_exc).__name__,
         )
         stale_instance = _connector_cache.pop(cache_key, None)
+        _connector_cache_meta.pop(cache_key, None)
         _schedule_disconnect(stale_instance)
 
-        fresh = await _build_connector(connector_cls, effective_config, connector_name)
+        fresh = await _build_connector(
+            connector_cls,
+            effective_config,
+            connector_name,
+            tenant_id=tenant_id,
+        )
         if fresh is None:
             return {
                 "error": (
@@ -773,7 +819,7 @@ async def _dispatch_checked_tool(
                 ),
                 "error_class": "transport_reconnect_failed",
             }
-        _store_connector_cache(cache_key, fresh)
+        _store_connector_cache(cache_key, fresh, epoch=remote_epoch)
 
         try:
             result = await fresh.execute_tool(tool_name, params)
@@ -1094,7 +1140,7 @@ async def load_connector_config(
             )
         )
         row = result.scalar_one_or_none()
-    if row is None:
+    if row is None or str(getattr(row, "status", "") or "").lower() in {"deleted", "revoked", "disabled"}:
         return None
 
     config = dict(row.config or {})
@@ -1102,10 +1148,15 @@ async def load_connector_config(
     if isinstance(creds, str):
         creds = _json.loads(creds)
     if isinstance(creds, dict) and "_encrypted" in creds:
-        from core.crypto import decrypt_for_tenant
+        from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-        # KMS-backed decrypt is synchronous (gRPC); keep it off the event loop.
-        creds = _json.loads(await asyncio.to_thread(decrypt_for_tenant, creds["_encrypted"]))
+        creds = _json.loads(
+            await decrypt_for_tenant_async(
+                creds["_encrypted"],
+                tenant_id=tenant_uuid,
+                aad=connector_config_aad(tenant_uuid, company_uuid, connector_name),
+            )
+        )
     if isinstance(creds, dict):
         config.update(creds)
     return config

@@ -29,7 +29,22 @@ from core.crypto.envelope import (
     encrypt_to_string as encrypt_to_string,
 )
 from core.crypto.tenant_secrets import (
+    KmsEnvelopeRequiredError as KmsEnvelopeRequiredError,
+)
+from core.crypto.tenant_secrets import (
+    SecretContextMismatchError as SecretContextMismatchError,
+)
+from core.crypto.tenant_secrets import (
+    build_secret_aad as build_secret_aad,
+)
+from core.crypto.tenant_secrets import (
+    connector_config_aad as connector_config_aad,
+)
+from core.crypto.tenant_secrets import (
     decrypt_for_tenant as decrypt_for_tenant,
+)
+from core.crypto.tenant_secrets import (
+    decrypt_for_tenant_async as decrypt_for_tenant_async,
 )
 from core.crypto.tenant_secrets import (
     encrypt_for_tenant as encrypt_for_tenant,
