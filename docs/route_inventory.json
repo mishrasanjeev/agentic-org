@@ -3560,7 +3560,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.artifacts.cache",
-    "source_line": 1197,
+    "source_line": 1223,
     "tenant_required": true
   },
   {
@@ -3578,7 +3578,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-external",
     "scope": "commerce.runtime.artifacts.refresh",
-    "source_line": 1218,
+    "source_line": 1244,
     "tenant_required": true
   },
   {
@@ -3596,7 +3596,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-external",
     "scope": "commerce.runtime.grantex.authority_request",
-    "source_line": 1136,
+    "source_line": 1162,
     "tenant_required": true
   },
   {
@@ -3614,7 +3614,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.bridges.a2a.read",
-    "source_line": 1670,
+    "source_line": 1696,
     "tenant_required": true
   },
   {
@@ -3632,7 +3632,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-buyer-session",
     "scope": "commerce.runtime.bridges.openapi.ask",
-    "source_line": 1639,
+    "source_line": 1665,
     "tenant_required": true
   },
   {
@@ -3650,7 +3650,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.bridges.openapi.read",
-    "source_line": 1657,
+    "source_line": 1683,
     "tenant_required": true
   },
   {
@@ -3668,7 +3668,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.bridges.surfaces.read",
-    "source_line": 1683,
+    "source_line": 1709,
     "tenant_required": true
   },
   {
@@ -3686,7 +3686,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-webhook",
     "scope": "commerce.runtime.bridges.telegram.webhook",
-    "source_line": 1728,
+    "source_line": 1754,
     "tenant_required": true
   },
   {
@@ -3704,7 +3704,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-buyer-session",
     "scope": "commerce.runtime.bridges.web.ask",
-    "source_line": 1621,
+    "source_line": 1647,
     "tenant_required": true
   },
   {
@@ -3722,7 +3722,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-webhook",
     "scope": "commerce.runtime.bridges.whatsapp.webhook",
-    "source_line": 1696,
+    "source_line": 1722,
     "tenant_required": true
   },
   {
@@ -3740,7 +3740,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-buyer-session",
     "scope": "commerce.runtime.buyer_sessions.ask",
-    "source_line": 1595,
+    "source_line": 1621,
     "tenant_required": true
   },
   {
@@ -3974,7 +3974,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.merchant_config.read",
-    "source_line": 516,
+    "source_line": 517,
     "tenant_required": true
   },
   {
@@ -3992,7 +3992,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.merchant_config.write",
-    "source_line": 438,
+    "source_line": 439,
     "tenant_required": true
   },
   {
@@ -4208,7 +4208,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.merchant_config.read",
-    "source_line": 557,
+    "source_line": 558,
     "tenant_required": true
   },
   {
@@ -4532,7 +4532,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-webhook",
     "scope": "commerce.runtime.pos.offline.confirmations.write",
-    "source_line": 2265,
+    "source_line": 2291,
     "tenant_required": true
   },
   {
@@ -4550,7 +4550,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.pos.offline.handoffs.write",
-    "source_line": 2064,
+    "source_line": 2090,
     "tenant_required": true
   },
   {
@@ -4568,7 +4568,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.pos.offline.read",
-    "source_line": 2019,
+    "source_line": 2045,
     "tenant_required": true
   },
   {
@@ -4586,7 +4586,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.pos.offline.simulator.write",
-    "source_line": 2325,
+    "source_line": 2351,
     "tenant_required": true
   },
   {
@@ -4604,7 +4604,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.products.read",
-    "source_line": 2370,
+    "source_line": 2396,
     "tenant_required": true
   },
   {
@@ -4622,7 +4622,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.protocol_adapters.read",
-    "source_line": 1795,
+    "source_line": 1821,
     "tenant_required": true
   },
   {
@@ -4640,7 +4640,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.protocol_adapters.read",
-    "source_line": 1847,
+    "source_line": 1873,
     "tenant_required": true
   },
   {
@@ -4658,7 +4658,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-external",
     "scope": "commerce.runtime.providers.plural_pine.verify",
-    "source_line": 1758,
+    "source_line": 1784,
     "tenant_required": true
   },
   {
@@ -4676,7 +4676,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.purchase.prepare",
-    "source_line": 1875,
+    "source_line": 1901,
     "tenant_required": true
   },
   {
@@ -4694,7 +4694,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.shopify.credentials.write",
-    "source_line": 591,
+    "source_line": 592,
     "tenant_required": true
   },
   {
@@ -4712,7 +4712,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.shopify.credentials.read",
-    "source_line": 755,
+    "source_line": 756,
     "tenant_required": true
   },
   {
@@ -4730,7 +4730,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-runtime-write",
     "scope": "commerce.runtime.seller_agents.write",
-    "source_line": 363,
+    "source_line": 364,
     "tenant_required": true
   },
   {
@@ -4748,7 +4748,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "commerce.runtime.seller_agents.read",
-    "source_line": 418,
+    "source_line": 419,
     "tenant_required": true
   },
   {
@@ -4766,7 +4766,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-bulk",
     "scope": "commerce.runtime.shopify.sync",
-    "source_line": 828,
+    "source_line": 829,
     "tenant_required": true
   },
   {
@@ -4784,7 +4784,7 @@
     "public_exempt_reason": null,
     "rate_limit": "commerce-webhook",
     "scope": "commerce.runtime.shopify.webhook",
-    "source_line": 936,
+    "source_line": 937,
     "tenant_required": true
   },
   {

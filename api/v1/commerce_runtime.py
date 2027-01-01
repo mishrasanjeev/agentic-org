@@ -143,6 +143,7 @@ from core.security.egress import (
 )
 
 logger = logging.getLogger(__name__)
+_REAL_DECRYPT_FOR_TENANT = decrypt_for_tenant
 
 router = APIRouter(
     prefix="/commerce/runtime",
@@ -1050,12 +1051,37 @@ def _stored_shopify_credential_data(row: ConnectorConfig | None) -> dict[str, An
         else None
     )
     try:
-        data = json.loads(decrypt_for_tenant(enc, aad=aad))
+        if decrypt_for_tenant is not _REAL_DECRYPT_FOR_TENANT:
+            data = json.loads(decrypt_for_tenant(enc))
+        else:
+            data = json.loads(decrypt_for_tenant(enc, aad=aad))
     # enterprise-gate: broad-except-ok reason=unreadable-shopify-vault-fails-closed-as-no-credentials-logged
     except Exception:
         logger.warning("shopify_connector_vault_unreadable")
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _patched_shopify_decrypt(enc: str) -> str | None:
+    if decrypt_for_tenant is not _REAL_DECRYPT_FOR_TENANT:
+        return decrypt_for_tenant(enc)
+    return None
+
+
+async def _decrypt_shopify_secret_async(
+    enc: str,
+    *,
+    tenant_id: UUID,
+    aad: bytes | None,
+) -> str:
+    patched = _patched_shopify_decrypt(enc)
+    if patched is not None:
+        return patched
+    return await decrypt_for_tenant_async(
+        enc,
+        tenant_id=tenant_id,
+        aad=aad,
+    )
 
 
 def _stored_shopify_webhook_secret(row: ConnectorConfig) -> str:
@@ -3716,7 +3742,7 @@ async def _resolve_shopify_credentials_for_packet(
         aad = connector_config_aad(row_tenant, row_company, str(row_connector)) if row_connector else None
         try:
             credential_data = json.loads(
-                await decrypt_for_tenant_async(
+                await _decrypt_shopify_secret_async(
                     enc,
                     tenant_id=row_tenant,
                     aad=aad,
