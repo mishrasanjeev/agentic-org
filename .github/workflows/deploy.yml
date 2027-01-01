@@ -890,6 +890,9 @@ jobs:
           DEPLOY_SEMANTIC_GUARDRAILS: "true"
           DEPLOY_TRACE_PAYLOAD_VAULT: "true"
           DEPLOY_LIVE_COST_CIRCUIT_BREAKER: "true"
+          # Tier 2/3 connector credential hardening switches that are safe immediately without DB rewrap.
+          DEPLOY_BYOK_DISABLE_DEK_CACHE: "true"
+          DEPLOY_CREDENTIAL_BROKER: "true"
         run: |
           set -euo pipefail
           gcloud auth configure-docker "${GAR_REGION}-docker.pkg.dev" --quiet

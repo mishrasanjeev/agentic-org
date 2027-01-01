@@ -665,12 +665,17 @@ async def test_tier1_invalidate_all_connector_caches_and_fault_resilience(
 def test_tier1_no_sync_decrypt_for_tenant_in_async_connector_paths() -> None:
     """AST guard: async functions in connector API/runtime/tasks must call decrypt_for_tenant_async."""
     files = [
+        "api/v1/agents.py",
+        "api/v1/commerce_runtime.py",
+        "api/v1/commerce_ucp.py",
         "api/v1/connectors.py",
         "api/v1/oauth_connector.py",
+        "core/commerce/plural_hosted.py",
         "core/tasks/token_refresh.py",
         "core/tool_gateway/gateway.py",
         "core/langgraph/tool_adapter.py",
         "core/remote_mcp.py",
+        "workflows/step_types.py",
     ]
     violations: list[str] = []
     for rel in files:
@@ -1279,3 +1284,120 @@ async def test_tier3_credential_broker_end_to_end_isolation_and_egress_injection
                 require_dns=False,
             )
         assert exc_ssrf.value.status_code == 403 and exc_ssrf.value.code == "egress_blocked"
+
+
+@pytest.mark.asyncio
+async def test_tier2_sibling_connector_config_paths_decrypt_aad_and_rewrap_guards_mfa(
+    vault_keyring_v1: tuple[str, str],
+) -> None:
+    """Sibling ConnectorConfig readers decrypt AAD ciphertexts and rewrap --to-envelope refuses MFA columns."""
+    from api.v1.agents import _assert_connectors_ready_for_activation
+    from api.v1.commerce_runtime import _stored_shopify_credential_data
+    from core.commerce.plural_hosted import _decrypt as plural_decrypt
+    from core.crypto import rewrap
+    from workflows.step_types import _load_workflow_connector_config
+
+    # 1. Workflows sibling path decrypts company-scoped AAD-bound ConnectorConfig
+    wf_aad = connector_config_aad(TENANT_A, COMPANY_1, "hubspot")
+    wf_ct = encrypt_credential_with_aad(json.dumps({"api_key": "wf-aad-secret"}), wf_aad)
+    wf_row = ConnectorConfig(
+        id=uuid.uuid4(),
+        tenant_id=TENANT_A,
+        company_id=COMPANY_1,
+        connector_name="hubspot",
+        auth_type="api_key",
+        credentials_encrypted={"_encrypted": wf_ct},
+        config={"region": "eu"},
+        status="configured",
+        health_status="healthy",
+    )
+
+    @asynccontextmanager
+    async def _wf_session(_tid: uuid.UUID, _cid: uuid.UUID | None = None):
+        class _Sess:
+            async def execute(self, _stmt: Any):
+                res = MagicMock()
+                res.scalar_one_or_none.return_value = wf_row
+                return res
+
+        yield _Sess()
+
+    with patch("core.database.get_tenant_session", side_effect=_wf_session):
+        wf_cfg = await _load_workflow_connector_config("hubspot", str(TENANT_A), COMPANY_1)
+    assert wf_cfg["api_key"] == "wf-aad-secret"
+    assert wf_cfg["region"] == "eu"
+
+    # 2. Agents activation readiness check decrypts AAD-bound ConnectorConfig
+    conn_row = Connector(
+        id=uuid.uuid4(),
+        tenant_id=TENANT_A,
+        name="hubspot",
+        category="crm",
+        auth_config={},
+        status="active",
+    )
+
+    class _AgentReadinessSess:
+        async def execute(self, stmt: Any):
+            sql = str(stmt)
+            res = MagicMock()
+            if "FROM connector_configs" in sql:
+                res.scalar_one_or_none.return_value = wf_row
+            elif "FROM connectors" in sql:
+                res.scalar_one_or_none.return_value = conn_row
+            else:
+                res.scalar_one_or_none.return_value = None
+            return res
+
+    await _assert_connectors_ready_for_activation(
+        _AgentReadinessSess(),
+        tenant_id=TENANT_A,
+        company_id=COMPANY_1,
+        connector_ids=["hubspot"],
+    )
+
+    # 3. Commerce Shopify sync helper + Plural hosted async helper decrypt AAD-bound rows
+    shop_aad = connector_config_aad(TENANT_A, None, "shopify_merchant_m1")
+    shop_ct = encrypt_credential_with_aad(
+        json.dumps({"admin_access_token": "shpat_test_aad", "webhook_secret": "whsec_aad"}),
+        shop_aad,
+    )
+    shop_row = ConnectorConfig(
+        id=uuid.uuid4(),
+        tenant_id=TENANT_A,
+        company_id=None,
+        connector_name="shopify_merchant_m1",
+        auth_type="shopify_admin_api",
+        credentials_encrypted={"_encrypted": shop_ct},
+        config={"webhook_secret_configured": True},
+        status="configured",
+    )
+    assert _stored_shopify_credential_data(shop_row)["webhook_secret"] == "whsec_aad"
+
+    plural_aad = connector_config_aad(TENANT_A, None, "plural_hosted_m1")
+    plural_ct = encrypt_credential_with_aad(
+        json.dumps({"client_id": "cid", "client_secret": "csec-aad"}),
+        plural_aad,
+    )
+    plural_row = ConnectorConfig(
+        id=uuid.uuid4(),
+        tenant_id=TENANT_A,
+        company_id=None,
+        connector_name="plural_hosted_m1",
+        auth_type="plural_hosted_checkout",
+        credentials_encrypted={"_encrypted": plural_ct},
+        config={},
+        status="configured",
+    )
+    assert (await plural_decrypt(plural_row) or {}).get("client_secret") == "csec-aad"
+
+    # 4. rewrap --to-envelope refuses vault-only MFA TOTP columns
+    rc = await rewrap.run(
+        only_column="users.mfa_totp_secret",
+        only_kid=None,
+        batch_size=10,
+        dry_run=True,
+        to_envelope=True,
+    )
+    assert rc == 2
+

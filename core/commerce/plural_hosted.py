@@ -30,7 +30,6 @@ session is a no-op.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -113,13 +112,27 @@ async def _row(session: Any, tenant: uuid.UUID, credential_ref: str) -> Any:
 
 
 async def _decrypt(row: Any) -> dict[str, Any] | None:
-    from core.crypto.tenant_secrets import decrypt_for_tenant
+    from core.crypto.tenant_secrets import connector_config_aad, decrypt_for_tenant_async
 
     stored = (row.credentials_encrypted or {}).get("_encrypted") if row is not None else None
     if not isinstance(stored, str) or not stored:
         return None
+    row_tenant = getattr(row, "tenant_id", None)
+    row_company = getattr(row, "company_id", None)
+    row_connector = getattr(row, "connector_name", None) or ""
+    aad = (
+        connector_config_aad(row_tenant, row_company, str(row_connector))
+        if (row_tenant is not None and row_connector)
+        else None
+    )
     try:
-        data = json.loads(await asyncio.to_thread(decrypt_for_tenant, stored))
+        data = json.loads(
+            await decrypt_for_tenant_async(
+                stored,
+                tenant_id=row_tenant,
+                aad=aad,
+            )
+        )
     # enterprise-gate: broad-except-ok reason=unreadable-plural-vault-fails-closed-to-no-payment-link
     except Exception:
         logger.warning("plural_hosted_credentials_unreadable")
@@ -193,7 +206,7 @@ async def save_credentials(
     webhook_secret: str | None,
 ) -> Any:
     """Insert or replace the merchant's credentials; a blank secret keeps the stored one. Returns the row."""
-    from core.crypto.tenant_secrets import encrypt_for_tenant
+    from core.crypto.tenant_secrets import connector_config_aad, encrypt_for_tenant
     from core.models.connector_config import ConnectorConfig
 
     tenant = _tenant(tenant_id)
@@ -206,7 +219,9 @@ async def save_credentials(
     if not secret:
         raise ValueError("client_secret is required")
     encrypted = await encrypt_for_tenant(
-        json.dumps({"client_id": client_id, "client_secret": secret, "webhook_secret": hook_secret}), tenant
+        json.dumps({"client_id": client_id, "client_secret": secret, "webhook_secret": hook_secret}),
+        tenant,
+        aad=connector_config_aad(tenant, None, ref),
     )
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     previous_config = dict(row.config or {}) if row is not None else {}

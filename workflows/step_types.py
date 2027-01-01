@@ -285,10 +285,19 @@ async def _load_workflow_connector_config(
     if isinstance(creds, str):
         creds = _json.loads(creds)
     if isinstance(creds, dict) and "_encrypted" in creds:
-        from core.crypto import decrypt_for_tenant
+        from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-        # KMS-backed decrypt is synchronous (gRPC); keep it off the event loop.
-        creds = _json.loads(await asyncio.to_thread(decrypt_for_tenant, creds["_encrypted"]))
+        row_tenant = getattr(row, "tenant_id", None) or tenant_uuid
+        row_company = getattr(row, "company_id", company_id)
+        row_connector = getattr(row, "connector_name", None) or connector_name
+        aad = connector_config_aad(row_tenant, row_company, str(row_connector))
+        creds = _json.loads(
+            await decrypt_for_tenant_async(
+                creds["_encrypted"],
+                tenant_id=row_tenant,
+                aad=aad,
+            )
+        )
     if isinstance(creds, dict):
         config.update(creds)
     return config

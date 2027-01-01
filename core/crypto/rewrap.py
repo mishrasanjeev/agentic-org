@@ -232,6 +232,16 @@ _NESTED_JSONB_COLUMNS = frozenset(
 
 _BYTEA_ENCRYPTED_COLUMNS = frozenset({"speech_recordings.content"})
 
+# Columns whose readers call ``decrypt_credential`` directly (keyring vault only,
+# never ``decrypt_for_tenant``). ``--to-envelope`` MUST NOT rewrite these into
+# KMS envelopes or MFA verification will fail closed.
+_VAULT_ONLY_COLUMNS = frozenset(
+    {
+        "users.mfa_totp_secret",
+        "users.mfa_pending_secret",
+    }
+)
+
 
 def _extract_ciphertext(label: str, raw: Any) -> str | None:
     """Pull the actual vault ciphertext string out of the column value."""
@@ -560,6 +570,18 @@ async def run(
             file=sys.stderr,
         )
         return 2
+    if to_envelope:
+        ineligible = _VAULT_ONLY_COLUMNS | _NESTED_JSONB_COLUMNS
+        if only_column is not None and only_column in ineligible:
+            print(
+                f"abort: --to-envelope is not supported for vault-only/nested column {only_column!r}",
+                file=sys.stderr,
+            )
+            return 2
+        skipped = [label for label, _dotted in columns if label in ineligible]
+        if skipped:
+            print(f"skipping non-envelope columns: {', '.join(skipped)}", file=sys.stderr)
+            columns = [(label, dotted) for label, dotted in columns if label not in ineligible]
     if batch_size < 1:
         print("abort: --batch-size must be at least 1", file=sys.stderr)
         return 2

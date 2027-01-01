@@ -290,6 +290,9 @@ def decrypt_for_tenant(
     return _legacy_decrypt(ciphertext)
 
 
+_REAL_DECRYPT_FOR_TENANT = decrypt_for_tenant
+
+
 async def decrypt_for_tenant_async(
     ciphertext: str,
     *,
@@ -308,8 +311,11 @@ async def decrypt_for_tenant_async(
     """
     import core.crypto as crypto_pkg
 
-    # Respect unit tests that monkeypatch ``core.crypto.decrypt_for_tenant``.
-    if crypto_pkg.decrypt_for_tenant is not decrypt_for_tenant:
+    # Respect unit tests that monkeypatch ``core.crypto.tenant_secrets.decrypt_for_tenant``
+    # or ``core.crypto.decrypt_for_tenant`` with a 1-arg stub.
+    if decrypt_for_tenant is not _REAL_DECRYPT_FOR_TENANT:
+        return decrypt_for_tenant(ciphertext)
+    if crypto_pkg.decrypt_for_tenant is not _REAL_DECRYPT_FOR_TENANT:
         return crypto_pkg.decrypt_for_tenant(ciphertext)
 
     is_envelope = ciphertext.startswith((_ENVELOPE_PREFIX, _ENVELOPE_V2_PREFIX))
@@ -328,7 +334,7 @@ async def decrypt_for_tenant_async(
     if is_envelope:
         return await asyncio.wait_for(
             asyncio.to_thread(
-                decrypt_for_tenant,
+                _REAL_DECRYPT_FOR_TENANT,
                 ciphertext,
                 aad=aad,
                 expected_kek=expected_kek,
@@ -339,7 +345,7 @@ async def decrypt_for_tenant_async(
             timeout=_ASYNC_KMS_OUTER_TIMEOUT_SECONDS,
         )
 
-    return decrypt_for_tenant(
+    return _REAL_DECRYPT_FOR_TENANT(
         ciphertext,
         aad=aad,
         expected_kek=expected_kek,
