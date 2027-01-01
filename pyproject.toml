@@ -121,7 +121,7 @@ dependencies = [
     "langchain-openai>=1.8.11",
     # Exact pins: core/langgraph/checkpoint_postgres.py overrides saver internals
     # of these versions and refuses to start the Postgres store with any other.
-    "langgraph-checkpoint-postgres==3.3.0",
+    "langgraph-checkpoint-postgres==3.3.1",
     "langgraph-checkpoint==4.4.2",
     "grantex>=0.10.2",
     "grantex-agent-httpsig @ git+https://github.com/mishrasanjeev/grantex@c021db5a911b39e64f5a4458407d4bf69877092b#subdirectory=packages/agent-httpsig-py",
