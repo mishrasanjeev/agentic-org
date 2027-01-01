@@ -53,7 +53,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("core/billing/spend.py", "_spend_by_model"): OPERATOR_CLI,
     ("core/billing/spend.py", "_spend_by_tenant"): OPERATOR_CLI,
     ("core/ai_providers/resolver.py", "_tenant_fallback_allowed"): "reads only the tenants catalogue (no RLS)",
-    ("core/crypto/tenant_secrets.py", "_resolve_kek"): "reads only the tenants catalogue (no RLS)",
+    ("core/crypto/tenant_secrets.py", "_lookup_tenant_byok_kek"): "reads only the tenants catalogue (no RLS)",
     (
         "core/llm/router.py",
         "_todays_gemini_spend_usd",

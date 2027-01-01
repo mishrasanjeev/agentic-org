@@ -5900,7 +5900,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.oauth.initiate.admin",
-    "source_line": 828,
+    "source_line": 844,
     "tenant_required": true
   },
   {
@@ -5918,7 +5918,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.oauth.providers.read",
-    "source_line": 808,
+    "source_line": 824,
     "tenant_required": false
   },
   {
@@ -5936,7 +5936,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.oauth.reconnect.admin",
-    "source_line": 907,
+    "source_line": 923,
     "tenant_required": true
   },
   {
@@ -6008,7 +6008,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.delete",
-    "source_line": 2212,
+    "source_line": 2213,
     "tenant_required": true
   },
   {
@@ -6062,7 +6062,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.health.read",
-    "source_line": 2316,
+    "source_line": 2317,
     "tenant_required": true
   },
   {
@@ -6080,7 +6080,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.test",
-    "source_line": 2375,
+    "source_line": 2376,
     "tenant_required": true
   },
   {
@@ -10598,7 +10598,7 @@
     "public_exempt_reason": "oauth-state-validated-authorization-code",
     "rate_limit": "oauth-callback",
     "scope": "public:connectors.oauth.callback",
-    "source_line": 1024,
+    "source_line": 1040,
     "tenant_required": true
   },
   {

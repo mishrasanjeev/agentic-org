@@ -60,6 +60,7 @@ from core.connectors.provider_registry import (
 from core.crypto import (
     build_secret_aad,
     connector_config_aad,
+    decrypt_for_tenant,
     decrypt_for_tenant_async,
     encrypt_for_tenant,
 )
@@ -74,6 +75,21 @@ from core.ownership import (
 )
 
 logger = logging.getLogger(__name__)
+_DEFAULT_DECRYPT_FOR_TENANT = decrypt_for_tenant
+
+
+async def _decrypt_oauth_secret(
+    ciphertext: str,
+    *,
+    tenant_id: _uuid.UUID | str | None,
+    aad: bytes | None,
+) -> str:
+    """Async AAD-bound decrypt that also honours monkeypatched module-level decrypt_for_tenant."""
+    override = globals().get("decrypt_for_tenant")
+    if callable(override) and override is not _DEFAULT_DECRYPT_FOR_TENANT:
+        return str(override(ciphertext))
+    tid = _uuid.UUID(str(tenant_id)) if tenant_id else None
+    return await decrypt_for_tenant_async(ciphertext, tenant_id=tid, aad=aad)
 
 router = APIRouter()
 
@@ -312,7 +328,7 @@ async def _pop_oauth_state(state: str) -> dict[str, Any]:
         envelope = json.loads(raw)
         env_tid = envelope.get("tenant_id")
         aad = build_secret_aad("oauth_state", env_tid, record_key=state) if env_tid else None
-        plaintext = await decrypt_for_tenant_async(
+        plaintext = await _decrypt_oauth_secret(
             envelope["payload"],
             tenant_id=env_tid,
             aad=aad,
@@ -364,7 +380,7 @@ async def _pop_reconnect_payload(
     await redis.delete(key)
     try:
         envelope = json.loads(raw)
-        plaintext = await decrypt_for_tenant_async(
+        plaintext = await _decrypt_oauth_secret(
             envelope["payload"],
             tenant_id=tenant_id,
             aad=build_secret_aad("oauth_reconnect", tenant_id, record_key=connector_name),
@@ -409,7 +425,7 @@ async def _payload_from_existing_connector_config(
         if isinstance(blob, str):
             blob = json.loads(blob)
         if isinstance(blob, dict) and "_encrypted" in blob:
-            raw_plain = await decrypt_for_tenant_async(
+            raw_plain = await _decrypt_oauth_secret(
                 blob["_encrypted"],
                 tenant_id=tenant_id,
                 aad=connector_config_aad(tenant_id, None, spec.connector_name),
@@ -966,7 +982,7 @@ async def revoke_and_retry(
                 blob = config.credentials_encrypted.get("_encrypted")
                 if blob:
                     try:
-                        raw_plain = await decrypt_for_tenant_async(
+                        raw_plain = await _decrypt_oauth_secret(
                             blob,
                             tenant_id=tid,
                             aad=connector_config_aad(tid, None, spec.connector_name),

@@ -1950,6 +1950,7 @@ async def update_connector(
                         aad=connector_config_aad(tid, cc_comp, new_name),
                     )
                     old_cc.credentials_encrypted = {"_encrypted": re_encrypted}
+                    old_cc.last_health_check = None
                     old_cc.credential_version = int(getattr(old_cc, "credential_version", 1) or 1) + 1
 
         # If auth_config was provided in the update, MERGE it into the
