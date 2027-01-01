@@ -5684,7 +5684,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 1001,
+    "source_line": 1057,
     "tenant_required": true
   },
   {
@@ -5702,7 +5702,25 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.create",
-    "source_line": 1092,
+    "source_line": 1148,
+    "tenant_required": true
+  },
+  {
+    "audit_event": "connectors.byok.verify",
+    "auth_required": true,
+    "function": "verify_connector_byok_key",
+    "idempotency": "read-only-kms-probe",
+    "key": "POST /api/v1/connectors/byok/verify api/v1/connectors.py:verify_connector_byok_key",
+    "metadata_present": true,
+    "methods": [
+      "POST"
+    ],
+    "module": "api/v1/connectors.py",
+    "path": "/api/v1/connectors/byok/verify",
+    "public_exempt_reason": null,
+    "rate_limit": "admin-mutating",
+    "scope": "connectors.create",
+    "source_line": 1759,
     "tenant_required": true
   },
   {
@@ -5720,7 +5738,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 1287,
+    "source_line": 1367,
     "tenant_required": true
   },
   {
@@ -5738,7 +5756,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.cmo_vendor_sandbox.write",
-    "source_line": 1360,
+    "source_line": 1440,
     "tenant_required": true
   },
   {
@@ -5756,7 +5774,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.contracts.read",
-    "source_line": 845,
+    "source_line": 901,
     "tenant_required": true
   },
   {
@@ -5792,7 +5810,7 @@
     "public_exempt_reason": null,
     "rate_limit": "default",
     "scope": "connectors.read",
-    "source_line": 104,
+    "source_line": 105,
     "tenant_required": true
   },
   {
@@ -5810,7 +5828,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.create",
-    "source_line": 139,
+    "source_line": 140,
     "tenant_required": true
   },
   {
@@ -5828,7 +5846,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.personal.write",
-    "source_line": 252,
+    "source_line": 271,
     "tenant_required": true
   },
   {
@@ -5846,7 +5864,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.test",
-    "source_line": 286,
+    "source_line": 305,
     "tenant_required": true
   },
   {
@@ -5864,7 +5882,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.test",
-    "source_line": 194,
+    "source_line": 199,
     "tenant_required": true
   },
   {
@@ -5882,7 +5900,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.oauth.initiate.admin",
-    "source_line": 785,
+    "source_line": 844,
     "tenant_required": true
   },
   {
@@ -5900,7 +5918,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.oauth.providers.read",
-    "source_line": 765,
+    "source_line": 824,
     "tenant_required": false
   },
   {
@@ -5918,7 +5936,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.oauth.reconnect.admin",
-    "source_line": 864,
+    "source_line": 923,
     "tenant_required": true
   },
   {
@@ -5936,8 +5954,26 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.registry.read",
-    "source_line": 785,
+    "source_line": 841,
     "tenant_required": false
+  },
+  {
+    "audit_event": "connectors.security_posture.read",
+    "auth_required": true,
+    "function": "get_connector_security_posture",
+    "idempotency": "read-only",
+    "key": "GET /api/v1/connectors/security-posture api/v1/connectors.py:get_connector_security_posture",
+    "metadata_present": true,
+    "methods": [
+      "GET"
+    ],
+    "module": "api/v1/connectors.py",
+    "path": "/api/v1/connectors/security-posture",
+    "public_exempt_reason": null,
+    "rate_limit": "standard",
+    "scope": "connectors.read",
+    "source_line": 1654,
+    "tenant_required": true
   },
   {
     "audit_event": "connectors.traces.reconcile",
@@ -5972,7 +6008,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.delete",
-    "source_line": 1919,
+    "source_line": 2213,
     "tenant_required": true
   },
   {
@@ -5990,7 +6026,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.read",
-    "source_line": 1555,
+    "source_line": 1804,
     "tenant_required": true
   },
   {
@@ -6008,7 +6044,7 @@
     "public_exempt_reason": null,
     "rate_limit": "admin-mutating",
     "scope": "connectors.update",
-    "source_line": 1611,
+    "source_line": 1860,
     "tenant_required": true
   },
   {
@@ -6026,7 +6062,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.health.read",
-    "source_line": 1959,
+    "source_line": 2317,
     "tenant_required": true
   },
   {
@@ -6044,7 +6080,7 @@
     "public_exempt_reason": null,
     "rate_limit": "connector-test",
     "scope": "connectors.test",
-    "source_line": 2018,
+    "source_line": 2376,
     "tenant_required": true
   },
   {
@@ -10562,7 +10598,7 @@
     "public_exempt_reason": "oauth-state-validated-authorization-code",
     "rate_limit": "oauth-callback",
     "scope": "public:connectors.oauth.callback",
-    "source_line": 976,
+    "source_line": 1040,
     "tenant_required": true
   },
   {
@@ -15350,7 +15386,7 @@
     "public_exempt_reason": null,
     "rate_limit": "standard",
     "scope": "connectors.tools.read",
-    "source_line": 908,
+    "source_line": 964,
     "tenant_required": true
   },
   {

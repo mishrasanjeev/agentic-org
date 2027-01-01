@@ -1053,6 +1053,12 @@ async def _legacy_startup_schema_repair_for_local_only() -> None:
                 "ON connector_configs(tenant_id, company_id)"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE connector_configs "
+                "ADD COLUMN IF NOT EXISTS credential_version INTEGER NOT NULL DEFAULT 1"
+            )
+        )
         await conn.execute(text("ALTER TABLE connector_configs ENABLE ROW LEVEL SECURITY"))
         await conn.execute(text("ALTER TABLE connector_configs FORCE ROW LEVEL SECURITY"))
         await conn.execute(text("DROP POLICY IF EXISTS tenant_isolation ON connector_configs"))

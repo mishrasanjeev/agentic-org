@@ -9,6 +9,7 @@ from sqlalchemy import (
     TIMESTAMP,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     func,
@@ -62,6 +63,9 @@ class ConnectorConfig(BaseModel):
     )
     credentials_encrypted: Mapped[dict] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    credential_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
     config: Mapped[dict] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid as _uuid
@@ -12,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from api.deps import get_current_tenant, require_scope
@@ -67,6 +68,7 @@ _CONNECTOR_CREDENTIAL_ROTATION_KEYS = (
     "bot_token",
     "bridge_token",
     "client_secret",
+    "kms_signing_key_version",
     "password",
     "private_key",
     "private_key_passphrase",
@@ -644,9 +646,17 @@ async def _connector_config_credentials(
         if isinstance(creds, str):
             creds = _cjson.loads(creds)
         if isinstance(creds, dict) and "_encrypted" in creds:
-            from core.crypto import decrypt_for_tenant
+            from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-            return _cjson.loads(decrypt_for_tenant(creds["_encrypted"]))
+            conn_name = str(getattr(config, "connector_name", "") or "")
+            comp_id = getattr(config, "company_id", None)
+            aad = connector_config_aad(tenant_id, comp_id, conn_name) if conn_name else None
+            raw_plain = await decrypt_for_tenant_async(
+                creds["_encrypted"],
+                tenant_id=tenant_id,
+                aad=aad,
+            )
+            return _cjson.loads(raw_plain)
         return creds if isinstance(creds, dict) else {}
     # enterprise-gate: broad-except-ok reason=connector-contract-secret-decrypt-fails-closed-empty
     except Exception:
@@ -656,6 +666,52 @@ async def _connector_config_credentials(
             exc_info=True,
         )
         return {}
+
+
+def _validate_connector_secret_refs(
+    tenant_id: _uuid.UUID,
+    *,
+    secret_ref: str | None = None,
+    auth_config: dict[str, Any] | None = None,
+) -> None:
+    """Block unauthorized ``gcp://`` Secret Manager references at the API boundary."""
+    from connectors.framework.base_connector import validate_gcp_secret_ref
+
+    candidates: list[str] = []
+    if isinstance(secret_ref, str) and secret_ref.strip().lower().startswith("gcp://"):
+        candidates.append(secret_ref.strip())
+    if isinstance(auth_config, dict):
+        for key, value in auth_config.items():
+            if not isinstance(value, str):
+                continue
+            stripped = value.strip()
+            if stripped.lower().startswith("gcp://") or (
+                str(key).strip().lower() in {"secret_ref", "gcp_secret_ref"}
+                and stripped.lower().startswith("gcp://")
+            ):
+                candidates.append(stripped)
+    for ref in candidates:
+        try:
+            validate_gcp_secret_ref(ref, tenant_id=str(tenant_id), strict_override=True)
+        except (PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_SAFE_NON_SECRET_KEYS = frozenset({"auth_type", "token_url", "oauth_token_url", "kms_signing_key_version"})
+
+
+def _strip_secret_keys_from_non_secret_config(non_secret_config: dict[str, Any]) -> dict[str, Any]:
+    """Ensure credential-bearing keys never land in plaintext ConnectorConfig.config."""
+    cleaned: dict[str, Any] = {}
+    for key, value in (non_secret_config or {}).items():
+        lowered = str(key).strip().lower()
+        if lowered not in _SAFE_NON_SECRET_KEYS and (
+            lowered in _CONNECTOR_CREDENTIAL_ROTATION_KEYS
+            or any(marker in lowered for marker in _CMO_SECRET_KEY_MARKERS)
+        ):
+            continue
+        cleaned[key] = value
+    return cleaned
 
 
 async def _assert_public_base_url(base_url: str) -> None:
@@ -1112,6 +1168,11 @@ async def register_connector(
     # new writes go to connector_configs.credentials_encrypted via
     # tenant-aware encryption.
     secret_fields = _clean_auth_config(body.auth_config)
+    _validate_connector_secret_refs(
+        tid,
+        secret_ref=body.secret_ref,
+        auth_config=secret_fields,
+    )
     non_secret_config = {
         "base_url": normalised_base_url,
         "auth_type": body.auth_type,
@@ -1130,7 +1191,9 @@ async def register_connector(
         )
     else:
         secret_fields = _canonicalize_connector_secret_urls(body.name, secret_fields)
+    non_secret_config = _strip_secret_keys_from_non_secret_config(non_secret_config)
 
+    new_cred_version: int | None = None
     async with get_tenant_session(tid, company_uuid) as session:
         connector = Connector(
             tenant_id=tid,
@@ -1217,10 +1280,14 @@ async def register_connector(
             # caller who may mutate this connector may write its config.
             if not can_mutate_connector(connector, caller):
                 raise HTTPException(403, "Only a tenant admin or the connector's owner can change this connector")
-            from core.crypto import encrypt_for_tenant
+            from core.crypto import connector_config_aad, encrypt_for_tenant
             from core.models.connector_config import ConnectorConfig
 
-            encrypted_creds = await encrypt_for_tenant(json.dumps(secret_fields), tid)
+            encrypted_creds = await encrypt_for_tenant(
+                json.dumps(secret_fields),
+                tid,
+                aad=connector_config_aad(tid, company_uuid, body.name),
+            )
             # Uday 2026-04-26 (BUG 1): connector_configs has its own
             # UniqueConstraint(tenant_id, connector_name). When the
             # Connector was reactivated above, an old ConnectorConfig
@@ -1248,6 +1315,8 @@ async def register_connector(
                 cc_existing.config = non_secret_config
                 cc_existing.auth_type = body.auth_type or "api_key"
                 cc_existing.status = "configured"
+                cc_existing.credential_version = int(getattr(cc_existing, "credential_version", 1) or 1) + 1
+                new_cred_version = int(cc_existing.credential_version)
                 cc_existing.health_status = (
                     "healthy"
                     if (body.name or "").strip().lower() == "zoho_books"
@@ -1270,7 +1339,18 @@ async def register_connector(
                     ),
                 )
                 session.add(cc)
+                new_cred_version = 1
             await session.flush()
+
+    if new_cred_version is not None:
+        from core.connectors.cache_invalidation import publish_connector_invalidation
+
+        await publish_connector_invalidation(
+            str(tid),
+            body.name,
+            company_id=str(company_uuid) if company_uuid else None,
+            credential_version=new_cred_version,
+        )
 
     return _connector_to_dict(connector, bool(secret_fields))
 
@@ -1361,7 +1441,8 @@ async def upsert_cmo_vendor_sandbox_connectors(
     body: CMOVendorSandboxConnectorsRequest,
     tenant_id: str = Depends(get_current_tenant),
 ):
-    from core.crypto import encrypt_for_tenant
+    from core.connectors.cache_invalidation import publish_connector_invalidation
+    from core.crypto import connector_config_aad, encrypt_for_tenant
     from core.models.connector_config import ConnectorConfig
 
     tid = _uuid.UUID(tenant_id)
@@ -1403,6 +1484,7 @@ async def upsert_cmo_vendor_sandbox_connectors(
             )
         connector_name, provider = provider_match
         credentials = _clean_auth_config(connector_input.credentials)
+        _validate_connector_secret_refs(tid, auth_config=credentials)
         missing_credentials = [
             name
             for name in provider["required_credentials"]
@@ -1440,12 +1522,14 @@ async def upsert_cmo_vendor_sandbox_connectors(
         }
 
     summaries: list[dict[str, Any]] = []
+    invalidations: list[tuple[str, int]] = []
     async with get_tenant_session(tid, company_uuid) as session:
         for category in _CMO_SANDBOX_CATEGORIES:
             row = prepared[category]
             encrypted = await encrypt_for_tenant(
                 json.dumps(row["credentials"], sort_keys=True),
                 tid,
+                aad=connector_config_aad(tid, company_uuid, row["connector_name"]),
             )
 
             connector_result = await session.execute(
@@ -1507,6 +1591,7 @@ async def upsert_cmo_vendor_sandbox_connectors(
                         health_status="healthy",
                     )
                 )
+                invalidations.append((row["connector_name"], 1))
             else:
                 existing.display_name = row["display_name"]
                 existing.auth_type = row["auth_type"]
@@ -1516,6 +1601,8 @@ async def upsert_cmo_vendor_sandbox_connectors(
                 existing.status = "configured"
                 existing.health_status = "healthy"
                 existing.sync_error = None
+                existing.credential_version = int(getattr(existing, "credential_version", 1) or 1) + 1
+                invalidations.append((row["connector_name"], int(existing.credential_version)))
             summaries.append(
                 {
                     "category": category,
@@ -1534,11 +1621,173 @@ async def upsert_cmo_vendor_sandbox_connectors(
             )
         await session.commit()
 
+    for conn_name, cred_ver in invalidations:
+        await publish_connector_invalidation(
+            str(tid),
+            conn_name,
+            company_id=str(company_uuid) if company_uuid else None,
+            credential_version=cred_ver,
+        )
+
     return {
         "status": "ready",
         "message": "CMO vendor-sandbox ConnectorConfig rows configured.",
         "categories": summaries,
         "missing_categories": [],
+    }
+
+
+class ByokVerifyRequest(BaseModel):
+    kek_resource: str = Field(..., min_length=10, max_length=512)
+
+
+# ── GET /connectors/security-posture ─────────────────────────────────────────
+@router.get("/connectors/security-posture", dependencies=[require_scope("connectors.read")])
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="connectors.read",
+    rate_limit="standard",
+    idempotency="read-only",
+    audit_event="connectors.security_posture.read",
+)
+async def get_connector_security_posture(
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+    company_id: str | None = None,
+):
+    """Return metadata-only cryptographic posture for tenant connector credentials.
+
+    Never decrypts or returns secret values, ciphertexts, or key material.
+    """
+    caller = caller_from_request(request)
+    if not caller.is_admin:
+        raise HTTPException(403, "Admin role required to inspect connector credential security posture")
+
+    from core.config import settings
+    from core.crypto.byok import classify_ciphertext_tier
+    from core.models.connector_config import ConnectorConfig
+    from core.models.tenant import Tenant
+
+    tid = _uuid.UUID(tenant_id)
+    company_uuid = await _validated_company_scope(tid, company_id)
+    async with get_tenant_session(tid, company_uuid) as session:
+        byok_kek = (
+            await session.execute(select(Tenant.byok_kek_resource).where(Tenant.id == tid))
+        ).scalar_one_or_none()
+        conn_rows = (
+            await session.execute(select(Connector).where(Connector.tenant_id == tid))
+        ).scalars().all()
+        cc_rows = (
+            await session.execute(
+                select(ConnectorConfig).where(
+                    ConnectorConfig.tenant_id == tid,
+                    (
+                        ConnectorConfig.company_id == company_uuid
+                        if company_uuid is not None
+                        else ConnectorConfig.company_id.is_(None)
+                    ),
+                )
+            )
+        ).scalars().all()
+
+    conn_by_name = {str(c.name): c for c in conn_rows}
+    now = datetime.now(UTC)
+    tier_counts: dict[str, int] = {}
+    items: list[dict[str, Any]] = []
+    for cc in cc_rows:
+        tier_info = classify_ciphertext_tier(
+            cc.credentials_encrypted,
+            tenant_byok_kek=byok_kek if isinstance(byok_kek, str) else "",
+        )
+        tier = str(tier_info["tier"])
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+        conn = conn_by_name.get(str(cc.connector_name))
+        ref_ts = cc.updated_at or cc.created_at
+        age_days = max(0, int((now - ref_ts).total_seconds() // 86400)) if ref_ts else None
+        plaintext_auth_empty = True if conn is None else not bool(conn.auth_config)
+        items.append(
+            {
+                "connector_name": cc.connector_name,
+                "status": cc.status,
+                "connector_status": conn.status if conn is not None else None,
+                "encryption_tier": tier,
+                "aad_bound": bool(tier_info["aad_bound"]),
+                "kms_backed": bool(tier_info["kms_backed"]),
+                "byok": bool(tier_info["byok"]),
+                "credential_version": int(getattr(cc, "credential_version", 1) or 1),
+                "plaintext_auth_config_empty": plaintext_auth_empty,
+                "age_days": age_days,
+                "health_status": cc.health_status,
+            }
+        )
+
+    return {
+        "tenant_id": str(tid),
+        "company_id": str(company_uuid) if company_uuid else None,
+        "byok_configured": bool(isinstance(byok_kek, str) and byok_kek.strip()),
+        "summary": {
+            "total_configs": len(items),
+            "by_tier": tier_counts,
+            "aad_bound_count": sum(1 for item in items if item["aad_bound"]),
+            "kms_backed_count": sum(1 for item in items if item["kms_backed"]),
+            "plaintext_auth_config_leaks": sum(1 for item in items if not item["plaintext_auth_config_empty"]),
+        },
+        "runtime_controls": {
+            "require_kms_envelope": bool(getattr(settings, "require_kms_envelope", False)),
+            "crypto_require_aad": bool(getattr(settings, "crypto_require_aad", False)),
+            "byok_disable_dek_cache": bool(getattr(settings, "byok_disable_dek_cache", False)),
+            "byok_strict_kek_match": bool(getattr(settings, "byok_strict_kek_match", False)),
+            "credential_broker_enabled": bool(getattr(settings, "credential_broker_enabled", False)),
+            "connector_gcp_secret_ref_enabled": bool(getattr(settings, "connector_gcp_secret_ref_enabled", False)),
+            "connector_cache_ttl_seconds": int(getattr(settings, "connector_cache_ttl_seconds", 300)),
+        },
+        "connectors": items,
+    }
+
+
+# ── POST /connectors/byok/verify ─────────────────────────────────────────────
+@router.post("/connectors/byok/verify", dependencies=[require_scope("connectors.create")])
+@route_meta(
+    auth_required=True,
+    tenant_required=True,
+    scope="connectors.create",
+    rate_limit="admin-mutating",
+    idempotency="read-only-kms-probe",
+    audit_event="connectors.byok.verify",
+)
+async def verify_connector_byok_key(
+    body: ByokVerifyRequest,
+    request: Request,
+    tenant_id: str = Depends(get_current_tenant),
+):
+    """Validate format and execute a live Cloud KMS Encrypt/Decrypt round-trip probe."""
+    caller = caller_from_request(request)
+    if not caller.is_admin:
+        raise HTTPException(403, "Admin role required to verify BYOK KMS keys")
+
+    from core.crypto.byok import validate_kms_kek_resource, verify_byok_kek_roundtrip
+
+    try:
+        normalized_kek = validate_kms_kek_resource(body.kek_resource)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        probe = await asyncio.to_thread(verify_byok_kek_roundtrip, normalized_kek)
+    # enterprise-gate: broad-except-ok reason=kms-roundtrip-probe-fails-closed-with-sanitized-422
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "byok_kms_probe_failed",
+                "reason": type(exc).__name__,
+                "kek_resource": normalized_kek,
+            },
+        ) from None
+    return {
+        "tenant_id": tenant_id,
+        **probe,
     }
 
 
@@ -1667,6 +1916,7 @@ async def update_connector(
             setattr(connector, field, value)
 
         if new_name and new_name != old_name:
+            from core.crypto import connector_config_aad, decrypt_for_tenant_async, encrypt_for_tenant
             from core.models.connector_config import ConnectorConfig
 
             rename_cc_result = await session.execute(
@@ -1681,9 +1931,27 @@ async def update_connector(
                 )
             )
             for old_cc in rename_cc_result.scalars().all():
+                if not hasattr(old_cc, "connector_name"):
+                    continue
                 old_cc.connector_name = new_name
-                if old_cc.display_name == old_name:
+                if getattr(old_cc, "display_name", None) == old_name:
                     old_cc.display_name = new_name
+                enc_dict = getattr(old_cc, "credentials_encrypted", None)
+                if isinstance(enc_dict, dict) and isinstance(enc_dict.get("_encrypted"), str):
+                    cc_comp = getattr(old_cc, "company_id", None)
+                    plain_blob = await decrypt_for_tenant_async(
+                        enc_dict["_encrypted"],
+                        tenant_id=tid,
+                        aad=connector_config_aad(tid, cc_comp, old_name),
+                    )
+                    re_encrypted = await encrypt_for_tenant(
+                        plain_blob,
+                        tid,
+                        aad=connector_config_aad(tid, cc_comp, new_name),
+                    )
+                    old_cc.credentials_encrypted = {"_encrypted": re_encrypted}
+                    old_cc.last_health_check = None
+                    old_cc.credential_version = int(getattr(old_cc, "credential_version", 1) or 1) + 1
 
         # If auth_config was provided in the update, MERGE it into the
         # existing encrypted credentials (PR #305 P0 fix 2026-04-24).
@@ -1709,6 +1977,11 @@ async def update_connector(
             if raw_new_secrets
             else None
         )
+        _validate_connector_secret_refs(
+            tid,
+            secret_ref=updates.get("secret_ref"),
+            auth_config=new_secrets,
+        )
         credential_surface_changed = bool(new_secrets) or any(
             field in updates for field in ("base_url", "auth_type")
         )
@@ -1729,9 +2002,9 @@ async def update_connector(
                 status_code=400,
                 detail="Changing connector endpoint/host requires rotating credentials in the same request",
             )
+        updated_cred_version: int | None = None
         if new_secrets:
-            from core.crypto import encrypt_for_tenant
-            from core.crypto.tenant_secrets import decrypt_for_tenant
+            from core.crypto import connector_config_aad, decrypt_for_tenant_async, encrypt_for_tenant
             from core.models.connector_config import ConnectorConfig
 
             cc_result = await session.execute(
@@ -1761,8 +2034,12 @@ async def update_connector(
                     # the write, keep credentials_encrypted untouched,
                     # return a 500 with a pointer to re-registration.
                     try:
-                        existing_plain = decrypt_for_tenant(enc)
-                        existing = __import__("json").loads(existing_plain)
+                        existing_plain = await decrypt_for_tenant_async(
+                            enc,
+                            tenant_id=tid,
+                            aad=connector_config_aad(tid, company_uuid, connector.name),
+                        )
+                        existing = json.loads(existing_plain)
                         if isinstance(existing, dict):
                             merged_secrets.update(existing)
                         else:
@@ -1813,14 +2090,16 @@ async def update_connector(
                 await _validate_zoho_books_readiness(merged_secrets)
 
             encrypted = await encrypt_for_tenant(
-                __import__("json").dumps(merged_secrets), tid
+                json.dumps(merged_secrets),
+                tid,
+                aad=connector_config_aad(tid, company_uuid, connector.name),
             )
             if cc:
                 cc.credentials_encrypted = {"_encrypted": encrypted}
                 # A health check proves the credentials it ran against, not these.
                 cc.last_health_check = None
                 cc.auth_type = connector.auth_type or cc.auth_type
-                cc.config = (
+                cc.config = _strip_secret_keys_from_non_secret_config(
                     zoho_non_secret_config
                     if zoho_non_secret_config is not None
                     else {
@@ -1836,6 +2115,8 @@ async def update_connector(
                     else "unknown"
                 )
                 cc.sync_error = None
+                cc.credential_version = int(getattr(cc, "credential_version", 1) or 1) + 1
+                updated_cred_version = int(cc.credential_version)
             else:
                 new_cc = ConnectorConfig(
                     tenant_id=tid,
@@ -1844,7 +2125,7 @@ async def update_connector(
                     display_name=connector.name,
                     auth_type=connector.auth_type or "api_key",
                     credentials_encrypted={"_encrypted": encrypted},
-                    config=zoho_non_secret_config or {},
+                    config=_strip_secret_keys_from_non_secret_config(zoho_non_secret_config or {}),
                     status="configured",
                     health_status=(
                         "healthy"
@@ -1853,6 +2134,7 @@ async def update_connector(
                     ),
                 )
                 session.add(new_cc)
+                updated_cred_version = 1
         elif credential_surface_changed:
             from core.models.connector_config import ConnectorConfig
 
@@ -1878,20 +2160,32 @@ async def update_connector(
                     region = _infer_zoho_region(connector.base_url, next_config)
                     next_config["region"] = region
                     next_config["token_url"] = _ZOHO_TOKEN_URLS[region]
-                cc.config = next_config
+                cc.config = _strip_secret_keys_from_non_secret_config(next_config)
                 cc.auth_type = connector.auth_type or cc.auth_type
                 cc.health_status = "unknown"
                 cc.last_health_check = None
                 cc.sync_error = "credential_surface_changed"
+                cc.credential_version = int(getattr(cc, "credential_version", 1) or 1) + 1
+                updated_cred_version = int(cc.credential_version)
 
         await session.commit()
         await session.refresh(connector)
 
-    from core.langgraph.tool_adapter import invalidate_connector_cache
+    from core.connectors.cache_invalidation import publish_connector_invalidation
 
-    invalidate_connector_cache(str(tid), old_name)
+    await publish_connector_invalidation(
+        str(tid),
+        old_name,
+        company_id=str(company_uuid) if company_uuid else None,
+        credential_version=updated_cred_version,
+    )
     if connector.name != old_name:
-        invalidate_connector_cache(str(tid), connector.name)
+        await publish_connector_invalidation(
+            str(tid),
+            connector.name,
+            company_id=str(company_uuid) if company_uuid else None,
+            credential_version=updated_cred_version,
+        )
 
     return _connector_to_dict(connector)
 
@@ -1921,8 +2215,12 @@ async def delete_connector(
     request: Request,
     tenant_id: str = Depends(get_current_tenant),
 ):
+    from core.models.company import Company
+    from core.models.connector_config import ConnectorConfig
+
     caller = caller_from_request(request)
     tid = _uuid.UUID(tenant_id)
+    company_ids: list[_uuid.UUID] = []
     async with get_tenant_session(tid) as session:
         result = await session.execute(
             select(Connector).where(
@@ -1934,15 +2232,75 @@ async def delete_connector(
         require_connector_mutable(connector, caller)
         deleted_name = connector.name
         connector.status = "deleted"
+        connector.auth_config = {}
+        # Tier 1: cryptographically shred stored ciphertext on soft-delete so
+        # deleted connectors cannot retain active refresh/API credentials.
+        await session.execute(
+            update(ConnectorConfig)
+            .where(
+                ConnectorConfig.tenant_id == tid,
+                ConnectorConfig.connector_name == deleted_name,
+            )
+            .values(
+                credentials_encrypted={},
+                status="revoked",
+                health_status="unknown",
+                last_health_check=None,
+                sync_error="connector_deleted",
+                credential_version=ConnectorConfig.credential_version + 1,
+            )
+        )
+        company_rows = (
+            await session.execute(select(Company.id).where(Company.tenant_id == tid))
+        ).scalars().all()
+        company_ids = [cid for cid in company_rows if isinstance(cid, _uuid.UUID)]
 
-    from core.langgraph.tool_adapter import invalidate_connector_cache
+    for cid in company_ids:
+        async with get_tenant_session(tid, cid) as comp_session:
+            await comp_session.execute(
+                update(ConnectorConfig)
+                .where(
+                    ConnectorConfig.tenant_id == tid,
+                    ConnectorConfig.company_id == cid,
+                    ConnectorConfig.connector_name == deleted_name,
+                )
+                .values(
+                    credentials_encrypted={},
+                    status="revoked",
+                    health_status="unknown",
+                    last_health_check=None,
+                    sync_error="connector_deleted",
+                    credential_version=ConnectorConfig.credential_version + 1,
+                )
+            )
 
-    invalidate_connector_cache(str(tid), deleted_name)
+    _log.info(
+        "connector_credentials_shredded tenant_id=%s connector=%s company_scopes=%d",
+        tid,
+        deleted_name,
+        len(company_ids),
+    )
+
+    from core.connectors.cache_invalidation import publish_connector_invalidation
+
+    await publish_connector_invalidation(
+        str(tid),
+        deleted_name,
+        clear_crypto_caches=True,
+    )
+    for cid in company_ids:
+        await publish_connector_invalidation(
+            str(tid),
+            deleted_name,
+            company_id=str(cid),
+            clear_crypto_caches=False,
+        )
 
     return {
         "connector_id": str(conn_id),
         "status": "deleted",
-        "message": "Connector archived. Restore via PUT with status=active.",
+        "credentials_shredded": True,
+        "message": "Connector archived and stored credentials shredded. Re-register credentials to restore.",
     }
 
 
@@ -2027,8 +2385,6 @@ async def test_connector(
     probe, and return the result. Useful for verifying credentials
     after initial setup.
     """
-    import asyncio
-
     from connectors.registry import ConnectorRegistry
 
     tid = _uuid.UUID(tenant_id)
@@ -2063,8 +2419,7 @@ async def test_connector(
     )
     await _assert_public_base_url(effective_base_url)
 
-    # Load credentials from ENCRYPTED connector_configs first,
-    # falling back to legacy plaintext auth_config for backward compat.
+    # Load credentials from ENCRYPTED connector_configs first.
     config: dict = {}
     try:
         from core.models.connector_config import ConnectorConfig
@@ -2082,16 +2437,25 @@ async def test_connector(
                 )
             )
             cc = cc_result.scalar_one_or_none()
-            if cc and cc.credentials_encrypted:
+            if (
+                cc
+                and str(getattr(cc, "status", "") or "").lower() not in {"deleted", "revoked", "disabled"}
+                and cc.credentials_encrypted
+            ):
                 import json as _cjson
 
                 creds = cc.credentials_encrypted
                 if isinstance(creds, str):
                     creds = _cjson.loads(creds)
                 if isinstance(creds, dict) and "_encrypted" in creds:
-                    from core.crypto import decrypt_for_tenant
+                    from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-                    creds = _cjson.loads(decrypt_for_tenant(creds["_encrypted"]))
+                    raw_plain = await decrypt_for_tenant_async(
+                        creds["_encrypted"],
+                        tenant_id=tid,
+                        aad=connector_config_aad(tid, company_uuid, connector.name),
+                    )
+                    creds = _cjson.loads(raw_plain)
                 config = {**(cc.config or {}), **(creds or {})}
     # enterprise-gate: broad-except-ok reason=connector-test-encrypted-credential-load-falls-through-unhealthy
     except Exception:
@@ -2107,7 +2471,7 @@ async def test_connector(
     # GSTNCredential for this tenant.
     if not config and company_uuid is not None and connector.name.lower() in ("gstn", "gst"):
         try:
-            from core.crypto import decrypt_for_tenant
+            from core.crypto import decrypt_for_tenant_async
             from core.models.gstn_credential import GSTNCredential
 
             async with get_tenant_session(tid, company_uuid) as session:
@@ -2123,7 +2487,10 @@ async def test_connector(
                 )
                 gstn_cred = gstn_result.scalar_one_or_none()
             if gstn_cred and gstn_cred.password_encrypted:
-                decrypted_pw = decrypt_for_tenant(gstn_cred.password_encrypted)
+                decrypted_pw = await decrypt_for_tenant_async(
+                    gstn_cred.password_encrypted,
+                    tenant_id=tid,
+                )
                 config = {
                     "gstin": gstn_cred.gstin,
                     "username": gstn_cred.username,
@@ -2186,10 +2553,14 @@ async def test_connector(
         }
     try:
         instance = connector_cls(config)
+        instance._tenant_id = str(tid)
         try:
             await asyncio.wait_for(instance.connect(), timeout=10)
             health = await asyncio.wait_for(instance.health_check(), timeout=10)
         finally:
+            scrub = getattr(instance, "scrub_credentials", None)
+            if callable(scrub):
+                scrub()
             await instance.disconnect()
 
         # Update last health check time

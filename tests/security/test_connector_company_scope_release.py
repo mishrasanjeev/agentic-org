@@ -172,6 +172,8 @@ async def test_token_refresh_enumerates_global_and_company_rls_contexts(
 
         async def scalars(self, statement: Any) -> _RowsResult:
             sql = str(statement)
+            if "FROM connectors" in sql:
+                return _RowsResult([])
             if "FROM companies" in sql:
                 return _RowsResult([COMPANY_ID])
             if "FROM connector_configs" in sql:

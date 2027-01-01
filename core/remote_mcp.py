@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from typing import Any
@@ -75,7 +74,7 @@ async def catalog(
 
 
 async def credentials(tenant_id: str, connector: Connector, company_id: str | None = None) -> str:
-    from core.crypto import decrypt_for_tenant
+    from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
     tid = UUID(str(tenant_id))
     company = UUID(str(company_id)) if company_id else None
@@ -91,9 +90,14 @@ async def credentials(tenant_id: str, connector: Connector, company_id: str | No
         if row is None:
             row = (await session.execute(query.where(ConnectorConfig.company_id.is_(None)))).scalar_one_or_none()
         encrypted = row.credentials_encrypted if row else None
+        row_company_id = row.company_id if row else None
     if not isinstance(encrypted, dict) or not isinstance(encrypted.get("_encrypted"), str):
         raise RemoteMCPError("MCP credentials are missing or disabled; reconnect this connector")
-    raw = await asyncio.to_thread(decrypt_for_tenant, encrypted["_encrypted"])
+    raw = await decrypt_for_tenant_async(
+        encrypted["_encrypted"],
+        tenant_id=tid,
+        aad=connector_config_aad(tid, row_company_id, connector.name),
+    )
     token = json.loads(raw).get("access_token")
     if not isinstance(token, str) or not token:
         raise RemoteMCPError("MCP bearer token is missing; reconnect this connector")

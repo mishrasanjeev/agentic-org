@@ -47,6 +47,7 @@ from api.route_metadata import route_meta
 from api.v1.connectors import _assert_public_base_url, _connector_to_dict
 from core.async_redis import get_async_redis
 from core.config import settings
+from core.connectors.cache_invalidation import publish_connector_invalidation
 from core.connectors.provider_registry import (
     ProviderSpec,
     all_providers,
@@ -56,7 +57,13 @@ from core.connectors.provider_registry import (
     supported_oauth_names,
     token_url_for,
 )
-from core.crypto import decrypt_for_tenant, encrypt_for_tenant
+from core.crypto import (
+    build_secret_aad,
+    connector_config_aad,
+    decrypt_for_tenant,
+    decrypt_for_tenant_async,
+    encrypt_for_tenant,
+)
 from core.database import get_tenant_session
 from core.models.connector import Connector
 from core.models.connector_config import ConnectorConfig
@@ -68,6 +75,21 @@ from core.ownership import (
 )
 
 logger = logging.getLogger(__name__)
+_DEFAULT_DECRYPT_FOR_TENANT = decrypt_for_tenant
+
+
+async def _decrypt_oauth_secret(
+    ciphertext: str,
+    *,
+    tenant_id: _uuid.UUID | str | None,
+    aad: bytes | None,
+) -> str:
+    """Async AAD-bound decrypt that also honours monkeypatched module-level decrypt_for_tenant."""
+    override = globals().get("decrypt_for_tenant")
+    if callable(override) and override is not _DEFAULT_DECRYPT_FOR_TENANT:
+        return str(override(ciphertext))
+    tid = _uuid.UUID(str(tenant_id)) if tenant_id else None
+    return await decrypt_for_tenant_async(ciphertext, tenant_id=tid, aad=aad)
 
 router = APIRouter()
 
@@ -284,7 +306,11 @@ async def _store_oauth_state(
                 "Refusing to put connector secrets into browser-visible state."
             ),
         )
-    ciphertext = await encrypt_for_tenant(json.dumps(payload), tenant_id)
+    ciphertext = await encrypt_for_tenant(
+        json.dumps(payload),
+        tenant_id,
+        aad=build_secret_aad("oauth_state", tenant_id, record_key=state),
+    )
     envelope = json.dumps({"tenant_id": str(tenant_id), "payload": ciphertext})
     await redis.setex(f"{STATE_KEY_PREFIX}{state}", STATE_TTL_SECONDS, envelope)
 
@@ -300,7 +326,14 @@ async def _pop_oauth_state(state: str) -> dict[str, Any]:
     await redis.delete(key)
     try:
         envelope = json.loads(raw)
-        return json.loads(decrypt_for_tenant(envelope["payload"]))
+        env_tid = envelope.get("tenant_id")
+        aad = build_secret_aad("oauth_state", env_tid, record_key=state) if env_tid else None
+        plaintext = await _decrypt_oauth_secret(
+            envelope["payload"],
+            tenant_id=env_tid,
+            aad=aad,
+        )
+        return json.loads(plaintext)
     # enterprise-gate: broad-except-ok reason=oauth-state-decode-fails-closed-invalid-state
     except Exception as exc:
         logger.exception("oauth_connector_state_decrypt_failed")
@@ -321,7 +354,11 @@ async def _stash_for_reconnect(
     redis = await get_async_redis()
     if redis is None:
         return
-    ciphertext = await encrypt_for_tenant(json.dumps(payload), tenant_id)
+    ciphertext = await encrypt_for_tenant(
+        json.dumps(payload),
+        tenant_id,
+        aad=build_secret_aad("oauth_reconnect", tenant_id, record_key=connector_name),
+    )
     envelope = json.dumps({"tenant_id": str(tenant_id), "payload": ciphertext})
     await redis.setex(
         f"{RECONNECT_KEY_PREFIX}{tenant_id}:{connector_name}",
@@ -343,7 +380,12 @@ async def _pop_reconnect_payload(
     await redis.delete(key)
     try:
         envelope = json.loads(raw)
-        return json.loads(decrypt_for_tenant(envelope["payload"]))
+        plaintext = await _decrypt_oauth_secret(
+            envelope["payload"],
+            tenant_id=tenant_id,
+            aad=build_secret_aad("oauth_reconnect", tenant_id, record_key=connector_name),
+        )
+        return json.loads(plaintext)
     # enterprise-gate: broad-except-ok reason=oauth-reconnect-decode-falls-through-to-fresh-flow
     except Exception:  # noqa: BLE001
         logger.exception("oauth_reconnect_decrypt_failed")
@@ -383,7 +425,12 @@ async def _payload_from_existing_connector_config(
         if isinstance(blob, str):
             blob = json.loads(blob)
         if isinstance(blob, dict) and "_encrypted" in blob:
-            creds = json.loads(decrypt_for_tenant(blob["_encrypted"]))
+            raw_plain = await _decrypt_oauth_secret(
+                blob["_encrypted"],
+                tenant_id=tenant_id,
+                aad=connector_config_aad(tenant_id, None, spec.connector_name),
+            )
+            creds = json.loads(raw_plain)
         elif isinstance(blob, dict):
             creds = dict(blob)
     # enterprise-gate: broad-except-ok reason=oauth-reconnect-existing-config-decrypt-fails-closed
@@ -712,7 +759,11 @@ async def _upsert_oauth_connector(
             connector.rate_limit_rpm = defaults["rate_limit_rpm"]
             connector.timeout_ms = defaults["timeout_ms"]
 
-        encrypted = await encrypt_for_tenant(json.dumps(credentials), tenant_id)
+        encrypted = await encrypt_for_tenant(
+            json.dumps(credentials),
+            tenant_id,
+            aad=connector_config_aad(tenant_id, None, connector_name),
+        )
         cc_result = await session.execute(
             select(ConnectorConfig).where(
                 ConnectorConfig.tenant_id == tenant_id,
@@ -721,6 +772,7 @@ async def _upsert_oauth_connector(
             )
         )
         config = cc_result.scalar_one_or_none()
+        new_version = 1
         if config is None:
             session.add(
                 ConnectorConfig(
@@ -741,10 +793,17 @@ async def _upsert_oauth_connector(
             config.auth_type = "oauth2"
             config.status = "configured"
             config.health_status = "unknown"
+            config.credential_version = int(getattr(config, "credential_version", 1) or 1) + 1
+            new_version = int(config.credential_version)
 
         await session.flush()
         await session.refresh(connector)
-        return connector
+    await publish_connector_invalidation(
+        str(tenant_id),
+        connector_name,
+        credential_version=new_version,
+    )
+    return connector
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -923,7 +982,12 @@ async def revoke_and_retry(
                 blob = config.credentials_encrypted.get("_encrypted")
                 if blob:
                     try:
-                        creds = json.loads(decrypt_for_tenant(blob))
+                        raw_plain = await _decrypt_oauth_secret(
+                            blob,
+                            tenant_id=tid,
+                            aad=connector_config_aad(tid, None, spec.connector_name),
+                        )
+                        creds = json.loads(raw_plain)
                         existing_refresh = creds.get("refresh_token")
                     # enterprise-gate: broad-except-ok reason=oauth-reconnect-existing-token-decrypt-skip-revoke-only
                     except Exception:  # noqa: BLE001

@@ -54,6 +54,83 @@ def _get_sm_client():
 _GCP_SECRET_RE = re.compile(
     r"^gcp://projects/(?P<project>[^/]+)/secrets/(?P<secret>[^/]+)/versions/(?P<version>[^/]+)$"
 )
+_GCP_SECRET_VERSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_GCP_SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,255}$")
+_GCP_PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def validate_gcp_secret_ref(
+    secret_ref: str,
+    *,
+    tenant_id: str | None = None,
+    strict_override: bool | None = None,
+) -> tuple[str, str, str] | None:
+    """Parse and authorize a ``gcp://`` Secret Manager URI.
+
+    Returns ``(project, secret, version)`` when authorized, ``None`` if
+    ``secret_ref`` is not a ``gcp://`` URI, and raises ``PermissionError`` when
+    a ``gcp://`` reference is disallowed in the current runtime or outside the
+    tenant's authorized prefix.
+    """
+    import os
+
+    raw = str(secret_ref or "").strip()
+    if not raw.lower().startswith("gcp://"):
+        return None
+    match = _GCP_SECRET_RE.match(raw)
+    if not match:
+        raise PermissionError("Malformed gcp:// secret_ref URI")
+
+    project = match.group("project")
+    secret = match.group("secret")
+    version = match.group("version")
+    if (
+        not _GCP_PROJECT_ID_RE.fullmatch(project)
+        or not _GCP_SECRET_NAME_RE.fullmatch(secret)
+        or not _GCP_SECRET_VERSION_RE.fullmatch(version)
+    ):
+        raise PermissionError("Invalid characters in gcp:// secret_ref components")
+
+    from core.config import is_strict_runtime_env
+
+    strict_env = (
+        strict_override
+        if strict_override is not None
+        else is_strict_runtime_env(os.getenv("AGENTICORG_ENV"))
+    )
+    enabled_raw = os.getenv("AGENTICORG_CONNECTOR_GCP_SECRET_REF_ENABLED")
+    enabled = str(enabled_raw or "").strip().lower() in {"1", "true", "yes", "on"}
+    allowed_project = os.getenv("AGENTICORG_CONNECTOR_GCP_SECRET_PROJECT", "").strip()
+    prefix = os.getenv("AGENTICORG_CONNECTOR_GCP_SECRET_PREFIX", "").strip()
+
+    enforce = strict_env or bool(tenant_id) or bool(allowed_project) or (enabled_raw is not None)
+    if enforce:
+        if not enabled:
+            raise PermissionError(
+                "GCP Secret Manager secret_ref resolution is disabled "
+                "(set AGENTICORG_CONNECTOR_GCP_SECRET_REF_ENABLED=true with "
+                "AGENTICORG_CONNECTOR_GCP_SECRET_PROJECT to enable tenant-scoped refs)."
+            )
+        if not allowed_project or project != allowed_project:
+            raise PermissionError(
+                "gcp:// secret_ref project does not match AGENTICORG_CONNECTOR_GCP_SECRET_PROJECT"
+            )
+        if tenant_id:
+            norm_tid = str(tenant_id).strip().lower()
+            if "{tenant_id}" in prefix:
+                expected_prefix = prefix.replace("{tenant_id}", norm_tid).lower()
+            else:
+                expected_prefix = f"{(prefix or 'tenant-').lower()}{norm_tid}-"
+            if not secret.lower().startswith(expected_prefix):
+                raise PermissionError(
+                    "gcp:// secret_ref secret name is not scoped to the authenticated tenant"
+                )
+        elif prefix and not secret.startswith(prefix):
+            raise PermissionError(
+                "gcp:// secret_ref secret name does not match the configured prefix"
+            )
+
+    return project, secret, version
 
 # Redact query-string credentials (e.g. ?key=AIza... or &access_token=...) and bearer headers
 # that httpx exception messages can include verbatim.
@@ -110,6 +187,7 @@ class BaseConnector(abc.ABC):
 
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
+        self._tenant_id: str | None = None
         # Allow config to override the class-level base_url at runtime
         if "base_url" in self.config and self.config["base_url"]:
             self.base_url = self.config["base_url"]
@@ -117,6 +195,12 @@ class BaseConnector(abc.ABC):
         self._auth_headers: dict[str, str] = {}
         self._tool_registry: dict[str, Any] = {}
         self._register_tools()
+
+    def scrub_credentials(self) -> None:
+        """Best-effort clear of in-memory secret material on cache eviction/disconnect."""
+        self._auth_headers.clear()
+        if isinstance(self.config, dict):
+            self.config.clear()
 
     @abc.abstractmethod
     def _register_tools(self) -> None:
@@ -267,7 +351,7 @@ class BaseConnector(abc.ABC):
         secret_ref = per_key_ref or global_ref
 
         if secret_ref:
-            value = self._resolve_gcp_secret(secret_ref, key)
+            value = self._resolve_gcp_secret(secret_ref, key, tenant_id=self._tenant_id)
             if value:
                 return value
 
@@ -275,26 +359,40 @@ class BaseConnector(abc.ABC):
         return self.config.get("api_key", "") or self.config.get("access_token", "")
 
     @staticmethod
-    def _resolve_gcp_secret(secret_ref: str, key: str) -> str:
+    def _resolve_gcp_secret(
+        secret_ref: str,
+        key: str,
+        *,
+        tenant_id: str | None = None,
+    ) -> str:
         """Resolve a secret from Google Cloud Secret Manager.
 
         Args:
             secret_ref: A URI like ``gcp://projects/my-proj/secrets/my-secret/versions/latest``
                         or a plain Secret Manager resource name.
             key: The credential key being looked up (used for structured JSON secrets).
+            tenant_id: Authenticated tenant ID used to enforce tenant-prefixed secret isolation.
 
         Returns:
             The secret payload as a string, or empty string on failure.
         """
-        match = _GCP_SECRET_RE.match(secret_ref)
-        if not match:
+        try:
+            parsed = validate_gcp_secret_ref(secret_ref, tenant_id=tenant_id)
+        except PermissionError as exc:
+            logger.warning(
+                "secret_manager_ref_blocked",
+                key=key,
+                tenant_bound=bool(tenant_id),
+                reason=str(exc),
+            )
+            return ""
+        if parsed is None:
             # Not a recognised GCP secret URI — skip
-            logger.debug("secret_ref_not_gcp", ref=secret_ref, key=key)
+            logger.debug("secret_ref_not_gcp", key=key)
             return ""
 
-        resource_name = (
-            f"projects/{match.group('project')}/secrets/{match.group('secret')}/versions/{match.group('version')}"
-        )
+        project, secret_name, version = parsed
+        resource_name = f"projects/{project}/secrets/{secret_name}/versions/{version}"
         cache_key = (resource_name, key)
         now = time.monotonic()
         with _gcp_secret_cache_lock:
@@ -331,9 +429,8 @@ class BaseConnector(abc.ABC):
         except Exception as exc:
             logger.error(
                 "secret_manager_fetch_failed",
-                ref=secret_ref,
                 key=key,
-                error=str(exc),
+                error=type(exc).__name__,
             )
             return ""
 

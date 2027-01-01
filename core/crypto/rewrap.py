@@ -63,11 +63,15 @@ import structlog
 from sqlalchemy import text
 
 from core.crypto.credential_vault import (
+    _GCM_PREFIX_RE,
     _PREFIX_RE,
     _load_keyring,
     decrypt_credential,
+    decrypt_credential_with_aad,
     encrypt_credential,
+    encrypt_credential_with_aad,
 )
+from core.crypto.tenant_secrets import connector_config_aad, encrypt_for_tenant
 from core.crypto.verify_all import (
     _CACHE_INVALIDATORS,
     _SCANNERS,
@@ -125,10 +129,13 @@ def _stamp_kid(ciphertext: str | None) -> str | None:
         key_ref = parse_encrypted_container(ciphertext)
     except ValueError:
         raise _RewrapRowError("Malformed KMS envelope; refusing vault rotation") from None
-    if ciphertext.startswith("env1:") and (key_ref is None or key_ref.kind != "envelope"):
+    if ciphertext.startswith(("env1:", "env2:")) and (key_ref is None or key_ref.kind != "envelope"):
         raise _RewrapRowError("Malformed KMS envelope; refusing vault rotation")
     if key_ref is not None and key_ref.kind == "envelope":
         return None  # KMS key references are tracked by verify-all, not vault rotation.
+    m_gcm = _GCM_PREFIX_RE.match(ciphertext)
+    if m_gcm:
+        return m_gcm.group(1)
     m = _PREFIX_RE.match(ciphertext)
     if m:
         return m.group(1)
@@ -516,17 +523,36 @@ async def _build_scope_plan(
 # ──────────────────────────────────────────────────────────────────────
 
 
+async def _resolve_row_aad(
+    session: Any,
+    label: str,
+    row_id: Any,
+    scope: TenantCompanyScope,
+) -> bytes | None:
+    """Resolve the canonical AAD context for AAD-bound columns during rewrap."""
+    if label == "connector_configs.credentials_encrypted":
+        res = await session.execute(
+            text("SELECT connector_name FROM connector_configs WHERE id = CAST(:id AS UUID)"),
+            {"id": str(row_id)},
+        )
+        connector_name = res.scalar_one_or_none()
+        if connector_name:
+            return connector_config_aad(scope.tenant_id, scope.company_id, str(connector_name))
+    return None
+
+
 async def run(
     *,
     only_column: str | None,
     only_kid: str | None,
     batch_size: int,
     dry_run: bool,
+    to_envelope: bool = False,
 ) -> int:
     """Main rewrap loop. Returns process exit code."""
     active_kid = _active_kid()
     known_kids = _known_kids()
-    print(f"active key id: {active_kid}")
+    print(f"active key id: {active_kid}" + (" (target: KMS envelope)" if to_envelope else ""))
     columns = [(label, dotted) for label, dotted in _SCANNERS if only_column is None or label == only_column]
     if only_column is not None and not columns:
         print(
@@ -549,6 +575,10 @@ async def run(
         )
         return 1
 
+    # When migrating vault rows into KMS envelopes, every non-envelope row is pending
+    # regardless of whether its vault key id already equals active_kid.
+    pending_target_kid = "" if to_envelope else active_kid
+
     total_pending = 0
     try:
         for label, _dotted in columns:
@@ -560,7 +590,7 @@ async def run(
                         session,
                         label,
                         only_kid=only_kid,
-                        active_kid=active_kid,
+                        active_kid=pending_target_kid,
                         scope=scope,
                         exact_company_scope=exact_company_scope,
                     )
@@ -595,7 +625,7 @@ async def run(
                             session,
                             label,
                             only_kid=only_kid,
-                            active_kid=active_kid,
+                            active_kid=pending_target_kid,
                             limit=batch_size,
                             scope=scope,
                             exact_company_scope=exact_company_scope,
@@ -621,8 +651,19 @@ async def run(
                                 if ct is None:
                                     continue
                                 audit_old_kid = _audit_kid_label(_stamp_kid(ct), known_kids)
+                                is_gcm = bool(_GCM_PREFIX_RE.match(ct))
+                                row_aad = (
+                                    await _resolve_row_aad(session, label, row_id, scope)
+                                    if (is_gcm or to_envelope)
+                                    else None
+                                )
                                 try:
-                                    plaintext = decrypt_credential(ct)
+                                    if is_gcm:
+                                        if row_aad is None:
+                                            raise ValueError(f"missing AAD context for {label}")
+                                        plaintext = decrypt_credential_with_aad(ct, row_aad)
+                                    else:
+                                        plaintext = decrypt_credential(ct)
                                 # enterprise-gate: broad-except-ok reason=rewrap-decrypt-failure-rolls-back-scoped-batch
                                 except Exception as exc:
                                     logger.exception(
@@ -638,7 +679,16 @@ async def run(
                                         f"(stamp={audit_old_kid!r}): "
                                         f"{type(exc).__name__}: {exc}"
                                     ) from exc
-                                new_ct = encrypt_credential(plaintext)
+                                if to_envelope:
+                                    new_ct = await encrypt_for_tenant(
+                                        plaintext,
+                                        scope.tenant_id,
+                                        aad=row_aad,
+                                    )
+                                elif is_gcm and row_aad is not None:
+                                    new_ct = encrypt_credential_with_aad(plaintext, row_aad)
+                                else:
+                                    new_ct = encrypt_credential(plaintext)
                                 new_value = _wrap_ciphertext_for_column(label, new_ct)
                             await _update_row(
                                 session,
@@ -785,6 +835,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=("Exit 0 if every row is on the active key, 1 otherwise. No writes."),
     )
+    parser.add_argument(
+        "--to-envelope",
+        action="store_true",
+        help=(
+            "Migrate vault-encrypted rows into Cloud KMS envelope encryption "
+            "(env2: with AAD for connector_configs) using tenant BYOK or AGENTICORG_PLATFORM_KEK."
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.verify:
@@ -795,6 +853,7 @@ def main(argv: list[str] | None = None) -> int:
             only_kid=args.key_id,
             batch_size=args.batch_size,
             dry_run=args.dry_run,
+            to_envelope=args.to_envelope,
         )
     )
 
