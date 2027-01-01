@@ -585,6 +585,11 @@ def test_resilience_and_agent_os_deploy_flags_preserve_unset_validate_and_apply(
             "DEPLOY_TWILIO_ASYNC_WEBHOOK": "true",
             "DEPLOY_COGNITIVE_MEMORY_HYBRID": "true",
             "DEPLOY_LIVE_COST_CIRCUIT_BREAKER": "false",
+            "DEPLOY_BYOK_DISABLE_DEK_CACHE": "true",
+            "DEPLOY_CREDENTIAL_BROKER": "true",
+            "DEPLOY_PLATFORM_KEK": (
+                "projects/example-proj/locations/asia-south1/keyRings/agenticorg/cryptoKeys/platform-kek"
+            ),
         }
     )
     assert applied.returncode == 0, applied.stderr
@@ -596,11 +601,21 @@ def test_resilience_and_agent_os_deploy_flags_preserve_unset_validate_and_apply(
         assert "AGENTICORG_TWILIO_ASYNC_WEBHOOK_ENABLED=true" in line
         assert "AGENTICORG_COGNITIVE_MEMORY_HYBRID_ENABLED=true" in line
         assert "AGENTICORG_LIVE_COST_CIRCUIT_BREAKER_ENABLED=false" in line
+        assert "AGENTICORG_BYOK_DISABLE_DEK_CACHE=true" in line
+        assert "AGENTICORG_CREDENTIAL_BROKER_ENABLED=true" in line
+        assert (
+            "AGENTICORG_PLATFORM_KEK=projects/example-proj/locations/asia-south1/"
+            "keyRings/agenticorg/cryptoKeys/platform-kek"
+        ) in line
 
     # Invalid values fail closed before touching any Cloud Run service.
     rejected = run_block({"DEPLOY_HYBRID_ASYNC_RUNS": "yes,INJECTED=true"})
     assert rejected.returncode == 1
     assert "DEPLOY_HYBRID_ASYNC_RUNS must be true or false" in rejected.stderr
+
+    rejected_kek = run_block({"DEPLOY_PLATFORM_KEK": "not-a-kms-key,INJECTED=1"})
+    assert rejected_kek.returncode == 1
+    assert "DEPLOY_PLATFORM_KEK must be a valid Cloud KMS CryptoKey resource name" in rejected_kek.stderr
 
 
 def test_deploy_workflow_enables_production_safe_flags_and_excludes_unsafe_flags() -> None:
@@ -639,6 +654,8 @@ def test_deploy_workflow_enables_production_safe_flags_and_excludes_unsafe_flags
         "DEPLOY_SEMANTIC_GUARDRAILS",
         "DEPLOY_TRACE_PAYLOAD_VAULT",
         "DEPLOY_LIVE_COST_CIRCUIT_BREAKER",
+        "DEPLOY_BYOK_DISABLE_DEK_CACHE",
+        "DEPLOY_CREDENTIAL_BROKER",
     ):
         assert env.get(key) == "true", f"Expected {key}=true in deploy.yml"
     assert env.get("DEPLOY_LANGGRAPH_CHECKPOINTER") == "postgres"
@@ -647,6 +664,9 @@ def test_deploy_workflow_enables_production_safe_flags_and_excludes_unsafe_flags
         "PLURAL_PINE_LIVE_EXECUTION_ENABLED",
         "AGENTICORG_MEDIA_MALWARE_SCAN_ENABLED",
         "AGENTICORG_LIVEKIT_SIP_ENABLED",
+        "DEPLOY_REQUIRE_KMS_ENVELOPE",
+        "DEPLOY_CRYPTO_REQUIRE_AAD",
+        "DEPLOY_BYOK_STRICT_KEK_MATCH",
     ):
         assert forbidden not in env
 

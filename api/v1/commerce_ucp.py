@@ -24,7 +24,6 @@ under ``/api/v1/commerce/runtime/ucp`` (tenant administrators).
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import uuid
@@ -111,7 +110,7 @@ async def _arbiter_scope(merchant: MerchantUcp) -> tuple[Sequence[Any], dict[str
 async def _shopify_credentials(merchant: MerchantUcp) -> ShopifyCredentials | None:
     """The merchant's Shopify connector credentials (tenant vault), or None when not configured."""
     from api.v1 import commerce_runtime
-    from core.crypto.tenant_secrets import decrypt_for_tenant
+    from core.crypto.tenant_secrets import connector_config_aad, decrypt_for_tenant_async
 
     tenant = uuid.UUID(merchant.tenant_id)
     async with get_tenant_session(tenant) as session:
@@ -119,8 +118,18 @@ async def _shopify_credentials(merchant: MerchantUcp) -> ShopifyCredentials | No
     stored = (row.credentials_encrypted or {}).get("_encrypted") if row is not None else None
     if not isinstance(stored, str) or not stored:
         return None
+    row_tenant = getattr(row, "tenant_id", None) or tenant
+    row_company = getattr(row, "company_id", None)
+    row_connector = getattr(row, "connector_name", None) or ""
+    aad = connector_config_aad(row_tenant, row_company, str(row_connector)) if row_connector else None
     try:
-        data = json.loads(await asyncio.to_thread(decrypt_for_tenant, stored))
+        data = json.loads(
+            await decrypt_for_tenant_async(
+                stored,
+                tenant_id=row_tenant,
+                aad=aad,
+            )
+        )
     # enterprise-gate: broad-except-ok reason=unreadable-shopify-vault-fails-closed-to-no-shopify-reads
     except Exception:
         logger.warning("ucp_shopify_credentials_unreadable")

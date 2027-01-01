@@ -1551,9 +1551,17 @@ async def _resolve_connector_configs(
                     if isinstance(creds, str):
                         creds = _json.loads(creds)
                     if isinstance(creds, dict) and "_encrypted" in creds:
-                        from core.crypto import decrypt_for_tenant
+                        from core.crypto import connector_config_aad, decrypt_for_tenant_async
 
-                        raw = await asyncio.to_thread(decrypt_for_tenant, creds["_encrypted"])
+                        row_tenant = getattr(cc, "tenant_id", None) or tid
+                        row_company = getattr(cc, "company_id", None)
+                        row_connector = getattr(cc, "connector_name", None) or connector_name
+                        aad = connector_config_aad(row_tenant, row_company, str(row_connector))
+                        raw = await decrypt_for_tenant_async(
+                            creds["_encrypted"],
+                            tenant_id=row_tenant,
+                            aad=aad,
+                        )
                         creds = _json.loads(raw)
                     if isinstance(creds, dict):
                         conn_cfg.update(creds)
@@ -1699,7 +1707,7 @@ async def _assert_connectors_ready_for_activation(
 
     import json as _json
 
-    from core.crypto import decrypt_for_tenant
+    from core.crypto import connector_config_aad, decrypt_for_tenant_async
     from core.models.connector import Connector
     from core.models.connector_config import ConnectorConfig
 
@@ -1778,8 +1786,17 @@ async def _assert_connectors_ready_for_activation(
         if not encrypted:
             not_ready.append({"connector": connector_name, "reason": "missing_encrypted_credentials"})
             continue
+        row_tenant = getattr(cc, "tenant_id", None) or tenant_id
+        row_company = getattr(cc, "company_id", None)
+        aad = connector_config_aad(row_tenant, row_company, connector_name)
         try:
-            decrypted = _json.loads(decrypt_for_tenant(encrypted))
+            decrypted = _json.loads(
+                await decrypt_for_tenant_async(
+                    encrypted,
+                    tenant_id=row_tenant,
+                    aad=aad,
+                )
+            )
         except (RuntimeError, TypeError, ValueError):
             not_ready.append({"connector": connector_name, "reason": "credentials_not_decryptable"})
             continue

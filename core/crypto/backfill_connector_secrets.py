@@ -75,10 +75,14 @@ async def backfill() -> dict[str, int]:
 
         # Encrypt and store
         try:
-            from core.crypto.tenant_secrets import encrypt_for_tenant
+            from core.crypto.tenant_secrets import connector_config_aad, encrypt_for_tenant
 
             plaintext = json.dumps(conn.auth_config)
-            encrypted = await encrypt_for_tenant(plaintext, conn.tenant_id)
+            encrypted = await encrypt_for_tenant(
+                plaintext,
+                conn.tenant_id,
+                aad=connector_config_aad(conn.tenant_id, None, conn.name),
+            )
 
             async with get_tenant_session(conn.tenant_id) as session:
                 cc = ConnectorConfig(

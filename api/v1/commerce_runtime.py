@@ -123,7 +123,7 @@ from core.commerce.ucp.store import load_shared_cache_records
 from core.commerce.ucp.versions import configured_ucp_versions, current_ucp_version
 from core.config import arbiter_require_verified_authority_enabled, oacp_verify_strict_enabled, settings
 from core.crypto import encrypt_for_tenant
-from core.crypto.tenant_secrets import decrypt_for_tenant
+from core.crypto.tenant_secrets import connector_config_aad, decrypt_for_tenant, decrypt_for_tenant_async
 from core.database import get_tenant_session
 from core.models.commerce_c6z_runtime import (
     C6ZConnectorEvidenceRow,
@@ -633,7 +633,11 @@ async def save_shopify_connector_credentials(
     }
     if webhook_secret:
         secret_fields["webhook_secret"] = webhook_secret
-    encrypted = await encrypt_for_tenant(json.dumps(secret_fields), tid)
+    encrypted = await encrypt_for_tenant(
+        json.dumps(secret_fields),
+        tid,
+        aad=connector_config_aad(tid, None, connector_name),
+    )
     config = {
         "merchant_id": body.merchant_id,
         "shop_domain": credentials.shop_domain,
@@ -1037,8 +1041,16 @@ def _stored_shopify_credential_data(row: ConnectorConfig | None) -> dict[str, An
     enc = (row.credentials_encrypted or {}).get("_encrypted") if row is not None else None
     if not isinstance(enc, str) or not enc:
         return {}
+    row_tenant = getattr(row, "tenant_id", None)
+    row_company = getattr(row, "company_id", None)
+    row_connector = getattr(row, "connector_name", None) or ""
+    aad = (
+        connector_config_aad(row_tenant, row_company, str(row_connector))
+        if (row_tenant is not None and row_connector)
+        else None
+    )
     try:
-        data = json.loads(decrypt_for_tenant(enc))
+        data = json.loads(decrypt_for_tenant(enc, aad=aad))
     # enterprise-gate: broad-except-ok reason=unreadable-shopify-vault-fails-closed-as-no-credentials-logged
     except Exception:
         logger.warning("shopify_connector_vault_unreadable")
@@ -3698,8 +3710,18 @@ async def _resolve_shopify_credentials_for_packet(
         enc = row.credentials_encrypted.get("_encrypted") if isinstance(row.credentials_encrypted, dict) else None
         if not isinstance(enc, str) or not enc:
             raise HTTPException(status_code=424, detail="Shopify connector credential vault is empty")
+        row_tenant = getattr(row, "tenant_id", None) or tenant_id
+        row_company = getattr(row, "company_id", None)
+        row_connector = getattr(row, "connector_name", None) or ""
+        aad = connector_config_aad(row_tenant, row_company, str(row_connector)) if row_connector else None
         try:
-            credential_data = json.loads(decrypt_for_tenant(enc))
+            credential_data = json.loads(
+                await decrypt_for_tenant_async(
+                    enc,
+                    tenant_id=row_tenant,
+                    aad=aad,
+                )
+            )
         # enterprise-gate: broad-except-ok reason=shopify-credential-decrypt-failure-fails-closed-redacted
         except Exception as exc:
             raise HTTPException(
